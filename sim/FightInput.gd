@@ -1,0 +1,66 @@
+## One fighter's input for one frame is a single int of these bits.
+## The presentation layer packs controller/keyboard state into this int; the sim never reads devices.
+## Analog sticks are quantised before they get here, so stick drift can't desync two machines.
+extends RefCounted
+
+const MoveDB := preload("res://sim/MoveDB.gd")
+
+const MOVE_FWD: int = 1 << 0     # toward opponent
+const MOVE_BACK: int = 1 << 1
+const MOVE_LEFT: int = 1 << 2    # circle left
+const MOVE_RIGHT: int = 1 << 3   # circle right
+const LEAD: int = 1 << 4         # X  - lead hand
+const REAR: int = 1 << 5         # Y  - rear hand
+const KICK_LEAD: int = 1 << 6    # A  - teep
+const KICK_REAR: int = 1 << 7    # B  - rear leg kick
+const MOD_HOOK: int = 1 << 8     # LB - hook variant
+const MOD_BODY: int = 1 << 9     # LT - body variant
+const MOD_CLOSE: int = 1 << 10   # RB - close range: uppercuts (X/Y), knees (A/B)
+const BLOCK: int = 1 << 11       # RT - high guard
+const SLIP_LEFT: int = 1 << 12   # right stick left
+const SLIP_RIGHT: int = 1 << 13  # right stick right
+const DUCK: int = 1 << 14        # right stick down
+
+const EVADE_NONE: int = MoveDB.EVADE_NONE
+const EVADE_SLIP_LEFT: int = MoveDB.EVADE_SLIP_LEFT
+const EVADE_SLIP_RIGHT: int = MoveDB.EVADE_SLIP_RIGHT
+const EVADE_DUCK: int = MoveDB.EVADE_DUCK
+
+
+## Turns newly pressed strike buttons (+ held modifiers) into a move id.
+static func strike_from(pressed: int, held: int) -> int:
+	if pressed & LEAD:
+		if held & MOD_BODY:
+			return MoveDB.BODY_JAB
+		if held & MOD_HOOK:
+			return MoveDB.LEAD_HOOK
+		if held & MOD_CLOSE:
+			return MoveDB.LEAD_UPPERCUT
+		return MoveDB.JAB
+	if pressed & REAR:
+		if held & MOD_BODY:
+			return MoveDB.BODY_CROSS
+		if held & MOD_HOOK:
+			return MoveDB.REAR_HOOK
+		if held & MOD_CLOSE:
+			return MoveDB.REAR_UPPERCUT
+		return MoveDB.CROSS
+	if pressed & KICK_LEAD:
+		if held & MOD_CLOSE:
+			return MoveDB.REAR_KNEE
+		return MoveDB.TEEP
+	if pressed & KICK_REAR:
+		if held & MOD_CLOSE:
+			return MoveDB.REAR_KNEE
+		return MoveDB.REAR_LEG_KICK
+	return MoveDB.NONE
+
+
+static func evade_from(pressed: int) -> int:
+	if pressed & SLIP_LEFT:
+		return EVADE_SLIP_LEFT
+	if pressed & SLIP_RIGHT:
+		return EVADE_SLIP_RIGHT
+	if pressed & DUCK:
+		return EVADE_DUCK
+	return EVADE_NONE

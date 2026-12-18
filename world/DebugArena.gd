@@ -1,0 +1,884 @@
+## Phase 1 debug arena: mannequin fighters (world/FighterRig.gd) driven by the integer FightSim.
+## Presentation only. It reads sim state and events and never changes the sim's numbers.
+##
+## Open world/DebugArena.tscn and press F6 (Run Current Scene).
+## P1 = controller 0 and/or keyboard. P2 = controller 1 if connected, otherwise the sparring dummy.
+extends Node3D
+
+const Cfg := preload("res://sim/FightConfig.gd")
+const MoveDB := preload("res://sim/MoveDB.gd")
+const FightInput := preload("res://sim/FightInput.gd")
+const FightSim := preload("res://sim/FightSim.gd")
+const FightState := preload("res://sim/FightState.gd")
+const FighterState := preload("res://sim/FighterState.gd")
+const DummyAI := preload("res://sim/DummyAI.gd")
+const PadInput := preload("res://world/PadInput.gd")
+const CombatMath := preload("res://sim/CombatMath.gd")
+const FighterRig := preload("res://world/FighterRig.gd")
+
+const MM_TO_M: float = 0.001
+const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
+const HIT_FLASH_FRAMES: int = 6
+const MESSAGE_FRAMES: int = 90
+
+var sim: FightSim
+var ai_mode: int = DummyAI.MODE_SPAR
+var _ai: DummyAI
+var ai_level: int = DummyAI.LEVEL_CONTENDER
+var weight_classes: Array[int] = [1, 1] # Middle / Middle
+var broadcast_cam: bool = false
+var paused: bool = false
+var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
+
+var _rigs: Array[FighterRig] = []
+# Render interpolation: sim runs at 60 Hz, the screen may run faster. Positions are drawn
+# between the previous and current tick so movement stays smooth at any refresh rate.
+var _prev_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _curr_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _render_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+var _last_hit: Array[Dictionary] = [{}, {}] # per defender, for ragdoll direction
+var _fence_mat: ShaderMaterial
+var _frame_mat: ShaderMaterial
+var _flash: Array[int] = [0, 0]
+var _camera: Camera3D
+# Camera kick: an offset spring knocked along the direction of each hit (no random shake).
+var _cam_kick: Vector3 = Vector3.ZERO
+var _cam_kick_v: Vector3 = Vector3.ZERO
+var reduced_motion: bool = false
+var _last_defender: int = -1
+var _hud_labels: Array[Label] = []
+var _bars: Array[Dictionary] = []
+var _clock_label: Label
+var _message_label: Label
+var _message_timer: int = 0
+var _prev_debug_buttons: int = 0
+
+
+func _ready() -> void:
+	Engine.physics_ticks_per_second = Cfg.TICK_RATE
+	_build_environment()
+	_build_physics_world()
+	for i: int in 2:
+		var rig: FighterRig = FighterRig.new()
+		add_child(rig)
+		rig.setup(i, P_COLORS[i], self)
+		rig.set_weight_class(weight_classes[i])
+		_rigs.append(rig)
+	_camera = Camera3D.new()
+	_camera.fov = 55.0
+	add_child(_camera)
+	_build_hud()
+	_restart()
+
+
+func _restart() -> void:
+	var seed_value: int = int(Time.get_ticks_msec()) & 0x7FFFFFFF
+	sim = FightSim.new(seed_value)
+	_ai = DummyAI.new(seed_value ^ 0x5EED)
+	_ai.level = ai_level
+	for i: int in 2:
+		sim.fighter(i).weight_class = weight_classes[i]
+	_snap_fighters()
+	_message("ROUND 1  -  FIGHT!", Color(1, 0.85, 0.3))
+	_snap_camera()
+
+
+## Jump visuals straight to the sim positions (fight start, new round).
+func _snap_fighters() -> void:
+	for i: int in 2:
+		_curr_pos[i] = _world_pos(sim.fighter(i))
+		_prev_pos[i] = _curr_pos[i]
+		_render_pos[i] = _curr_pos[i]
+	for i: int in 2:
+		_rigs[i].reset_pose(_curr_pos[i], _curr_pos[1 - i])
+
+
+# --------------------------------------------------------------------------- frame loop
+
+func _physics_process(_delta: float) -> void:
+	_handle_debug_buttons()
+	if paused:
+		return
+	var p1: int = PadInput.read_pad(0) | PadInput.read_keyboard()
+	if p1_override >= 0:
+		p1 = p1_override
+	var p2: int
+	if Input.get_connected_joypads().has(1):
+		p2 = PadInput.read_pad(1)
+	else:
+		p2 = _ai.think(sim.state, 1, ai_mode)
+	for i: int in 2:
+		_prev_pos[i] = _curr_pos[i]
+	var events: Array[Dictionary] = sim.step(p1, p2)
+	for i: int in 2:
+		_curr_pos[i] = _world_pos(sim.fighter(i))
+	for e: Dictionary in events:
+		_on_event(e)
+	for i: int in 2:
+		if _flash[i] > 0:
+			_flash[i] -= 1
+	if _message_timer > 0:
+		_message_timer -= 1
+		if _message_timer == 0:
+			_message_label.text = ""
+
+
+func _process(delta: float) -> void:
+	if sim == null:
+		return
+	# Hold the exact pose during the impact freeze (no interpolation back and forth).
+	var frozen: bool = sim.state.hitstop > 0
+	var alpha: float = 1.0 if paused or frozen else Engine.get_physics_interpolation_fraction()
+	for i: int in 2:
+		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
+	for i: int in 2:
+		_rigs[i].reduced_motion = reduced_motion
+		_rigs[i].update_visual(sim.fighter(i), _render_pos[i], _render_pos[1 - i], alpha, delta,
+			_flash[i] > 0, frozen and i == _last_defender)
+	_update_camera(delta)
+	_update_fence_focus()
+	_update_hud()
+
+
+func _handle_debug_buttons() -> void:
+	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause
+	var b: int = 0
+	if Input.is_physical_key_pressed(KEY_R) or Input.is_joy_button_pressed(0, JOY_BUTTON_START):
+		b |= 1
+	if Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(0, JOY_BUTTON_BACK):
+		b |= 2
+	if Input.is_physical_key_pressed(KEY_C) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_STICK):
+		b |= 4
+	if Input.is_physical_key_pressed(KEY_P):
+		b |= 8
+	if Input.is_physical_key_pressed(KEY_H):
+		b |= 16
+	if Input.is_physical_key_pressed(KEY_M):
+		b |= 32
+	for k: int in 4:
+		if Input.is_physical_key_pressed(KEY_1 + k):
+			b |= 64 << k
+	var pressed: int = b & ~_prev_debug_buttons
+	_prev_debug_buttons = b
+	if pressed & 1:
+		_restart()
+	if pressed & 2:
+		ai_mode = (ai_mode + 1) % DummyAI.MODE_COUNT
+		_message("Dummy: " + DummyAI.MODE_NAMES[ai_mode], Color.WHITE)
+	if pressed & 4:
+		broadcast_cam = not broadcast_cam
+	if pressed & 16:
+		_set_controls_open(not _controls_open)
+	if pressed & 32:
+		reduced_motion = not reduced_motion
+		_message("Reduced motion " + ("ON" if reduced_motion else "OFF"), Color.WHITE)
+	for k: int in 4:
+		if pressed & (64 << k):
+			_set_ai_level(k)
+	if pressed & 8:
+		paused = not paused
+		_message("PAUSED" if paused else "", Color.WHITE)
+
+
+func _on_event(e: Dictionary) -> void:
+	match String(e["type"]):
+		"hit":
+			var d: int = e["defender"]
+			_flash[d] = HIT_FLASH_FRAMES
+			_last_hit[d] = e
+			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false)
+			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
+				int(e.get("momentum", 0)))
+			_kick_camera(d, 0.6 + float(e["damage"]) / 90.0 + (0.5 if bool(e["counter"]) else 0.0))
+			_last_defender = d
+			if bool(e.get("punish", false)):
+				var into: String = "DUCKED INTO IT" if int(e["evade"]) == FightInput.EVADE_DUCK \
+					else "SLIPPED INTO IT"
+				_message("%s  x%.2f" % [into, float(e["mult"]) / 1000.0], Color(1, 0.55, 0.1))
+				_kick_camera(d, 1.6)
+			elif bool(e["counter"]):
+				_message("COUNTER  x%.2f" % (float(e["mult"]) / 1000.0), Color(1, 0.8, 0.2))
+		"blocked":
+			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
+			_last_defender = int(e["defender"])
+			_kick_camera(int(e["defender"]), 0.35)
+			if int(e["damage"]) > 0:
+				_damage_popup(int(e["defender"]), int(e["damage"]), 0, true, false)
+		"stagger":
+			var sd: int = e["fighter"]
+			_rigs[sd].on_stagger(int(e["eff"]), bool(e["save"]))
+			if bool(e["save"]) and not bool(e["fall"]):
+				_message("STAGGERED", Color(1, 0.7, 0.3))
+		"cage":
+			var cd: int = e["fighter"]
+			_rigs[cd].on_cage()
+			_kick_camera(cd, 1.0)
+			_message("INTO THE CAGE", Color(0.85, 0.85, 1.0))
+		"gassed":
+			if int(e["fighter"]) == 0:
+				_message("GASSED  -  strikes are slow and weak", Color(0.6, 1.0, 0.6))
+		"evaded":
+			_message("SLIPPED", Color(0.6, 0.9, 1.0))
+		"guard_break":
+			_message("GUARD BROKEN", Color(1, 0.5, 0.2))
+		"knockdown":
+			var flash_txt: String = "FLASH " if bool(e["flash"]) else ""
+			_message("%sKNOCKDOWN  %d of %d this round" % [flash_txt, int(e["count"]),
+				Cfg.TKO_KNOCKDOWNS_PER_ROUND], Color(1, 0.3, 0.3))
+			_kick_camera(int(e["fighter"]), 1.8)
+			_drop(int(e["fighter"]))
+		"ko":
+			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
+			_kick_camera(int(e["fighter"]), 2.2)
+			_drop(int(e["fighter"]))
+		"round_end":
+			if sim.state.winner == -1:
+				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
+		"round_start":
+			_snap_fighters()
+			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
+		"tko":
+			_message("TKO!", Color(1, 0.2, 0.2))
+		"fight_end":
+			var w: int = e["winner"]
+			var how: String = ["", "KO", "TKO", "DECISION"][int(e["result"])]
+			var who: String = "DRAW" if w == 2 else "P%d WINS" % (w + 1)
+			_message("%s  by %s\nStart / R to restart" % [who, how], Color(1, 0.9, 0.4), 100000)
+
+
+# --------------------------------------------------------------------------- scene building
+
+func _build_environment() -> void:
+	var env: Environment = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.04, 0.05, 0.09)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.5, 0.52, 0.6)
+	env.ambient_light_energy = 0.6
+	var we: WorldEnvironment = WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var key: DirectionalLight3D = DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-60, 30, 0)
+	key.light_energy = 1.2
+	key.shadow_enabled = true
+	add_child(key)
+
+	var ring_r: float = Cfg.RING_RADIUS_MM * MM_TO_M
+	var canvas: MeshInstance3D = MeshInstance3D.new()
+	var cyl: CylinderMesh = CylinderMesh.new()
+	cyl.top_radius = ring_r
+	cyl.bottom_radius = ring_r
+	cyl.height = 0.1
+	cyl.radial_segments = 8 # octagon
+	canvas.mesh = cyl
+	canvas.position.y = -0.05
+	canvas.material_override = _mat(Color(0.55, 0.56, 0.6))
+	add_child(canvas)
+
+	var apron: MeshInstance3D = MeshInstance3D.new()
+	var acyl: CylinderMesh = CylinderMesh.new()
+	acyl.top_radius = ring_r + 0.6
+	acyl.bottom_radius = ring_r + 0.6
+	acyl.height = 0.08
+	acyl.radial_segments = 8
+	apron.mesh = acyl
+	apron.position.y = -0.07
+	apron.material_override = _mat(Color(0.12, 0.12, 0.16))
+	add_child(apron)
+
+	# Arena floor beyond the apron (seen when the camera is outside the cage).
+	var outside: MeshInstance3D = MeshInstance3D.new()
+	var ocyl: CylinderMesh = CylinderMesh.new()
+	ocyl.top_radius = 16.0
+	ocyl.bottom_radius = 16.0
+	ocyl.height = 0.05
+	outside.mesh = ocyl
+	outside.position.y = -0.12
+	outside.material_override = _mat(Color(0.06, 0.06, 0.09))
+	add_child(outside)
+
+	_build_cage(ring_r)
+
+
+## Chain-link octagon: fence panels, padded posts, top and bottom rails. Everything uses
+## CageFence.gdshader, which clears the fence near the camera and in front of the fighters.
+func _build_cage(ring_r: float) -> void:
+	var shader: Shader = load("res://world/CageFence.gdshader")
+	_fence_mat = ShaderMaterial.new()
+	_fence_mat.shader = shader
+	_frame_mat = ShaderMaterial.new()
+	_frame_mat.shader = shader
+	_frame_mat.set_shader_parameter("chain_link", false)
+	_frame_mat.set_shader_parameter("color", Color(0.05, 0.05, 0.06, 1.0))
+	_frame_mat.set_shader_parameter("max_alpha", 1.0)
+
+	var corner_r: float = ring_r + 0.05
+	var bottom: float = 0.12
+	var top: float = 1.82
+	var corners: Array[Vector3] = []
+	for k: int in 8:
+		var ang: float = TAU * float(k) / 8.0 # matches the canvas octagon's corners
+		corners.append(Vector3(sin(ang), 0, cos(ang)) * corner_r)
+	var edge_len: float = corners[0].distance_to(corners[1])
+	_fence_mat.set_shader_parameter("panel_size", Vector2(edge_len, top - bottom))
+
+	for k: int in 8:
+		var a: Vector3 = corners[k]
+		var b: Vector3 = corners[(k + 1) % 8]
+		var along: Vector3 = (b - a).normalized()
+		var normal: Vector3 = along.cross(Vector3.UP).normalized()
+		var mid: Vector3 = (a + b) * 0.5
+
+		var panel: MeshInstance3D = MeshInstance3D.new()
+		var quad: QuadMesh = QuadMesh.new()
+		quad.size = Vector2(edge_len, top - bottom)
+		panel.mesh = quad
+		panel.material_override = _fence_mat
+		panel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		panel.transform = Transform3D(Basis(along, Vector3.UP, normal), mid + Vector3.UP * (bottom + top) * 0.5)
+		add_child(panel)
+
+		for rail_y: float in [bottom, top]:
+			var rail: MeshInstance3D = MeshInstance3D.new()
+			var rm: CylinderMesh = CylinderMesh.new()
+			var r: float = 0.075 if rail_y == top else 0.04 # padded top rail
+			rm.top_radius = r
+			rm.bottom_radius = r
+			rm.height = edge_len
+			rail.mesh = rm
+			rail.material_override = _frame_mat
+			rail.basis = Basis(Quaternion(Vector3.UP, along)) # cylinder axis along the edge
+			rail.position = mid + Vector3.UP * rail_y
+			add_child(rail)
+
+		var post: MeshInstance3D = MeshInstance3D.new()
+		var pm: CylinderMesh = CylinderMesh.new()
+		pm.top_radius = 0.085
+		pm.bottom_radius = 0.085
+		pm.height = top + 0.12
+		post.mesh = pm
+		post.material_override = _frame_mat
+		post.position = a + Vector3.UP * pm.height * 0.5
+		add_child(post)
+
+
+## Knockdown or KO: the fighter goes limp and falls as a physics ragdoll.
+func _drop(d: int) -> void:
+	var hit: Dictionary = _last_hit[d]
+	var attacker: Vector3 = _render_pos[1 - d]
+	var zone: int = int(hit.get("zone", MoveDB.ZONE_HEAD))
+	_rigs[d].start_ragdoll(attacker, zone, int(hit.get("damage", 80)), bool(hit.get("counter", false)))
+
+
+## Tell the fence shader where the fighters are, so it stays clear between them and the camera.
+func _update_fence_focus() -> void:
+	var pts: Array[Vector3] = []
+	for i: int in 2:
+		if _rigs[i].is_ragdolled():
+			pts.append(_rigs[i].ragdoll_focus())
+		else:
+			pts.append(_render_pos[i] + Vector3.UP * 1.25)
+	for m: ShaderMaterial in [_fence_mat, _frame_mat]:
+		m.set_shader_parameter("focus_a", pts[0])
+		m.set_shader_parameter("focus_b", pts[1])
+
+
+func _world_pos(f: FighterState) -> Vector3:
+	return Vector3(float(f.pos_x) * MM_TO_M, 0.0, float(f.pos_y) * MM_TO_M)
+
+
+func _update_camera(delta: float) -> void:
+	var p1: Vector3 = _render_pos[0]
+	var p2: Vector3 = _render_pos[1]
+	var mid: Vector3 = (p1 + p2) * 0.5
+	var fwd: Vector3 = p2 - p1
+	fwd.y = 0
+	if fwd.length() < 0.01:
+		fwd = Vector3(0, 0, -1)
+	fwd = fwd.normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP)
+	var gap: float = p1.distance_to(p2)
+	var desired: Vector3
+	var look: Vector3 = mid + Vector3.UP * 1.2
+	if broadcast_cam:
+		desired = mid - right * (4.6 + gap * 0.7) + Vector3.UP * 2.0
+	else: # over P1's right shoulder, Fight Night style
+		desired = p1 - fwd * (2.4 + gap * 0.3) + right * 1.05 + Vector3.UP * 2.1
+		look = p1.lerp(p2, 0.62) + Vector3.UP * 1.1
+	# No clamp: the camera may go outside the cage; the fence shader clears the view.
+	# Aim a little left of the action so the fighters sit right of the controls panel.
+	if _controls_panel != null and _controls_open:
+		var screen_right: Vector3 = (look - desired).cross(Vector3.UP).normalized()
+		look -= screen_right * 0.55
+	var k: float = 1.0 - exp(-6.0 * delta)
+	_camera.position = _camera.position.lerp(desired, k)
+	# Camera kick spring (natural frequency 18 rad/s, damping ratio 0.5), substepped for stability.
+	var steps: int = clampi(int(ceil(delta * 240.0)), 1, 8)
+	var h: float = delta / float(steps)
+	for _i: int in steps:
+		_cam_kick_v += (-18.0 * 18.0 * _cam_kick - 2.0 * 0.5 * 18.0 * _cam_kick_v) * h
+		_cam_kick += _cam_kick_v * h
+	_camera.look_at(look + _cam_kick * 0.6, Vector3.UP)
+	_camera.position += _cam_kick * 0.4
+
+
+## Knock the camera along the hit direction (attacker -> defender), sized by the hit.
+func _kick_camera(defender: int, power: float) -> void:
+	var dir: Vector3 = _render_pos[defender] - _render_pos[1 - defender]
+	dir.y = 0
+	dir = dir.normalized() if dir.length() > 0.01 else Vector3.FORWARD
+	var k: float = 0.35 * power * (0.3 if reduced_motion else 1.0)
+	_cam_kick_v += dir * k * 2.2 + Vector3.DOWN * k * 0.9
+
+
+func _snap_camera() -> void:
+	var p1: Vector3 = _world_pos(sim.fighter(0))
+	var p2: Vector3 = _world_pos(sim.fighter(1))
+	var fwd: Vector3 = (p2 - p1).normalized()
+	_camera.position = p1 - fwd * 3.0 + Vector3.UP * 1.85
+	_camera.look_at((p1 + p2) * 0.5 + Vector3.UP * 1.25, Vector3.UP)
+
+
+# --------------------------------------------------------------------------- physics world (ragdolls only)
+
+func _build_physics_world() -> void:
+	var floor_body: StaticBody3D = StaticBody3D.new()
+	floor_body.collision_layer = FighterRig.LAYER_WORLD
+	var fs: CollisionShape3D = CollisionShape3D.new()
+	var box: BoxShape3D = BoxShape3D.new()
+	box.size = Vector3(16, 1, 16)
+	fs.shape = box
+	fs.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(fs)
+	var pm: PhysicsMaterial = PhysicsMaterial.new()
+	pm.friction = 1.0
+	floor_body.physics_material_override = pm
+	add_child(floor_body)
+	# Fence: eight walls on the octagon edges keep ragdolls in the ring.
+	var ring_r: float = Cfg.RING_RADIUS_MM * MM_TO_M
+	var apothem: float = ring_r * cos(PI / 8.0) + 0.1
+	var side_len: float = 2.0 * ring_r * sin(PI / 8.0) + 0.3
+	for k: int in 8:
+		var wall: StaticBody3D = StaticBody3D.new()
+		wall.collision_layer = FighterRig.LAYER_WORLD
+		var ws: CollisionShape3D = CollisionShape3D.new()
+		var wb: BoxShape3D = BoxShape3D.new()
+		wb.size = Vector3(side_len, 2.0, 0.2)
+		ws.shape = wb
+		wall.add_child(ws)
+		var ang: float = TAU * (float(k) + 0.5) / 8.0 # octagon edge midpoints (mesh corners at k*45 deg)
+		wall.position = Vector3(sin(ang) * apothem, 1.0, cos(ang) * apothem)
+		wall.rotation.y = ang
+		add_child(wall)
+
+
+# --------------------------------------------------------------------------- HUD
+
+func _build_hud() -> void:
+	var layer: CanvasLayer = CanvasLayer.new()
+	add_child(layer)
+	for i: int in 2:
+		var box: VBoxContainer = VBoxContainer.new()
+		box.custom_minimum_size = Vector2(300, 0)
+		box.position = Vector2(16, 12) if i == 0 else Vector2(0, 12)
+		if i == 1:
+			box.anchor_left = 1.0
+			box.anchor_right = 1.0
+			box.offset_left = -316
+		layer.add_child(box)
+		var title: Label = _label("P%d" % (i + 1), 18, P_COLORS[i].lightened(0.3))
+		box.add_child(title)
+		var bars: Dictionary = {}
+		var bar_colors: Dictionary = {"Head": Color(0.9, 0.2, 0.2), "Body": Color(0.95, 0.55, 0.15),
+			"Legs": Color(0.95, 0.85, 0.2), "Stamina": Color(0.3, 0.85, 0.4),
+			"Guard": Color(0.35, 0.6, 1.0)}
+		for key: String in ["Head", "Body", "Legs", "Stamina", "Guard"]:
+			var row: HBoxContainer = HBoxContainer.new()
+			var lab: Label = _label(key, 14, Color(0.9, 0.9, 0.9))
+			lab.custom_minimum_size = Vector2(70, 0)
+			row.add_child(lab)
+			# Health bars sit on top of a dim "recoverable" bar: the dim part heals back.
+			var holder: Control = Control.new()
+			holder.custom_minimum_size = Vector2(220, 14)
+			row.add_child(holder)
+			if key in ["Head", "Body", "Legs"]:
+				var cap: ProgressBar = _make_bar((bar_colors[key] as Color).darkened(0.55),
+					Color(0.1, 0.1, 0.14, 0.85))
+				holder.add_child(cap)
+				bars[key + "Cap"] = cap
+			var bar: ProgressBar = _make_bar(bar_colors[key],
+				Color(0, 0, 0, 0) if key in ["Head", "Body", "Legs"] else Color(0.1, 0.1, 0.14, 0.85))
+			holder.add_child(bar)
+			box.add_child(row)
+			bars[key] = bar
+		var status: Label = _label("", 14, Color(0.8, 0.8, 0.85))
+		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		status.custom_minimum_size = Vector2(300, 0)
+		box.add_child(status)
+		box.add_child(_build_weight_picker(i))
+		if i == 0:
+			box.add_child(_build_controls_panel())
+		else:
+			box.add_child(_build_level_picker())
+		_bars.append(bars)
+		_hud_labels.append(status)
+
+	_clock_label = _label("3:00", 28, Color.WHITE)
+	_clock_label.anchor_left = 0.5
+	_clock_label.anchor_right = 0.5
+	_clock_label.offset_left = -60
+	_clock_label.offset_right = 60
+	_clock_label.offset_top = 10
+	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layer.add_child(_clock_label)
+
+	# Callouts (COUNTER, SLIPPED, KNOCKDOWN...) sit under the round clock, out of the action.
+	_message_label = _label("", 30, Color.WHITE)
+	_message_label.anchor_left = 0.5
+	_message_label.anchor_right = 0.5
+	_message_label.offset_left = -300
+	_message_label.offset_right = 300
+	_message_label.offset_top = 52
+	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_message_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_message_label.add_theme_constant_override("outline_size", 8)
+	layer.add_child(_message_label)
+
+
+# --------------------------------------------------------------------------- controls panel
+
+const SCHEME_PAD: int = 0
+const SCHEME_KEYS: int = 1
+const KEY_COLOR: Color = Color(1.0, 0.82, 0.35)
+const SECTION_COLOR: Color = Color(0.55, 0.75, 1.0)
+
+# [section, [[pad input, keyboard input, action], ...]]
+const CONTROLS: Array = [
+	["MOVEMENT", [
+		["Left stick", "W A S D", "Move in / out, circle"],
+	]],
+	["DEFENSE", [
+		["RT (hold)", "Space (hold)", "Guard (all zones)"],
+		["RS flick L / R", "Arrow L / R", "Slip left / right"],
+		["RS flick down", "Arrow down", "Duck"],
+	]],
+	["HANDS", [
+		["X", "J", "Jab"],
+		["Y", "I", "Cross"],
+		["LB + X / Y", "Q + J / I", "Left / right hook"],
+		["RB + X / Y", "Shift + J / I", "Left / right uppercut"],
+		["LT + X / Y", "E + J / I", "Body jab / body cross"],
+	]],
+	["LEGS", [
+		["A", "K", "Teep (push kick)"],
+		["B", "L", "Leg kick"],
+		["RB + A / B", "Shift + K / L", "Knee"],
+	]],
+	["COUNTERS  (x2 damage)", [
+		["They slip left", "They slip left", "Left hook"],
+		["They slip right", "They slip right", "Right hook"],
+		["They duck", "They duck", "Uppercut or knee"],
+	]],
+	["SYSTEM", [
+		["Start", "R", "Restart"],
+		["Back", "Tab", "Dummy mode"],
+		["RS click", "C", "Camera"],
+		["-", "P / H", "Pause / hide panel"],
+		["-", "1 - 4", "AI level"],
+		["-", "M", "Reduced motion"],
+	]],
+]
+
+var _scheme: int = SCHEME_PAD
+var _controls_panel: PanelContainer
+var _controls_body: VBoxContainer
+var _scheme_buttons: Array[Button] = []
+var _controls_open: bool = false
+var _toggle_btn: Button
+var _level_buttons: Array[Button] = []
+
+
+func _build_controls_panel() -> Control:
+	_scheme = SCHEME_PAD if not Input.get_connected_joypads().is_empty() else SCHEME_KEYS
+	_controls_panel = PanelContainer.new()
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.06, 0.1, 0.62)
+	sb.border_color = Color(0.3, 0.35, 0.5, 0.6)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(10)
+	_controls_panel.add_theme_stylebox_override("panel", sb)
+	var outer: VBoxContainer = VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 6)
+	_controls_panel.add_child(outer)
+
+	var header: HBoxContainer = HBoxContainer.new()
+	header.add_child(_label("CONTROLS", 16, Color.WHITE))
+	var spacer: Control = Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(spacer)
+	var group: ButtonGroup = ButtonGroup.new()
+	for k: int in 2:
+		var btn: Button = _toggle_button(["Controller", "Keyboard"][k], group)
+		btn.button_pressed = k == _scheme
+		btn.pressed.connect(_set_scheme.bind(k))
+		header.add_child(btn)
+		_scheme_buttons.append(btn)
+	_toggle_btn = Button.new()
+	_toggle_btn.focus_mode = Control.FOCUS_NONE
+	_toggle_btn.add_theme_font_size_override("font_size", 14)
+	_toggle_btn.pressed.connect(func() -> void: _set_controls_open(not _controls_open))
+	header.add_child(_toggle_btn)
+	outer.add_child(header)
+
+	_controls_body = VBoxContainer.new()
+	outer.add_child(_controls_body)
+	_fill_controls()
+	_set_controls_open(false) # starts collapsed: press H or Show to open
+	return _controls_panel
+
+
+func _set_controls_open(open: bool) -> void:
+	_controls_open = open
+	_controls_body.visible = open
+	for b: Button in _scheme_buttons:
+		b.visible = open
+	_toggle_btn.text = "Hide (H)" if open else "Show (H)"
+
+
+## Gold-when-selected toggle button that never takes keyboard/pad focus
+## (so Space or a pad button can't accidentally click it mid-fight).
+func _toggle_button(text: String, group: ButtonGroup, margin: int = 5) -> Button:
+	var btn: Button = Button.new()
+	btn.text = text
+	btn.toggle_mode = true
+	btn.button_group = group
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_font_size_override("font_size", 14)
+	var on: StyleBoxFlat = StyleBoxFlat.new()
+	on.bg_color = Color(0.95, 0.75, 0.25)
+	on.set_corner_radius_all(4)
+	on.set_content_margin_all(margin)
+	var off: StyleBoxFlat = StyleBoxFlat.new()
+	off.bg_color = Color(0.2, 0.22, 0.3, 0.9)
+	off.set_corner_radius_all(4)
+	off.set_content_margin_all(margin)
+	btn.add_theme_stylebox_override("pressed", on)
+	btn.add_theme_stylebox_override("hover_pressed", on)
+	btn.add_theme_stylebox_override("normal", off)
+	btn.add_theme_stylebox_override("hover", off)
+	btn.add_theme_color_override("font_pressed_color", Color(0.08, 0.08, 0.1))
+	btn.add_theme_color_override("font_hover_pressed_color", Color(0.08, 0.08, 0.1))
+	btn.add_theme_color_override("font_color", Color(0.85, 0.85, 0.9))
+	return btn
+
+
+## Weight class picker for each fighter (takes effect right away and at every restart).
+func _build_weight_picker(i: int) -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	row.add_child(_label("Build", 14, Color(0.8, 0.8, 0.85)))
+	var group: ButtonGroup = ButtonGroup.new()
+	for k: int in Cfg.WEIGHT_NAMES.size():
+		var btn: Button = _toggle_button(Cfg.WEIGHT_NAMES[k], group, 3)
+		btn.button_pressed = k == weight_classes[i]
+		btn.pressed.connect(_set_weight.bind(i, k))
+		row.add_child(btn)
+	return row
+
+
+func _set_weight(i: int, k: int) -> void:
+	weight_classes[i] = k
+	if sim != null:
+		sim.fighter(i).weight_class = k
+	_rigs[i].set_weight_class(k)
+	_message("P%d: %s" % [i + 1, Cfg.WEIGHT_NAMES[k]], Color.WHITE)
+
+
+## AI difficulty picker under P2's bars.
+func _build_level_picker() -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	var group: ButtonGroup = ButtonGroup.new()
+	for k: int in DummyAI.LEVEL_NAMES.size():
+		var btn: Button = _toggle_button(DummyAI.LEVEL_NAMES[k], group, 3)
+		btn.tooltip_text = "AI level (key %d)" % (k + 1)
+		btn.button_pressed = k == ai_level
+		btn.pressed.connect(_set_ai_level.bind(k))
+		row.add_child(btn)
+		_level_buttons.append(btn)
+	return row
+
+
+func _set_ai_level(k: int) -> void:
+	ai_level = k
+	if _ai != null:
+		_ai.level = k
+	for i: int in _level_buttons.size():
+		_level_buttons[i].set_pressed_no_signal(i == k)
+	_message("AI: " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
+
+
+func _set_scheme(scheme: int) -> void:
+	_scheme = scheme
+	_fill_controls()
+
+
+func _fill_controls() -> void:
+	for c: Node in _controls_body.get_children():
+		c.queue_free()
+	# Sections laid out two per row so the panel stays short.
+	var pairs: Array = [[0, 1], [2, 3], [4, 5]]
+	for pair: Array in pairs:
+		var row: HBoxContainer = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 18)
+		for idx: int in pair:
+			row.add_child(_section(CONTROLS[idx]))
+		_controls_body.add_child(row)
+
+
+func _section(data: Array) -> Control:
+	var col: VBoxContainer = VBoxContainer.new()
+	col.custom_minimum_size = Vector2(205, 0)
+	col.add_theme_constant_override("separation", 1)
+	col.add_child(_label(String(data[0]), 14, SECTION_COLOR))
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 10)
+	grid.add_theme_constant_override("v_separation", 0)
+	for entry: Array in data[1]:
+		var key: Label = _label(String(entry[_scheme]), 14, KEY_COLOR)
+		key.custom_minimum_size = Vector2(96, 0)
+		grid.add_child(key)
+		grid.add_child(_label(String(entry[2]), 14, Color(0.88, 0.88, 0.92)))
+	col.add_child(grid)
+	return col
+
+
+func _update_hud() -> void:
+	if sim.state.break_frames_left > 0:
+		_clock_label.text = "ROUND %d IN %d" % [sim.state.round + 1,
+			sim.state.break_frames_left / Cfg.TICK_RATE + 1]
+	else:
+		var secs: int = (sim.state.round_frames_left + Cfg.TICK_RATE - 1) / Cfg.TICK_RATE
+		_clock_label.text = "R%d   %d:%02d" % [sim.state.round, secs / 60, secs % 60]
+	for i: int in 2:
+		var f: FighterState = sim.fighter(i)
+		var bars: Dictionary = _bars[i]
+		(bars["HeadCap"] as ProgressBar).value = f.cap_head
+		(bars["BodyCap"] as ProgressBar).value = f.cap_body
+		(bars["LegsCap"] as ProgressBar).value = f.cap_legs
+		(bars["Head"] as ProgressBar).value = f.hp_head
+		(bars["Body"] as ProgressBar).value = f.hp_body
+		(bars["Legs"] as ProgressBar).value = f.hp_legs
+		(bars["Stamina"] as ProgressBar).value = f.stamina * 1000 / Cfg.MAX_STAMINA
+		(bars["Guard"] as ProgressBar).value = f.guard
+		var s: String = _state_text(f)
+		s += "   max stamina %d%%   KDs %d/%d this round (%d total)" % [
+			f.max_stamina * 100 / Cfg.MAX_STAMINA, f.round_knockdowns, Cfg.TKO_KNOCKDOWNS_PER_ROUND,
+			f.knockdowns]
+		if f.is_gassed():
+			s += "   GASSED"
+		# Injuries
+		var inj: Array[String] = []
+		var limp: int = 1000 - CombatMath.limp_factor(f.hp_legs)
+		if limp >= 50:
+			inj.append("LEGS: %d%% slower" % (limp / 10))
+		var arms: int = 1000 - CombatMath.arm_fatigue_factor(f.guard)
+		if arms >= 30:
+			inj.append("ARMS worn: -%d%% power" % (arms / 10))
+		var body: int = 1000 - CombatMath.body_regen_factor(f.hp_body)
+		if body >= 60:
+			inj.append("BODY: stamina recovers %d%% slower" % (body / 10))
+		if not inj.is_empty():
+			s += "\n" + "   ".join(inj)
+		if i == 1 and not Input.get_connected_joypads().has(1):
+			s += "\nDummy: " + DummyAI.MODE_NAMES[ai_mode] + " (" + DummyAI.LEVEL_NAMES[ai_level] + ")"
+			if ai_mode == DummyAI.MODE_SPAR:
+				s += "   AI read: " + _ai.read_text()
+		_hud_labels[i].text = s
+
+
+func _state_text(f: FighterState) -> String:
+	if f.is_ko == 1:
+		return "OUT"
+	if f.kd_timer > 0:
+		return "DOWN (%d)" % (f.kd_timer / Cfg.TICK_RATE + 1)
+	if f.hitstun > 0:
+		return "HURT"
+	if f.guard_broken > 0:
+		return "GUARD BROKEN"
+	if f.move_id != MoveDB.NONE:
+		return String(MoveDB.get_move(f.move_id)["name"]).to_upper()
+	if f.evade_type != 0:
+		return ["", "SLIP L", "SLIP R", "DUCK"][f.evade_type]
+	if f.blocking == 1:
+		return "BLOCK"
+	if f.counter_window > 0:
+		return "COUNTER WINDOW"
+	return "READY"
+
+
+func _message(text: String, col: Color, frames: int = MESSAGE_FRAMES) -> void:
+	_message_label.text = text
+	_message_label.add_theme_color_override("font_color", col)
+	_message_timer = frames
+
+
+# --------------------------------------------------------------------------- helpers
+
+func _make_bar(fill_col: Color, bg_col: Color) -> ProgressBar:
+	var bar: ProgressBar = ProgressBar.new()
+	bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bar.show_percentage = false
+	bar.max_value = 1000
+	var fill: StyleBoxFlat = StyleBoxFlat.new()
+	fill.bg_color = fill_col
+	var bg: StyleBoxFlat = StyleBoxFlat.new()
+	bg.bg_color = bg_col
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.add_theme_stylebox_override("background", bg)
+	return bar
+
+
+## Floating "-110 LEGS" number over the fighter who got hit.
+func _damage_popup(fighter_idx: int, amount: int, zone: int, blocked: bool, counter: bool,
+		momentum: int = 0) -> void:
+	var f: FighterState = sim.fighter(fighter_idx)
+	var heights: Array[float] = [1.9, 1.35, 0.6]
+	var names: Array[String] = ["HEAD", "BODY", "LEGS"]
+	var lab: Label3D = Label3D.new()
+	lab.text = ("BLOCKED -%d" % amount) if blocked else ("-%d %s" % [amount, names[zone]])
+	if not blocked and absi(momentum) >= 50:
+		lab.text += "  %s%d%% momentum" % ["+" if momentum > 0 else "", momentum / 10]
+	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lab.no_depth_test = true
+	lab.font_size = 48 if counter else 36
+	lab.outline_size = 10
+	lab.modulate = Color(0.7, 0.8, 1.0) if blocked else (Color(1, 0.8, 0.2) if counter else Color(1, 0.35, 0.3))
+	lab.pixel_size = 0.004
+	var jitter: float = sin(float(sim.state.frame) * 12.9898) * 0.15 # varies per hit, no randomness
+	lab.position = _world_pos(f) + Vector3(jitter, heights[zone], 0)
+	add_child(lab)
+	var tw: Tween = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(lab, "position:y", lab.position.y + 0.5, 0.9)
+	tw.tween_property(lab, "modulate:a", 0.0, 0.9).set_delay(0.3)
+	tw.chain().tween_callback(lab.queue_free)
+
+
+func _label(text: String, size: int, col: Color) -> Label:
+	var l: Label = Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	return l
+
+
+func _mat(col: Color) -> StandardMaterial3D:
+	var m: StandardMaterial3D = StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.8
+	return m

@@ -1,0 +1,9 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Game builds: upload these to GitHub Releases, not into the repo
+build/
+*.exe
+*.zip
+*.pck

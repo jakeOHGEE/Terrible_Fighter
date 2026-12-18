@@ -1,0 +1,107 @@
+## Plain data for one fighter. Every field is an int so the whole fight can be copied,
+## hashed and restored exactly (rollback-ready). Add new fields to copy_from() and to_ints().
+extends RefCounted
+
+const Cfg := preload("res://sim/FightConfig.gd")
+const MoveDB := preload("res://sim/MoveDB.gd")
+
+var pos_x: int = 0
+var pos_y: int = 0
+var vel_fwd: int = 0           # momentum toward the opponent (1/16 mm per frame)
+var vel_side: int = 0          # momentum to the right (1/16 mm per frame)
+var weight_class: int = 1      # 0 light, 1 middle, 2 heavy (set before the fight)
+var stun: int = 0              # 0..1000 recent-hits meter; lowers balance
+var prev_buttons: int = 0
+
+var hp_head: int = Cfg.MAX_HP_HEAD
+var hp_body: int = Cfg.MAX_HP_BODY
+var hp_legs: int = Cfg.MAX_HP_LEGS
+# Recoverable ceiling per zone: health heals back up to these, which drop with permanent damage.
+var cap_head: int = Cfg.MAX_HP_HEAD
+var cap_body: int = Cfg.MAX_HP_BODY
+var cap_legs: int = Cfg.MAX_HP_LEGS
+var regen_delay: int = 0       # frames until health starts recovering
+var stamina: int = Cfg.MAX_STAMINA
+var max_stamina: int = Cfg.MAX_STAMINA
+var stamina_delay: int = 0     # frames until stamina starts recovering
+var exhausted: int = 0         # frames of being "gassed": strikes are slow and weak
+var guard: int = Cfg.MAX_GUARD
+var guard_broken: int = 0      # frames left of broken guard
+var guard_delay: int = 0       # frames until the guard meter starts recovering
+var blocking: int = 0          # 1 while guard is up
+
+var move_id: int = MoveDB.NONE
+var move_frame: int = 0
+var move_hit_done: int = 0     # 1 once this move has hit, been blocked, evaded or whiffed
+var move_connected: int = 0    # 1 if it hit or was blocked (enables cancels)
+var move_slow: int = 0         # 1 = thrown while gassed: slower wind-up, half damage
+var move_ticks: int = 0        # sim frames since the move started (move_frame lags it when slow)
+var move_momentum: int = 0     # forward momentum when the strike was thrown (1/16 mm per frame)
+
+var hitstun: int = 0
+var blockstun: int = 0
+var evade_type: int = 0
+var evade_frame: int = 0
+var counter_window: int = 0
+
+var buffered_move: int = MoveDB.NONE
+var buffer_frames: int = 0
+
+var push_x: int = 0            # remaining knockback (mm)
+var push_y: int = 0
+
+var knockdowns: int = 0        # whole fight
+var round_knockdowns: int = 0  # this round (3 = TKO)
+var kd_timer: int = 0
+var is_ko: int = 0
+var damage_dealt: int = 0
+
+
+func copy_from(o: Object) -> void:
+	pos_x = o.pos_x; pos_y = o.pos_y; prev_buttons = o.prev_buttons
+	vel_fwd = o.vel_fwd; vel_side = o.vel_side; move_momentum = o.move_momentum
+	weight_class = o.weight_class; stun = o.stun
+	hp_head = o.hp_head; hp_body = o.hp_body; hp_legs = o.hp_legs
+	cap_head = o.cap_head; cap_body = o.cap_body; cap_legs = o.cap_legs
+	regen_delay = o.regen_delay
+	stamina = o.stamina; max_stamina = o.max_stamina; stamina_delay = o.stamina_delay; exhausted = o.exhausted
+	guard = o.guard; guard_broken = o.guard_broken; guard_delay = o.guard_delay; blocking = o.blocking
+	move_id = o.move_id; move_frame = o.move_frame
+	move_hit_done = o.move_hit_done; move_connected = o.move_connected
+	move_slow = o.move_slow; move_ticks = o.move_ticks
+	hitstun = o.hitstun; blockstun = o.blockstun
+	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
+	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
+	push_x = o.push_x; push_y = o.push_y
+	knockdowns = o.knockdowns; round_knockdowns = o.round_knockdowns; kd_timer = o.kd_timer; is_ko = o.is_ko
+	damage_dealt = o.damage_dealt
+
+
+func to_ints() -> PackedInt64Array:
+	return PackedInt64Array([
+		pos_x, pos_y, prev_buttons, hp_head, hp_body, hp_legs, stamina, max_stamina,
+		guard, guard_broken, blocking, move_id, move_frame, move_hit_done, move_connected,
+		hitstun, blockstun, evade_type, evade_frame, counter_window, buffered_move,
+		buffer_frames, push_x, push_y, knockdowns, kd_timer, is_ko, damage_dealt,
+		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
+	])
+
+
+## Can act freely (walk, block, start strikes or head movement).
+func is_free() -> bool:
+	return (move_id == MoveDB.NONE and hitstun == 0 and blockstun == 0
+		and evade_type == 0 and kd_timer == 0 and is_ko == 0)
+
+
+func weight() -> int:
+	return Cfg.WEIGHT_VALUES[weight_class]
+
+
+## Out of gas: the tank is empty or the fighter is still recovering from emptying it.
+func is_gassed() -> bool:
+	return exhausted > 0 or stamina == 0
+
+
+func is_evading_now() -> bool:
+	return (evade_type != 0 and evade_frame >= Cfg.EVADE_ACTIVE_START
+		and evade_frame <= Cfg.EVADE_ACTIVE_END)

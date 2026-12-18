@@ -1,0 +1,83 @@
+## The complete state of a fight. Copying this object is a full save state:
+## rollback netcode = restore an old copy and re-run step() with corrected inputs.
+extends RefCounted
+
+const Cfg := preload("res://sim/FightConfig.gd")
+const FighterState := preload("res://sim/FighterState.gd")
+const SimRng := preload("res://sim/SimRng.gd")
+
+const RESULT_NONE: int = 0
+const RESULT_KO: int = 1
+const RESULT_TKO: int = 2
+const RESULT_DECISION: int = 3
+
+var frame: int = 0
+var round: int = 1
+var round_frames_left: int = Cfg.ROUND_FRAMES
+var break_frames_left: int = 0  # > 0 while fighters are in their corners between rounds
+var hitstop: int = 0            # frames left of impact freeze
+var rng_state: int = 1
+var winner: int = -1        # -1 fighting, 0 = P1, 1 = P2, 2 = draw
+var result: int = RESULT_NONE
+var fighters: Array = [FighterState.new(), FighterState.new()]
+
+
+func setup(seed_value: int) -> void:
+	frame = 0
+	round = 1
+	round_frames_left = Cfg.ROUND_FRAMES
+	break_frames_left = 0
+	hitstop = 0
+	rng_state = SimRng.next(seed_value)
+	winner = -1
+	result = RESULT_NONE
+	fighters = [FighterState.new(), FighterState.new()]
+	place_fighters()
+
+
+## Puts both fighters back at their starting marks (fight start and every new round).
+func place_fighters() -> void:
+	var half: int = Cfg.START_DISTANCE_MM / 2
+	for f: Object in fighters:
+		f.vel_fwd = 0
+		f.vel_side = 0
+	fighters[0].pos_x = 0
+	fighters[0].pos_y = half
+	fighters[1].pos_x = 0
+	fighters[1].pos_y = -half
+
+
+func duplicate_state() -> Object:
+	var c: Object = get_script().new()
+	c.copy_from(self)
+	return c
+
+
+func copy_from(o: Object) -> void:
+	frame = o.frame
+	round = o.round
+	round_frames_left = o.round_frames_left
+	break_frames_left = o.break_frames_left
+	hitstop = o.hitstop
+	rng_state = o.rng_state
+	winner = o.winner
+	result = o.result
+	for i: int in 2:
+		fighters[i].copy_from(o.fighters[i])
+
+
+## Seeded roll in [0, 999]. The only source of randomness the sim may use.
+func roll_permille() -> int:
+	rng_state = SimRng.next(rng_state)
+	return rng_state % 1000
+
+
+## 32-bit checksum of everything. Two machines with equal checksums have identical fights.
+func checksum() -> int:
+	var h: int = 2166136261
+	for v: int in [frame, round, round_frames_left, break_frames_left, hitstop, rng_state, winner, result]:
+		h = SimRng.hash_int(h, v)
+	for f: Object in fighters:
+		for v: int in f.to_ints():
+			h = SimRng.hash_int(h, v)
+	return h
