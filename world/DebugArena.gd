@@ -25,7 +25,7 @@ const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
 ## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
-const GAME_VERSION: String = "v0.2.6"
+const GAME_VERSION: String = "v0.2.9"
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -87,6 +87,8 @@ func _ready() -> void:
 		rig.setup(i, P_COLORS[i], self)
 		rig.set_weight_class(weight_classes[i])
 		_rigs.append(rig)
+	_rigs[0].opponent = _rigs[1]
+	_rigs[1].opponent = _rigs[0]
 	_camera = Camera3D.new()
 	_camera.fov = 55.0
 	add_child(_camera)
@@ -707,11 +709,14 @@ const CONTROLS: Array = [
 		["LT + X / Y", "E + J / I", "Body jab / body cross"],
 	]],
 	["LEGS", [
-		["A", "K", "Teep (push kick)"],
-		["B", "L", "Leg kick"],
+		["A", "K", "Lead leg kick"],
+		["LT + A", "E + K", "Lead body kick"],
+		["LB + A", "Q + K", "Lead head kick"],
+		["B", "L", "Rear leg kick"],
+		["LT + B", "E + L", "Rear body kick"],
+		["LB + B", "Q + L", "Rear head kick"],
 		["RB + A / B", "Shift + K / L", "Knee"],
-		["LT + B", "E + L", "Body kick"],
-		["LB + B", "Q + L", "Head kick"],
+		["LB + RB + A", "Q + Shift + K", "Teep (push kick)"],
 	]],
 	["COUNTERS", [
 		["They slip left", "They slip left", "Left hook (x2)"],
@@ -724,6 +729,7 @@ const CONTROLS: Array = [
 	["COMBOS  (alternate sides = fastest)", [
 		["X, Y, LB+X", "J, I, Q+J", "Jab-cross-hook: flows"],
 		["LB+X, B", "Q+J, L", "Hook into leg kick: flows"],
+		["Y, A", "I, K", "Cross into lead kick: flows"],
 		["Kick first", "Kick first", "Slower: the leg must land"],
 		["Y, Y", "I, I", "Same rear hand: slow"],
 	]],

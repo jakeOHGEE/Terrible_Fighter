@@ -64,6 +64,7 @@ var buffer_age: int = 0        # frames the front queued strike has waited
 var recent_damage: int = 0     # clean damage taken lately (fades over ~10 s)
 var kd_damage: int = 0         # recent damage at the moment of the last knockdown
 var kd_protect: int = 0        # frames left of post-knockdown protection
+var head_regen_delay: int = 0  # head health starts recovering when this reaches 0
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -92,6 +93,7 @@ func copy_from(o: Object) -> void:
 	guard_break_age = o.guard_break_age; evade_hold = o.evade_hold
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
+	head_regen_delay = o.head_regen_delay
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
@@ -110,7 +112,7 @@ func to_ints() -> PackedInt64Array:
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
-		recent_damage, kd_damage, kd_protect,
+		recent_damage, kd_damage, kd_protect, head_regen_delay,
 	])
 
 

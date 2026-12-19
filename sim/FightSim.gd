@@ -90,6 +90,10 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 			var fl: int = MoveDB.flow(f.move_id, f.buffered_move)
 			var after: int = Cfg.CHAIN_CANCEL_ON_CONNECT[fl] if f.move_connected == 1 \
 				else Cfg.CHAIN_CANCEL_ON_WHIFF[fl]
+			if _punch_into_kick(f.move_id, f.buffered_move) and fl != MoveDB.FLOW_AWKWARD:
+				# Punches roll straight into kicks: the hips are already turning.
+				after = (Cfg.PUNCH_KICK_CANCEL_ON_CONNECT if f.move_connected == 1
+					else Cfg.PUNCH_KICK_CANCEL_ON_WHIFF)[fl]
 			if after >= 0:
 				if MoveDB.is_kick(f.move_id):
 					after += Cfg.CHAIN_KICK_EXTRA_FRAMES
@@ -124,16 +128,20 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		_start_move(i, f.buffered_move, events, false)
 
 
+static func _punch_into_kick(prev: int, next: int) -> bool:
+	return prev != MoveDB.NONE and not MoveDB.is_kick(prev) and MoveDB.is_kick(next)
+
+
 func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel: bool) -> void:
 	var f: FighterState = fighter(i)
 	var move_id: int = requested_id
 	var too_close: bool = false
-	if move_id == MoveDB.HEAD_KICK:
+	if move_id == MoveDB.HEAD_KICK or move_id == MoveDB.LEAD_HEAD_KICK:
 		# No room for the leg to come round high: it comes out as a body kick.
 		var o: FighterState = fighter(1 - i)
 		if CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y) \
 				< Cfg.HEAD_KICK_MIN_RANGE_MM * Cfg.HEAD_KICK_MIN_RANGE_MM:
-			move_id = MoveDB.BODY_KICK
+			move_id = MoveDB.BODY_KICK if move_id == MoveDB.HEAD_KICK else MoveDB.LEAD_BODY_KICK
 			too_close = true
 	var m: Dictionary = MoveDB.get_move(move_id)
 	var was_gassed: bool = f.is_gassed()
@@ -142,6 +150,8 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	var chained: bool = prev != MoveDB.NONE and (is_cancel or f.since_move <= Cfg.CHAIN_GAP_FRAMES)
 	f.move_flow = MoveDB.flow(prev, move_id) if chained else -1
 	f.move_windup_pm = Cfg.CHAIN_WINDUP_PERMILLE[f.move_flow] if chained else 1000
+	if chained and _punch_into_kick(prev, move_id) and f.move_flow != MoveDB.FLOW_AWKWARD:
+		f.move_windup_pm = Cfg.PUNCH_KICK_WINDUP_PERMILLE[f.move_flow]
 	if was_gassed:
 		f.move_windup_pm = f.move_windup_pm * Cfg.GASSED_WINDUP_PERMILLE / 1000
 	if chained:
@@ -543,6 +553,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		_damage_zone(d, zone, chip)
 		if chip > 0:
 			d.regen_delay = maxi(d.regen_delay, Cfg.HP_REGEN_DELAY_FRAMES / 2) # chip heals sooner
+			d.head_regen_delay = maxi(d.head_regen_delay, Cfg.HP_REGEN_DELAY_FRAMES / 2)
 		a.damage_dealt += chip
 		state.add_stat(a_idx, Scoring.DAMAGE, chip)
 		state.add_stat(a_idx, Scoring.BLOCKED)
@@ -565,6 +576,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	_damage_zone(d, zone, dmg)
 	_lower_cap(d, zone, dmg * Cfg.PERMANENT_DAMAGE_PERMILLE / 1000)
 	d.regen_delay = Cfg.HP_REGEN_DELAY_FRAMES
+	d.head_regen_delay = Cfg.HEAD_REGEN_DELAY_FRAMES
 	a.damage_dealt += dmg
 	state.add_stat(a_idx, Scoring.DAMAGE, dmg)
 	state.add_stat(a_idx, Scoring.LANDED)
@@ -834,10 +846,15 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.stamina = mini(f.max_stamina, f.stamina + regen)
 
 	# Health recovery once the fighter has gone a while without taking a clean hit.
+	# The head clears sooner and faster than the body and legs (being rocked wears off).
+	var regen_tick: bool = f.kd_timer == 0 and f.is_ko == 0 and state.frame % Cfg.HP_REGEN_EVERY_FRAMES == 0
+	if f.head_regen_delay > 0:
+		f.head_regen_delay -= 1
+	elif regen_tick:
+		f.hp_head = mini(f.cap_head, f.hp_head + Cfg.HEAD_REGEN_PER_STEP)
 	if f.regen_delay > 0:
 		f.regen_delay -= 1
-	elif f.kd_timer == 0 and f.is_ko == 0 and state.frame % Cfg.HP_REGEN_EVERY_FRAMES == 0:
-		f.hp_head = mini(f.cap_head, f.hp_head + 1)
+	elif regen_tick:
 		f.hp_body = mini(f.cap_body, f.hp_body + 1)
 		f.hp_legs = mini(f.cap_legs, f.hp_legs + 1)
 
@@ -877,6 +894,7 @@ func _recover_from_knockdown(i: int, events: Array[Dictionary]) -> void:
 	f.burst_body = 0
 	f.recent_damage = 0
 	f.regen_delay = 0 # starts healing straight away
+	f.head_regen_delay = 0
 	f.kd_protect = Cfg.KD_PROTECT_FRAMES
 	events.append({"type": "kd_recover", "fighter": i, "recovered": bonus})
 
@@ -966,6 +984,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 		f.guard_broken = 0
 		f.guard_delay = 0
 		f.regen_delay = 0
+		f.head_regen_delay = 0
 		f.stun = 0
 		f.stamina_delay = 0
 		f.exhausted = 0

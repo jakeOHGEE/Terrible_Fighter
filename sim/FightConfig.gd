@@ -82,6 +82,8 @@ const WHIFF_KICK_MAX_STAMINA_DRAIN: int = 60
 # getting tagged for a while; the rest is permanent for the fight and lowers the cap.
 const HP_REGEN_DELAY_FRAMES: int = 150      # 2.5 s without taking a clean hit
 const HP_REGEN_EVERY_FRAMES: int = 2        # +1 health per zone every 2 frames (30/s)
+const HEAD_REGEN_DELAY_FRAMES: int = 90     # the head starts recovering after 1.5 s (body/legs 2.5 s)
+const HEAD_REGEN_PER_STEP: int = 2          # ...and twice as fast: 60/s
 const PERMANENT_DAMAGE_PERMILLE: int = 350  # 35% of each clean hit can't be healed
 
 # Head movement
@@ -118,6 +120,11 @@ const CHAIN_CANCEL_ON_CONNECT: Array[int] = [2, 6, -1]  # recovery frames before
 const CHAIN_CANCEL_ON_WHIFF: Array[int] = [8, -1, -1]   # whiffs: only natural follow-ups, and later
 const CHAIN_KICK_EXTRA_FRAMES: int = 3      # after a kick the leg has to land before cutting in
 const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
+# Punch -> kick: [natural, ok, awkward(unused)]. Rolls in sooner and winds up quicker than other
+# chains, because the punch has already started the hips turning.
+const PUNCH_KICK_CANCEL_ON_CONNECT: Array[int] = [0, 3, -1]
+const PUNCH_KICK_CANCEL_ON_WHIFF: Array[int] = [4, 8, -1]
+const PUNCH_KICK_WINDUP_PERMILLE: Array[int] = [650, 800, 1150]
 const INPUT_QUEUE_MAX_FRAMES: int = 20      # a queued press is dropped 1/3 s into the recovery if it can't come out
 
 # Hitstop: both fighters freeze for a few frames when a strike connects (impact weight).

@@ -29,7 +29,10 @@ const LEAD_UPPERCUT: int = 9
 const REAR_UPPERCUT: int = 10
 const HEAD_KICK: int = 11
 const BODY_KICK: int = 12
-const COUNT: int = 13
+const LEAD_LEG_KICK: int = 13
+const LEAD_BODY_KICK: int = 14
+const LEAD_HEAD_KICK: int = 15
+const COUNT: int = 16
 
 const ZONE_HEAD: int = 0
 const ZONE_BODY: int = 1
@@ -55,31 +58,31 @@ const EVADE_DUCK: int = 3
 const MOVES: Array[Dictionary] = [
 	{ # JAB
 		"limb": LIMB_LEAD_HAND, "name": "Jab", "windup": 8, "active": 3, "recovery": 11,
-		"damage": 45, "stamina_cost": 300, "range_mm": 1150, "zone": ZONE_HEAD,
+		"damage": 45, "stamina_cost": 300, "range_mm": 950, "zone": ZONE_HEAD,
 		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 40,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 	{ # CROSS
 		"limb": LIMB_REAR_HAND, "name": "Cross", "windup": 12, "active": 3, "recovery": 16,
-		"damage": 85, "stamina_cost": 520, "range_mm": 1250, "zone": ZONE_HEAD,
+		"damage": 85, "stamina_cost": 520, "range_mm": 1000, "zone": ZONE_HEAD,
 		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 70,
 		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 	{ # LEAD_HOOK
 		"limb": LIMB_LEAD_HAND, "name": "Lead Hook", "windup": 14, "active": 3, "recovery": 18,
-		"damage": 105, "stamina_cost": 620, "range_mm": 1000, "zone": ZONE_HEAD,
+		"damage": 105, "stamina_cost": 620, "range_mm": 750, "zone": ZONE_HEAD,
 		"guard_damage": 140, "hit_stun": 26, "block_stun": 12, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [EVADE_SLIP_LEFT],
 	},
 	{ # BODY_JAB
 		"limb": LIMB_LEAD_HAND, "name": "Body Jab", "windup": 9, "active": 3, "recovery": 13,
-		"damage": 40, "stamina_cost": 330, "range_mm": 1100, "zone": ZONE_BODY,
+		"damage": 40, "stamina_cost": 330, "range_mm": 1000, "zone": ZONE_BODY,
 		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 30,
 		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": false, "punishes": [],
 	},
 	{ # BODY_CROSS
 		"limb": LIMB_REAR_HAND, "name": "Body Cross", "windup": 13, "active": 3, "recovery": 18,
-		"damage": 80, "stamina_cost": 560, "range_mm": 1200, "zone": ZONE_BODY,
+		"damage": 80, "stamina_cost": 560, "range_mm": 1050, "zone": ZONE_BODY,
 		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 50,
 		"lunge_mm": 60, "stamina_drain": 600, "max_stamina_drain": 140, "kick": false, "punishes": [],
 	},
@@ -103,28 +106,28 @@ const MOVES: Array[Dictionary] = [
 	},
 	{ # REAR_HOOK
 		"limb": LIMB_REAR_HAND, "name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
-		"damage": 115, "stamina_cost": 680, "range_mm": 1000, "zone": ZONE_HEAD,
+		"damage": 115, "stamina_cost": 680, "range_mm": 725, "zone": ZONE_HEAD,
 		"guard_damage": 150, "hit_stun": 27, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_SLIP_RIGHT],
 	},
 	{ # LEAD_UPPERCUT
 		"limb": LIMB_LEAD_HAND, "name": "Lead Uppercut", "windup": 11, "active": 3, "recovery": 16,
-		"damage": 80, "stamina_cost": 480, "range_mm": 900, "zone": ZONE_HEAD,
+		"damage": 80, "stamina_cost": 480, "range_mm": 800, "zone": ZONE_HEAD,
 		"guard_damage": 130, "hit_stun": 26, "block_stun": 11, "push_mm": 30,
 		"lunge_mm": 220, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
 	},
 	{ # REAR_UPPERCUT
 		"limb": LIMB_REAR_HAND, "name": "Rear Uppercut", "windup": 14, "active": 3, "recovery": 19,
-		"damage": 110, "stamina_cost": 620, "range_mm": 900, "zone": ZONE_HEAD,
+		"damage": 110, "stamina_cost": 620, "range_mm": 800, "zone": ZONE_HEAD,
 		"guard_damage": 160, "hit_stun": 28, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 240, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
 	},
 	{ # HEAD_KICK - slow, expensive and easy to read, but it ends fights
 		"limb": LIMB_REAR_LEG, "name": "Head Kick", "windup": 22, "active": 4, "recovery": 26,
-		"damage": 175, "stamina_cost": 1150, "range_mm": 1400, "zone": ZONE_HEAD,
+		"damage": 150, "stamina_cost": 1150, "range_mm": 1400, "zone": ZONE_HEAD,
 		"guard_damage": 260, "hit_stun": 32, "block_stun": 14, "push_mm": 120,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
@@ -133,6 +136,26 @@ const MOVES: Array[Dictionary] = [
 		"damage": 125, "stamina_cost": 950, "range_mm": 1400, "zone": ZONE_BODY,
 		"guard_damage": 200, "hit_stun": 26, "block_stun": 12, "push_mm": 150,
 		"lunge_mm": 0, "stamina_drain": 450, "max_stamina_drain": 90, "kick": true, "punishes": [],
+	},
+	# Lead-leg (left) kicks: quicker and cheaper than the rear-leg versions, but lighter - the
+	# lead hip has less room to turn over.
+	{ # LEAD_LEG_KICK - quick chop to the lead thigh
+		"limb": LIMB_LEAD_LEG, "name": "Lead Leg Kick", "windup": 14, "active": 4, "recovery": 19,
+		"damage": 80, "stamina_cost": 680, "range_mm": 1300, "zone": ZONE_LEGS,
+		"guard_damage": 100, "hit_stun": 20, "block_stun": 9, "push_mm": 20,
+		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
+	},
+	{ # LEAD_BODY_KICK - lead round kick to the ribs
+		"limb": LIMB_LEAD_LEG, "name": "Lead Body Kick", "windup": 15, "active": 4, "recovery": 20,
+		"damage": 95, "stamina_cost": 780, "range_mm": 1350, "zone": ZONE_BODY,
+		"guard_damage": 160, "hit_stun": 24, "block_stun": 11, "push_mm": 120,
+		"lunge_mm": 0, "stamina_drain": 350, "max_stamina_drain": 70, "kick": true, "punishes": [],
+	},
+	{ # LEAD_HEAD_KICK - faster than the rear head kick, hits lighter
+		"limb": LIMB_LEAD_LEG, "name": "Lead Head Kick", "windup": 19, "active": 4, "recovery": 24,
+		"damage": 120, "stamina_cost": 980, "range_mm": 1350, "zone": ZONE_HEAD,
+		"guard_damage": 210, "hit_stun": 30, "block_stun": 13, "push_mm": 100,
+		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 ]
 

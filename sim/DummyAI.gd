@@ -65,7 +65,10 @@ const LU: int = FightInput.LEAD | FightInput.MOD_CLOSE
 const RU: int = FightInput.REAR | FightInput.MOD_CLOSE
 const BJ: int = FightInput.LEAD | FightInput.MOD_BODY
 const BC: int = FightInput.REAR | FightInput.MOD_BODY
-const TEEP: int = FightInput.KICK_LEAD
+const TEEP: int = FightInput.TEEP_CHORD
+const LLK: int = FightInput.KICK_LEAD
+const LBK: int = FightInput.KICK_LEAD | FightInput.MOD_BODY
+const LHK: int = FightInput.KICK_LEAD | FightInput.MOD_HOOK
 const LEGK: int = FightInput.KICK_REAR
 const KNEE: int = FightInput.KICK_REAR | FightInput.MOD_CLOSE
 const HK: int = FightInput.KICK_REAR | FightInput.MOD_HOOK
@@ -95,6 +98,10 @@ const COMBOS: Array = [
 	[[J, BK], 4, 1350],
 	[[J, C, HK], 2, 1350],
 	[[LH, HK], 2, 1300],
+	[[LLK], 3, 1400],
+	[[C, LLK], 4, 1350],
+	[[J, C, LBK], 3, 1350],
+	[[C, LHK], 2, 1300],
 ]
 
 # Model "habit" values are decaying event counts x1000; HABIT_STRONG ~ a few recent repeats.
@@ -226,7 +233,8 @@ func _uppers() -> int:
 
 func _kicks() -> int:
 	return (_strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK] + _strikes[MoveDB.HEAD_KICK]
-		+ _strikes[MoveDB.BODY_KICK])
+		+ _strikes[MoveDB.BODY_KICK] + _strikes[MoveDB.LEAD_LEG_KICK] + _strikes[MoveDB.LEAD_BODY_KICK]
+		+ _strikes[MoveDB.LEAD_HEAD_KICK])
 
 
 ## How much of their offence goes to the body and legs (vs the head), from what it has seen.
@@ -590,7 +598,8 @@ func _weight(c: Array, d: int) -> int:
 	var has_lh: bool = buttons.has(LH)
 	var has_rh: bool = buttons.has(RH)
 	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE)
-	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK)
+	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK) \
+		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK)
 	# Set traps for their favourite head movement.
 	if has_lh:
 		w += w * mini(3000, _evades[FightInput.EVADE_SLIP_LEFT]) / 1000
@@ -605,7 +614,7 @@ func _weight(c: Array, d: int) -> int:
 	if _pressure() and (buttons == [TEEP] or buttons == [J]):
 		w *= 3
 	# Runner: chop the legs.
-	if _runner() and buttons.has(LEGK):
+	if _runner() and (buttons.has(LEGK) or buttons.has(LLK)):
 		w *= 3
 	# Kicker: get inside and work close.
 	if _kicks() >= HABIT_STRONG and (has_lh or has_rh or has_up):

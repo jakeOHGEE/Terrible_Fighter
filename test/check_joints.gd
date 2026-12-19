@@ -40,7 +40,11 @@ func measure(rig, tag: String) -> void:
 				note("elbow bends inward-up (dot allowed, -1 worst)", b2.normalized().dot(allowed), tag, false)
 			note("hand behind shoulder (m)", w.z - s.z, tag)
 			var cross: float = w.x if side == "lead" else -w.x
-			note("hand crossed past centre (m)", cross, tag)
+			# A punch aimed onto the opponent's chin may finish across the centre line (hooks);
+			# measure how far past the allowance for that moment it goes.
+			var aim_w: float = float(rig._aim_w.get(side, 0.0)) if rig._aim_w != null else 0.0
+			var allowance: float = lerpf(rig.HAND_CROSS_MAX, rig.AIM_CROSS_MAX, aim_w)
+			note("hand crossed past centre (m)", cross - (allowance - rig.HAND_CROSS_MAX), tag)
 func _init() -> void:
 	var scene: Node = (load("res://world/DebugArena.tscn") as PackedScene).instantiate()
 	root.add_child(scene)
@@ -48,7 +52,8 @@ func _init() -> void:
 	scene.ai_mode = 0
 	var moves := {"jab": FI.LEAD, "cross": FI.REAR, "lhook": FI.LEAD | FI.MOD_HOOK, "rhook": FI.REAR | FI.MOD_HOOK,
 		"lupper": FI.LEAD | FI.MOD_CLOSE, "rupper": FI.REAR | FI.MOD_CLOSE, "bjab": FI.LEAD | FI.MOD_BODY,
-		"bcross": FI.REAR | FI.MOD_BODY, "teep": FI.KICK_LEAD, "legkick": FI.KICK_REAR,
+		"bcross": FI.REAR | FI.MOD_BODY, "teep": FI.TEEP_CHORD, "legkick": FI.KICK_REAR, "llegkick": FI.KICK_LEAD,
+		"lbodykick": FI.KICK_LEAD | FI.MOD_BODY, "lheadkick": FI.KICK_LEAD | FI.MOD_HOOK,
 		"knee": FI.KICK_REAR | FI.MOD_CLOSE, "bodykick": FI.KICK_REAR | FI.MOD_BODY, "headkick": FI.KICK_REAR | FI.MOD_HOOK}
 	for name in moves:
 		for dist in [800, 1200, 1800]:

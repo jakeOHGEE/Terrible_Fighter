@@ -53,6 +53,14 @@ const GAIT_STEP_MAX: float = 0.2
 const GAIT_OVERLAP: float = 0.6      # the other foot may lift once this one is 60% through
 const GAIT_REACH: float = 0.32       # a planted foot this far behind steps no matter what
 const MAX_FRAME_DELTA: float = 1.0 / 20.0
+const AIM_START: float = 0.6        # strike clock: start pulling the glove onto the target...
+const AIM_END: float = 2.5          # ...and let go of it during the recovery
+const HEAD_RADIUS: float = 0.105
+const RIBS_RADIUS: float = 0.13
+const GLOVE_RADIUS: float = 0.085
+const AIM_OVERLAP: float = 0.02     # sink in a touch on contact
+const AIM_CROSS_MAX: float = 0.5    # how far past the centre line an aimed punch may finish
+const POLE_OMEGA: float = 28.0       # how fast elbows / knees turn to a new direction
 const WEIGHT_OMEGA: float = 16.0     # weight shift follows the steps through a spring (no wobble)
 
 # Hit-reaction springs (stiffness, damping ratio < 1 = a little wobble)
@@ -70,6 +78,10 @@ const LAYER_RAGDOLL: int = 2
 var index: int = 0
 var color: Color = Color.RED
 var reduced_motion: bool = false
+## The other fighter's rig: punches aim at its actual head / ribs so a punch that lands is a
+## punch that visibly touches (set by the arena).
+var opponent: Node3D = null
+var _aim_w: Dictionary = {}
 
 var weight_class: int = 1
 const WEIGHT_SCALE: Array[Vector3] = [Vector3(0.94, 0.97, 0.94), Vector3.ONE, Vector3(1.13, 1.03, 1.13)]
@@ -125,6 +137,9 @@ var _velocity: Vector3 = Vector3.ZERO
 var _prev_local_v: Vector3 = Vector3.ZERO
 var _lean: Vector3 = Vector3.ZERO
 var _last_step_side: String = ""
+var _limit_side: Dictionary = {}  # joint -> which edge of its limit it was last held at
+var _poles: Dictionary = {}       # smoothed elbow / knee directions (no snapping between moves)
+var _poles_v: Dictionary = {}
 
 # Springs
 var _spr_rot: Vector3 = Vector3.ZERO
@@ -574,6 +589,18 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		lead_hand = lead_hand.lerp(Vector3(-0.45, 0.05, -0.2), sv)
 		rot.x += -0.25 * sv
 
+	# ---- contact: in the last part of the wind-up and through the active frames, the punching
+	# hand is pulled onto the opponent's head / ribs (as far as the arm reaches)
+	_aim_w = {"lead": 0.0, "rear": 0.0}
+	if striking and opponent != null and not MoveDB.is_kick(f.move_id):
+		var aim: Dictionary = _punch_aim(f, alpha, rot, off)
+		if not aim.is_empty():
+			_aim_w[aim["side"]] = float(aim["w"])
+			if String(aim["side"]) == "lead":
+				lead_hand = lead_hand.lerp(aim["point"], float(aim["w"]))
+			else:
+				rear_hand = rear_hand.lerp(aim["point"], float(aim["w"]))
+
 	# ---- second-order follow for hands: fluid motion with follow-through, no teleports
 	if not _smooth_ready:
 		_hand["lead"] = lead_hand
@@ -607,10 +634,26 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_pivot.position = Vector3(0, HIP_Y, 0) + off
 	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3, 0, rocked * sin(_time * 2.7) * 0.15)
 
+	# ---- elbows and knees turn to a move's direction over a few frames instead of snapping
+	var pole_targets: Dictionary = {"lead_elbow": lead_elbow, "rear_elbow": rear_elbow,
+		"lead_knee": lead_knee, "rear_knee": rear_knee}
+	for k: String in pole_targets:
+		var want: Vector3 = (pole_targets[k] as Vector3).normalized()
+		if not _poles.has(k):
+			_poles[k] = want
+			_poles_v[k] = Vector3.ZERO
+		_follow(_poles, _poles_v, k, want, POLE_OMEGA, delta)
+	lead_elbow = _poles["lead_elbow"]
+	rear_elbow = _poles["rear_elbow"]
+	lead_knee = _poles["lead_knee"]
+	rear_knee = _poles["rear_knee"]
+
 	# ---- arms
 	for side: String in ["lead", "rear"]:
 		var sh: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
-		var limited_hand: Vector3 = _limit_hand(side, sh, (_hand[side] as Vector3) + hands_jolt)
+		# A hook finishing on the chin crosses the centre line; that's allowed only while aimed.
+		var cross_max: float = lerpf(HAND_CROSS_MAX, AIM_CROSS_MAX, float(_aim_w.get(side, 0.0)))
+		var limited_hand: Vector3 = _limit_hand(side, sh, (_hand[side] as Vector3) + hands_jolt, cross_max)
 		if limited_hand != (_hand[side] as Vector3) + hands_jolt:
 			# Pull the spring state in too (and kill the outward velocity) so it doesn't fight the limit.
 			_hand[side] = limited_hand - hands_jolt
@@ -643,6 +686,43 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		else:
 			foot_local = _body.to_local(_foot_world(side))
 		_place_leg(side, hip, foot_local, lead_knee if side == "lead" else rear_knee, true)
+
+
+## Where the punching glove should be to touch the opponent this frame (pivot space), and how
+## much to blend toward it. Empty when there's nothing to aim at.
+func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Dictionary:
+	var m: Dictionary = MoveDB.get_move(f.move_id)
+	var limb: int = int(m["limb"])
+	if limb > MoveDB.LIMB_REAR_HAND:
+		return {}
+	var wu: float = float(m["windup"])
+	var fm: float = maxf(0.0, float(f.move_frame) - 1.0 + alpha)
+	if f.move_windup_pm != 1000 and f.move_frame < int(m["windup"]):
+		fm = minf(wu, maxf(0.0, float(f.move_ticks) - 1.0 + alpha) * 1000.0 / float(f.move_windup_pm))
+	var sc: float = StrikePoses.clock(fm, wu, float(m["active"]), float(m["recovery"]))
+	var w: float = smoothstep(AIM_START, 1.0, sc) * (1.0 - smoothstep(2.0, AIM_END, sc))
+	if w <= 0.0:
+		return {}
+	var opp: Node3D = opponent
+	var target: Vector3
+	var radius: float
+	if int(m["zone"]) == MoveDB.ZONE_HEAD:
+		var head: Node3D = opp.get("_parts")["head"]
+		target = head.global_position
+		radius = HEAD_RADIUS
+	else:
+		var chest: Node3D = opp.get("_parts")["chest"]
+		target = chest.global_position - chest.global_transform.basis.y.normalized() * 0.1
+		radius = RIBS_RADIUS
+	# This frame's torso placement (the pivot node itself is only updated further down).
+	var piv: Transform3D = _body.global_transform * Transform3D(Basis.from_euler(rot), Vector3(0, HIP_Y, 0) + off)
+	var t_local: Vector3 = piv.affine_inverse() * target
+	var side: String = "lead" if limb == MoveDB.LIMB_LEAD_HAND else "rear"
+	var sh: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+	var dir: Vector3 = (t_local - sh).normalized()
+	# Glove surface just touching the target surface.
+	var point: Vector3 = t_local - dir * (radius + GLOVE_RADIUS - AIM_OVERLAP)
+	return {"side": side, "point": point, "w": w}
 
 
 ## Weight transfer while walking: the hips ride over the planted foot while the other one
@@ -799,6 +879,11 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 				_spr_head_v += Vector3(1.5, 11.0, 6.0) * s
 				_spr_rot_v += Vector3(0.5, 3.0, 1.5) * s
 				_spr_off_v += Vector3(-0.25, 0, 0.3) * s
+			elif move_id == MoveDB.LEAD_HEAD_KICK:
+				# Lead shin lands on the other side of the head (like a left hook, but bigger).
+				_spr_head_v += Vector3(2.0, 12.0, 8.0) * s
+				_spr_rot_v += Vector3(0.6, 3.2, 2.2) * s
+				_spr_off_v += Vector3(-0.35, -0.05, 0.2) * s
 			elif move_id == MoveDB.HEAD_KICK:
 				# Shin across the side of the head: big sideways whip of head and shoulders.
 				_spr_head_v += Vector3(2.0, -13.0, -9.0) * s
@@ -830,6 +915,9 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 				# Round kick to the ribs: folds sideways over the liver.
 				_spr_rot_v += Vector3(0, -1.2, -2.2) * s
 				_spr_off_v += Vector3(0.35, 0, 0) * s
+			elif move_id == MoveDB.LEAD_BODY_KICK:
+				_spr_rot_v += Vector3(0, 1.1, 2.0) * s
+				_spr_off_v += Vector3(-0.3, 0, 0) * s
 		_:
 			# Leg kick buckles the lead leg.
 			_buckle_v += 5.0 * s
@@ -1297,7 +1385,7 @@ func _place_arm(side: String, shoulder: Vector3, hand: Vector3, pole: Vector3, l
 	if limited:
 		var outward: Vector3 = Vector3(-1, 0, 0) if side == "lead" else Vector3(1, 0, 0)
 		var allowed: Vector3 = (outward + Vector3(0, -0.6, 0.4)).normalized()
-		pts[0] = _limit_bend(shoulder, pts[0], pts[1], UPPER_ARM, allowed, ELBOW_MIN_DOT)
+		pts[0] = _limit_bend(shoulder, pts[0], pts[1], UPPER_ARM, allowed, ELBOW_MIN_DOT, _limit_side, side + "_elbow")
 	ik_debug[side + "_arm"] = [shoulder, pts[0], pts[1]]
 	_seg(_parts[side + "_upper"], shoulder, pts[0])
 	_seg(_parts[side + "_fore"], pts[0], pts[1])
@@ -1311,7 +1399,7 @@ func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, limite
 	if limited:
 		# Work in the pelvis frame: it turns over on kicks, so "forward" for the knee turns with it.
 		var fwd: Vector3 = (_pivot.transform.basis * Vector3(0, 0, -1)).normalized()
-		pts[0] = _limit_bend(hip, pts[0], pts[1], THIGH, fwd, KNEE_MIN_FWD)
+		pts[0] = _limit_bend(hip, pts[0], pts[1], THIGH, fwd, KNEE_MIN_FWD, _limit_side, side + "_knee")
 		# Hip: the thigh can't swing far behind the pelvis. Rotate the whole leg forward about
 		# the hip's side axis if it does (lengths stay the same; the foot gives way).
 		var thigh: Vector3 = (pts[0] - hip).normalized()
@@ -1336,7 +1424,7 @@ func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, limite
 ## Keeps a solved middle joint (knee/elbow) on the allowed side: if its bend direction points
 ## too far away from `allowed`, it is swung around the root-end line (lengths unchanged).
 static func _limit_bend(a: Vector3, joint: Vector3, end: Vector3, l1: float, allowed: Vector3,
-		min_dot: float) -> Vector3:
+		min_dot: float, keep: Dictionary = {}, key: String = "") -> Vector3:
 	var line: Vector3 = end - a
 	if line.length() < 0.001:
 		return joint
@@ -1357,6 +1445,13 @@ static func _limit_bend(a: Vector3, joint: Vector3, end: Vector3, l1: float, all
 	# Rotate the bend toward the allowed side until it sits on the limit.
 	var side: Vector3 = dir.cross(ok).normalized()
 	var s: float = 1.0 if b.dot(side) >= 0.0 else -1.0
+	# Near straight-backwards either side is as close, and picking by sign alone flips the joint
+	# from one limit edge to the other in a single frame (looks like a snapped limb). Stay on the
+	# side it was on unless it's clearly on the other.
+	if key != "" and keep.has(key) and absf(b.dot(side)) < 0.6:
+		s = float(keep[key])
+	if key != "":
+		keep[key] = s
 	var limit_angle: float = acos(clampf(min_dot, -1.0, 1.0))
 	var nb: Vector3 = (ok * cos(limit_angle) + side * s * sin(limit_angle)).normalized()
 	return a + dir * along + nb * h
@@ -1364,14 +1459,15 @@ static func _limit_bend(a: Vector3, joint: Vector3, end: Vector3, l1: float, all
 
 ## Keeps a hand inside a sane envelope around its shoulder (pivot space), so spring overshoot
 ## and hit reactions can't fling it behind the back or across the body.
-static func _limit_hand(side: String, shoulder: Vector3, hand: Vector3) -> Vector3:
+static func _limit_hand(side: String, shoulder: Vector3, hand: Vector3,
+		cross_max: float = HAND_CROSS_MAX) -> Vector3:
 	var h: Vector3 = hand
 	h.z = minf(h.z, shoulder.z + HAND_BEHIND_MAX)
 	h.y = clampf(h.y, shoulder.y - HAND_BELOW_MAX, shoulder.y + HAND_ABOVE_MAX)
 	if side == "lead":
-		h.x = minf(h.x, HAND_CROSS_MAX)
+		h.x = minf(h.x, cross_max)
 	else:
-		h.x = maxf(h.x, -HAND_CROSS_MAX)
+		h.x = maxf(h.x, -cross_max)
 	return h
 
 

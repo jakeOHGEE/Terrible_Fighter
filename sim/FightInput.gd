@@ -11,7 +11,7 @@ const MOVE_LEFT: int = 1 << 2    # circle left
 const MOVE_RIGHT: int = 1 << 3   # circle right
 const LEAD: int = 1 << 4         # X  - lead hand
 const REAR: int = 1 << 5         # Y  - rear hand
-const KICK_LEAD: int = 1 << 6    # A  - teep
+const KICK_LEAD: int = 1 << 6    # A  - lead (left) kick
 const KICK_REAR: int = 1 << 7    # B  - rear leg kick
 const MOD_HOOK: int = 1 << 8     # LB - hook variant
 const MOD_BODY: int = 1 << 9     # LT - body variant
@@ -20,6 +20,8 @@ const BLOCK: int = 1 << 11       # RT - high guard
 const SLIP_LEFT: int = 1 << 12   # right stick left
 const SLIP_RIGHT: int = 1 << 13  # right stick right
 const DUCK: int = 1 << 14        # right stick down
+## Teep: hold both bumpers and press A (LB + RB + A / Q + Shift + K).
+const TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_LEAD
 
 const EVADE_NONE: int = MoveDB.EVADE_NONE
 const EVADE_SLIP_LEFT: int = MoveDB.EVADE_SLIP_LEFT
@@ -46,9 +48,15 @@ static func strike_from(pressed: int, held: int) -> int:
 			return MoveDB.REAR_UPPERCUT
 		return MoveDB.CROSS
 	if pressed & KICK_LEAD:
+		if (held & (MOD_HOOK | MOD_CLOSE)) == (MOD_HOOK | MOD_CLOSE):
+			return MoveDB.TEEP
 		if held & MOD_CLOSE:
 			return MoveDB.REAR_KNEE
-		return MoveDB.TEEP
+		if held & MOD_HOOK:
+			return MoveDB.LEAD_HEAD_KICK
+		if held & MOD_BODY:
+			return MoveDB.LEAD_BODY_KICK
+		return MoveDB.LEAD_LEG_KICK
 	if pressed & KICK_REAR:
 		if held & MOD_CLOSE:
 			return MoveDB.REAR_KNEE

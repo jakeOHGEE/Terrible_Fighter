@@ -98,7 +98,7 @@ static func random_inputs(seed_value: int, frames: int) -> PackedInt64Array:
 # --------------------------------------------------------------------------- strikes
 
 static func test_jab_hits_in_range() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.LEAD}, {})
 	var hit: Dictionary = find(ev, "hit")
 	if hit.is_empty():
@@ -128,7 +128,7 @@ static func test_strike_costs_stamina() -> String:
 
 
 static func test_block_reduces_damage_and_guard() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 40, {2: FightInput.REAR}, {}, 0, FightInput.BLOCK)
 	if find(ev, "blocked").is_empty():
 		return "expected a blocked event"
@@ -152,7 +152,7 @@ static func test_high_and_low_guard() -> String:
 		[FightInput.KICK_REAR, FightInput.BLOCK, false],
 	]
 	for c: Array in cases:
-		var sim: FightSim = make_sim(1100)
+		var sim: FightSim = make_sim(900)
 		var ev: Array[Dictionary] = run(sim, 50, {1: int(c[0])}, {}, 0, int(c[1]))
 		var was_blocked: bool = not find(ev, "blocked").is_empty() and find(ev, "hit").is_empty()
 		if was_blocked != bool(c[2]):
@@ -166,7 +166,7 @@ static func test_high_and_low_guard() -> String:
 static func test_holding_slip_keeps_evading() -> String:
 	# Hold the slip: still evading well after a tapped slip would have ended, and it costs
 	# stamina while held.
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	run(sim, 3, {}, {})
 	var st0: int = sim.fighter(1).stamina
 	run(sim, 25, {}, {}, 0, FightInput.SLIP_RIGHT)
@@ -185,7 +185,7 @@ static func test_holding_slip_keeps_evading() -> String:
 
 
 static func test_guard_break_lasts_until_distance() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var f: FighterState = sim.fighter(1)
 	f.guard_broken = Cfg.GUARD_BREAK_FRAMES
 	run(sim, Cfg.GUARD_BREAK_FRAMES + 30, {}, {})
@@ -206,12 +206,12 @@ static func test_guard_break_lasts_until_distance() -> String:
 
 
 static func test_kicks_damage_legs_and_body() -> String:
-	var sim: FightSim = make_sim(1100)
+	var sim: FightSim = make_sim(900)
 	run(sim, 50, {1: FightInput.KICK_REAR}, {})
 	if sim.fighter(1).hp_legs >= Cfg.MAX_HP_LEGS:
 		return "leg kick should damage the legs"
 	sim = make_sim(1300)
-	run(sim, 50, {1: FightInput.KICK_LEAD}, {})
+	run(sim, 50, {1: FightInput.TEEP_CHORD}, {})
 	if sim.fighter(1).hp_body >= Cfg.MAX_HP_BODY:
 		return "teep should damage the body"
 	return ""
@@ -296,10 +296,10 @@ static func test_overwork_wears_down_max_stamina() -> String:
 
 static func test_hook_and_knee_land_from_normal_range() -> String:
 	for btn: int in [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_CLOSE]:
-		var sim: FightSim = make_sim(1100)
+		var sim: FightSim = make_sim(900)
 		var ev: Array[Dictionary] = run(sim, 40, {1: btn}, {})
 		if find(ev, "hit").is_empty():
-			return "button %d should land from 1.1 m thanks to its step-in" % btn
+			return "button %d should land from 0.9 m thanks to its step-in" % btn
 	return ""
 
 
@@ -316,7 +316,7 @@ static func test_guard_breaks_under_pressure() -> String:
 
 
 static func test_combo_cancel_on_hit() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	# Cross pressed just as the jab lands; it cancels the jab's recovery.
 	var lands: int = int(MoveDB.get_move(MoveDB.JAB)["windup"]) + 2
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.LEAD, lands: FightInput.REAR}, {})
@@ -335,7 +335,7 @@ static func test_whiff_cancels_later_than_hit() -> String:
 	# Same jab -> cross, once landing (1000 mm) and once whiffing (2000 mm). The whiffed jab
 	# may still flow into the cross (natural pair) but only later in its recovery.
 	var starts: Array[int] = []
-	for d: int in [1000, 2000]:
+	for d: int in [850, 2000]:
 		var sim: FightSim = make_sim(d)
 		var at: int = -1
 		for k: int in range(1, 60):
@@ -354,7 +354,7 @@ static func test_whiff_cancels_later_than_hit() -> String:
 static func test_awkward_pair_never_cuts_in() -> String:
 	# Rear hand twice (cross -> cross) is awkward: the second waits for the first to finish
 	# and winds up slower.
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 80, {1: FightInput.REAR, 6: FightInput.REAR}, {})
 	var second: Dictionary = {}
 	for e: Dictionary in ev:
@@ -369,7 +369,7 @@ static func test_awkward_pair_never_cuts_in() -> String:
 
 ## Frame on which the 3rd strike of a combination first becomes active.
 static func _third_active_frame(moves: Array[int], buttons: Array[int]) -> int:
-	var sim: FightSim = make_sim(1100)
+	var sim: FightSim = make_sim(900)
 	var f: FighterState = sim.fighter(0)
 	var started: int = 0
 	var k_press: int = 1
@@ -390,13 +390,88 @@ static func _third_active_frame(moves: Array[int], buttons: Array[int]) -> int:
 	return 9999
 
 
+static func test_lead_kick_controls() -> String:
+	var cases: Array = [
+		[FightInput.KICK_LEAD, MoveDB.LEAD_LEG_KICK, "A"],
+		[FightInput.KICK_LEAD | FightInput.MOD_BODY, MoveDB.LEAD_BODY_KICK, "LT + A"],
+		[FightInput.KICK_LEAD | FightInput.MOD_HOOK, MoveDB.LEAD_HEAD_KICK, "LB + A"],
+		[FightInput.KICK_LEAD | FightInput.MOD_CLOSE, MoveDB.REAR_KNEE, "RB + A"],
+		[FightInput.TEEP_CHORD, MoveDB.TEEP, "LB + RB + A"],
+	]
+	for c: Array in cases:
+		var sim: FightSim = make_sim(1300)
+		run(sim, 2, {1: int(c[0])}, {})
+		if sim.fighter(0).move_id != int(c[1]):
+			return "%s should throw %s, got %d" % [c[2], MoveDB.get_move(int(c[1]))["name"],
+				sim.fighter(0).move_id]
+	# Holding both bumpers first, then pressing A, also teeps.
+	var both: int = FightInput.MOD_HOOK | FightInput.MOD_CLOSE
+	var sim2: FightSim = make_sim(1300)
+	run(sim2, 4, {1: both, 2: both, 3: FightInput.TEEP_CHORD}, {})
+	if sim2.fighter(0).move_id != MoveDB.TEEP:
+		return "holding LB + RB then pressing A should teep"
+	# Both bumpers without A throw nothing.
+	var sim3: FightSim = make_sim(1300)
+	run(sim3, 4, {1: both}, {})
+	if sim3.fighter(0).move_id != MoveDB.NONE:
+		return "LB + RB alone shouldn't throw anything"
+	return ""
+
+
+static func test_lead_kicks_land() -> String:
+	var zones: Dictionary = {FightInput.KICK_LEAD: "hp_legs", FightInput.KICK_LEAD | FightInput.MOD_BODY: "hp_body",
+		FightInput.KICK_LEAD | FightInput.MOD_HOOK: "hp_head"}
+	for b: int in zones:
+		var sim: FightSim = make_sim(1250)
+		var d: FighterState = sim.fighter(1)
+		var before: int = int(d.get(zones[b]))
+		var ev: Array[Dictionary] = run(sim, 60, {1: b}, {})
+		if find(ev, "hit").is_empty() or int(d.get(zones[b])) >= before:
+			return "lead kick (%d) should land on %s" % [b, zones[b]]
+	# Too close for the lead head kick: it comes out as the lead body kick.
+	var close: FightSim = make_sim(700)
+	run(close, 3, {1: FightInput.KICK_LEAD | FightInput.MOD_HOOK}, {})
+	if close.fighter(0).move_id != MoveDB.LEAD_BODY_KICK:
+		return "a lead head kick from too close should become a lead body kick"
+	return ""
+
+
+static func test_punch_into_kick_flows() -> String:
+	# Cross -> lead leg kick and hook -> rear leg kick roll in faster than the same kick after
+	# a kick (the leg has to land first), and as fast as the punch -> punch version.
+	var pk: int = _third_active_frame([MoveDB.JAB, MoveDB.CROSS, MoveDB.LEAD_LEG_KICK],
+		[FightInput.LEAD, FightInput.REAR, FightInput.KICK_LEAD])
+	var kk: int = _third_active_frame([MoveDB.JAB, MoveDB.REAR_LEG_KICK, MoveDB.LEAD_LEG_KICK],
+		[FightInput.LEAD, FightInput.KICK_REAR, FightInput.KICK_LEAD])
+	var hk: int = _third_active_frame([MoveDB.JAB, MoveDB.LEAD_HOOK, MoveDB.REAR_LEG_KICK],
+		[FightInput.LEAD, FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR])
+	if pk >= 9999 or hk >= 9999:
+		return "punch -> kick combos didn't complete (%d, %d)" % [pk, hk]
+	if kk < 9999 and pk >= kk:
+		return "cross -> kick should be quicker than kick -> kick (%d vs %d)" % [pk, kk]
+	return ""
+
+
+static func test_head_recovers_faster() -> String:
+	var sim: FightSim = make_sim(3000)
+	var f: FighterState = sim.fighter(0)
+	f.hp_head = 200; f.hp_body = 200
+	f.regen_delay = Cfg.HP_REGEN_DELAY_FRAMES
+	f.head_regen_delay = Cfg.HEAD_REGEN_DELAY_FRAMES
+	run(sim, Cfg.HP_REGEN_DELAY_FRAMES + 60, {}, {})
+	if f.hp_head - 200 < (f.hp_body - 200) * 3 / 2:
+		return "temporary head damage should come back faster than body (+%d vs +%d)" % [
+			f.hp_head - 200, f.hp_body - 200]
+	return ""
+
+
 static func test_natural_combo_flows_faster() -> String:
 	# The handoff's example: jab -> cross -> teep should land its third strike sooner than
 	# teep -> cross -> teep (starting from a kick, the leg has to land first).
 	var natural: int = _third_active_frame([MoveDB.JAB, MoveDB.CROSS, MoveDB.TEEP],
-		[FightInput.LEAD, FightInput.REAR, FightInput.KICK_LEAD])
+		[FightInput.LEAD, FightInput.REAR, FightInput.TEEP_CHORD])
 	var clunky: int = _third_active_frame([MoveDB.TEEP, MoveDB.CROSS, MoveDB.TEEP],
-		[FightInput.KICK_LEAD, FightInput.REAR, FightInput.KICK_LEAD])
+		[FightInput.TEEP_CHORD, FightInput.REAR, FightInput.TEEP_CHORD])
 	if natural >= 9999 or clunky >= 9999:
 		return "combination didn't complete (natural %d, clunky %d)" % [natural, clunky]
 	if natural >= clunky:
@@ -425,7 +500,7 @@ static func test_jab_hook_is_natural() -> String:
 static func test_early_press_is_queued() -> String:
 	# Pressing the cross during the jab's wind-up (long before the old 8-frame buffer) still
 	# comes out as a combination.
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 70, {1: FightInput.LEAD, 3: FightInput.REAR}, {})
 	if count(ev, "strike_start") != 2:
 		return "early cross should be queued, got %d strikes" % count(ev, "strike_start")
@@ -453,7 +528,7 @@ static func test_input_buffer() -> String:
 # --------------------------------------------------------------------------- defence
 
 static func test_slip_evades_and_opens_counter() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {3: FightInput.SLIP_RIGHT})
 	if find(ev, "evaded").is_empty():
 		return "slip should evade the jab"
@@ -472,7 +547,7 @@ static func test_slip_evades_and_opens_counter() -> String:
 
 
 static func test_duck_does_not_avoid_body_shots() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 25,
 		{1: FightInput.LEAD | FightInput.MOD_BODY}, {3: FightInput.DUCK})
 	if find(ev, "hit").is_empty():
@@ -481,7 +556,7 @@ static func test_duck_does_not_avoid_body_shots() -> String:
 
 
 static func test_caught_mid_strike_multiplier() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	# P2 throws a cross; P1's faster jab lands during its windup.
 	var ev: Array[Dictionary] = run(sim, 12, {1: FightInput.LEAD}, {1: FightInput.REAR})
 	var hit: Dictionary = find(ev, "hit")
@@ -494,7 +569,7 @@ static func test_caught_mid_strike_multiplier() -> String:
 
 static func test_one_leg_counter() -> String:
 	# Any strike landing while they're kicking catches them on one leg.
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 12, {1: FightInput.LEAD}, {1: FightInput.KICK_REAR})
 	var hit: Dictionary = find(ev, "hit")
 	if hit.is_empty() or int(hit["attacker"]) != 0:
@@ -506,7 +581,7 @@ static func test_one_leg_counter() -> String:
 
 static func test_body_shot_catches_head_movement() -> String:
 	# Slipping takes the head away, not the body: a body jab lands during the slip at x1.5.
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD | FightInput.MOD_BODY},
 		{3: FightInput.SLIP_RIGHT})
 	var hit: Dictionary = find(ev, "hit")
@@ -522,7 +597,7 @@ static func test_teep_stops_pressure() -> String:
 	var sim: FightSim = make_sim(1700)
 	var ev: Array[Dictionary] = []
 	for k: int in range(1, 40):
-		var b1: int = FightInput.KICK_LEAD if k == 10 else 0
+		var b1: int = FightInput.TEEP_CHORD if k == 10 else 0
 		ev.append_array(sim.step(b1, FightInput.MOVE_FWD if k < 30 else 0))
 		var h: Dictionary = find(ev, "hit")
 		if not h.is_empty():
@@ -540,7 +615,7 @@ static func _teep_push(walk_frames: int, start: int) -> int:
 	for k: int in range(1, walk_frames + 60):
 		var b1: int = FightInput.MOVE_FWD if k <= walk_frames else 0
 		if k == walk_frames + 1:
-			b1 = FightInput.KICK_LEAD
+			b1 = FightInput.TEEP_CHORD
 			y0 = sim.fighter(1).pos_y
 		sim.step(b1, 0)
 	return absi(sim.fighter(1).pos_y - y0)
@@ -555,7 +630,7 @@ static func test_teep_push_grows_with_momentum() -> String:
 
 
 static func _jab_damage(hold: int) -> int:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = []
 	for k: int in range(1, 60):
 		ev.append_array(sim.step((FightInput.LEAD if k == 30 else 0) | (hold if k < 30 else 0), 0))
@@ -572,7 +647,7 @@ static func test_planted_feet_hit_harder() -> String:
 
 
 static func test_missing_costs_more_stamina() -> String:
-	var landed: FightSim = make_sim(1000)
+	var landed: FightSim = make_sim(850)
 	var whiffed: FightSim = make_sim(2200)
 	run(landed, 16, {1: FightInput.REAR}, {})
 	run(whiffed, 16, {1: FightInput.REAR}, {})
@@ -585,12 +660,12 @@ static func test_missing_costs_more_stamina() -> String:
 # --------------------------------------------------------------------------- recovery
 
 static func test_health_recovers_after_break() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	run(sim, 30, {1: FightInput.REAR}, {})
 	var hurt: int = sim.fighter(1).hp_head
 	if hurt >= Cfg.MAX_HP_HEAD:
 		return "cross should have landed"
-	run(sim, Cfg.HP_REGEN_DELAY_FRAMES - 40, {}, {})
+	run(sim, Cfg.HEAD_REGEN_DELAY_FRAMES - 40, {}, {})
 	if sim.fighter(1).hp_head != hurt:
 		return "health must not recover before the delay"
 	run(sim, 400, {}, {})
@@ -603,7 +678,7 @@ static func test_health_recovers_after_break() -> String:
 
 
 static func test_new_hit_resets_recovery() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(750)
 	run(sim, 30, {1: FightInput.REAR}, {})
 	run(sim, Cfg.HP_REGEN_DELAY_FRAMES - 50, {}, {})
 	run(sim, 30, {1: FightInput.LEAD}, {})
@@ -630,7 +705,7 @@ static func test_stamina_drains_with_volume() -> String:
 
 ## Attacker throws `strike` at frame 1; the defender reacts with `evade_btn` timed so the
 ## slip/duck is active when the strike arrives.
-static func _vs_evade(strike: int, evade_btn: int, distance: int = 1100) -> Array[Dictionary]:
+static func _vs_evade(strike: int, evade_btn: int, distance: int = 850) -> Array[Dictionary]:
 	var sim: FightSim = make_sim(distance)
 	var move_id: int = FightInput.strike_from(strike, strike)
 	var react: int = maxi(2, int(MoveDB.get_move(move_id)["windup"]) - 3)
@@ -663,7 +738,7 @@ static func test_right_hook_punishes_slip_right() -> String:
 static func test_uppercuts_and_knee_punish_duck() -> String:
 	for strike: int in [FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.REAR | FightInput.MOD_CLOSE,
 			FightInput.KICK_REAR | FightInput.MOD_CLOSE]:
-		var ev: Array[Dictionary] = _vs_evade(strike, FightInput.DUCK, 1000)
+		var ev: Array[Dictionary] = _vs_evade(strike, FightInput.DUCK, 850)
 		var hit: Dictionary = find(ev, "hit")
 		if hit.is_empty() or not bool(hit["punish"]):
 			return "ducking into button %d should get punished" % strike
@@ -683,7 +758,7 @@ static func test_wrong_counter_gets_evaded() -> String:
 		[FightInput.REAR, FightInput.DUCK],
 	]
 	for c: Array in cases:
-		var ev: Array[Dictionary] = _vs_evade(int(c[0]), int(c[1]), 1000)
+		var ev: Array[Dictionary] = _vs_evade(int(c[0]), int(c[1]), 850)
 		if find(ev, "evaded").is_empty() or not find(ev, "hit").is_empty():
 			return "strike %d should miss evade %d" % [int(c[0]), int(c[1])]
 	return ""
@@ -692,7 +767,7 @@ static func test_wrong_counter_gets_evaded() -> String:
 # --------------------------------------------------------------------------- guard meter
 
 static func test_clean_hits_leave_the_guard_alone() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 40, {1: FightInput.REAR | FightInput.MOD_HOOK}, {})
 	if find(ev, "hit").is_empty():
 		return "hook should land clean"
@@ -702,7 +777,7 @@ static func test_clean_hits_leave_the_guard_alone() -> String:
 
 
 static func test_guard_recovers_before_health() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	run(sim, 30, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
 	var guard_after: int = sim.fighter(1).guard
 	var head_after: int = sim.fighter(1).hp_head
@@ -728,8 +803,8 @@ static func _first_hit(sim: FightSim, frames: int, p1: Dictionary) -> Dictionary
 
 
 static func test_gassed_strikes_are_slow_and_weak() -> String:
-	var fresh: FightSim = make_sim(1000)
-	var gassed: FightSim = make_sim(1000)
+	var fresh: FightSim = make_sim(850)
+	var gassed: FightSim = make_sim(850)
 	gassed.fighter(0).stamina = 0
 	gassed.fighter(0).exhausted = Cfg.EXHAUSTED_FRAMES
 	var h1: Dictionary = _first_hit(fresh, 60, {1: FightInput.REAR})
@@ -816,7 +891,11 @@ static func test_ai_is_varied() -> String:
 	var r: Dictionary = _ai_fight(3, 5400, p1)
 	if (r["moves"] as Dictionary).size() < 7:
 		return "AI only used %d different strikes" % (r["moves"] as Dictionary).size()
-	if (r["evades"] as Dictionary).size() < 2:
+	# Head movement is chosen by chance, so look across a few fights rather than one seed.
+	var evades: Dictionary = (r["evades"] as Dictionary).duplicate()
+	for sd: int in [4, 5]:
+		evades.merge(_ai_fight(sd, 5400, p1)["evades"])
+	if evades.size() < 2:
 		return "AI should use more than one kind of head movement"
 	if int(r["blocks"]) < 3:
 		return "AI should block some strikes"
@@ -924,7 +1003,7 @@ static func test_ai_level_numbers_only_get_better() -> String:
 # --------------------------------------------------------------------------- stats and judges
 
 static func test_stats_count_thrown_landed_and_damage() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	run(sim, 60, {1: FightInput.LEAD, 30: FightInput.REAR}, {})
 	var st: Array[int] = sim.state.stats
 	if st[Scoring.stat_index(0, 1, Scoring.THROWN)] != 2:
@@ -997,7 +1076,7 @@ static func test_decision_kinds() -> String:
 static func test_full_fight_goes_to_the_judges() -> String:
 	# P1 keeps jabbing from range for three rounds; P2 does nothing. P1 must win a unanimous
 	# decision with every round scored.
-	var sim: FightSim = make_sim(1100)
+	var sim: FightSim = make_sim(900)
 	var k: int = 0
 	var end: Dictionary = {}
 	while sim.state.winner == -1 and k < 30000:
@@ -1021,7 +1100,7 @@ static func test_full_fight_goes_to_the_judges() -> String:
 
 static func test_damage_burst_takes_a_knee() -> String:
 	# Plenty of health left, but a burst of recent head damage drops him to a knee (flash KD).
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var d: FighterState = sim.fighter(1)
 	d.burst_head = Cfg.BURST_FLASH_HEAD - 20
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.REAR}, {})
@@ -1033,7 +1112,7 @@ static func test_damage_burst_takes_a_knee() -> String:
 	if d.kd_timer > Cfg.KNOCKDOWN_KNEE_FRAMES or d.hp_head <= 0:
 		return "knee knockdown: shorter count, health left (timer %d, head %d)" % [d.kd_timer, d.hp_head]
 	# Burst fades: the same cross a few seconds later does nothing special.
-	sim = make_sim(1000)
+	sim = make_sim(850)
 	sim.fighter(1).burst_head = Cfg.BURST_FLASH_HEAD - 20
 	run(sim, 200, {}, {})
 	ev = run(sim, 20, {1: FightInput.REAR}, {})
@@ -1043,7 +1122,7 @@ static func test_damage_burst_takes_a_knee() -> String:
 
 
 static func test_neutral_corner_during_count() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).hp_head = 30
 	run(sim, 30, {1: FightInput.LEAD}, {})
 	if sim.fighter(1).kd_timer == 0:
@@ -1071,7 +1150,7 @@ static func test_corner_recovers_lasting_damage() -> String:
 
 
 static func test_knockdown_when_head_empty() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).hp_head = 30
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {})
 	if find(ev, "knockdown").is_empty():
@@ -1088,7 +1167,7 @@ static func test_knockdown_when_head_empty() -> String:
 
 ## Knocks P2 down with `beating` recent damage on him, lets him rise, returns the sim.
 static func _kd_and_rise(beating: int, earlier_kds: int = 0) -> FightSim:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var d: FighterState = sim.fighter(1)
 	d.recent_damage = beating
 	d.round_knockdowns = earlier_kds
@@ -1133,7 +1212,7 @@ static func test_regaining_footing_window() -> String:
 	if find(ev, "hit").is_empty() or d.hp_head >= before:
 		return "a cross should still land and hurt"
 	var protected_dmg: int = before - d.hp_head
-	var fresh: FightSim = make_sim(1000)
+	var fresh: FightSim = make_sim(850)
 	fresh.fighter(1).hp_head = before
 	run(fresh, 16, {1: FightInput.REAR}, {})
 	var normal_dmg: int = before - fresh.fighter(1).hp_head
@@ -1162,7 +1241,7 @@ static func test_recent_damage_fades() -> String:
 
 
 static func test_three_knockdowns_is_tko() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).hp_head = 30
 	sim.fighter(1).knockdowns = 2
 	sim.fighter(1).round_knockdowns = 2
@@ -1175,7 +1254,7 @@ static func test_three_knockdowns_is_tko() -> String:
 
 
 static func test_counter_on_empty_head_is_ko() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).hp_head = 30
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {1: FightInput.KICK_REAR})
 	if find(ev, "ko").is_empty():
@@ -1190,7 +1269,7 @@ static func test_counter_on_empty_head_is_ko() -> String:
 
 
 static func test_round_ends_in_decision() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.state.round = Cfg.ROUNDS
 	sim.state.round_frames_left = 40
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.LEAD}, {})
@@ -1205,7 +1284,7 @@ static func test_round_ends_in_decision() -> String:
 # --------------------------------------------------------------------------- balance / stagger
 
 static func test_light_hit_only_flinches() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.LEAD}, {})
 	if find(ev, "hit").is_empty():
 		return "jab should land"
@@ -1215,9 +1294,9 @@ static func test_light_hit_only_flinches() -> String:
 
 
 static func test_solid_hit_staggers() -> String:
-	var plain: FightSim = make_sim(1000)
+	var plain: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = run(plain, 3, {}, {})
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	ev = run(sim, 30, {1: FightInput.REAR | FightInput.MOD_HOOK}, {})
 	var st: Dictionary = find(ev, "stagger")
 	if st.is_empty():
@@ -1239,7 +1318,7 @@ static func test_stun_drains() -> String:
 
 
 static func test_rattled_fighter_drops_with_health_left() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).stun = 950
 	sim.fighter(1).hp_legs = 250
 	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.REAR | FightInput.MOD_HOOK}, {})
@@ -1267,8 +1346,8 @@ static func test_broken_guard_waits_then_rebuilds() -> String:
 
 
 static func test_broken_guard_punches_weaker() -> String:
-	var fresh: FightSim = make_sim(1000)
-	var broken: FightSim = make_sim(1000)
+	var fresh: FightSim = make_sim(850)
+	var broken: FightSim = make_sim(850)
 	broken.fighter(0).guard = 0
 	broken.fighter(0).guard_broken = 500
 	var h1: Dictionary = find(run(fresh, 40, {1: FightInput.REAR}, {}), "hit")
@@ -1298,7 +1377,7 @@ static func test_dead_legs_crawl() -> String:
 # --------------------------------------------------------------------------- weight classes
 
 static func _hook_on(victim_class: int) -> Dictionary:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).weight_class = victim_class
 	var y0: int = sim.fighter(1).pos_y
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.REAR | FightInput.MOD_HOOK}, {})
@@ -1317,8 +1396,8 @@ static func test_heavies_absorb_lights_fly() -> String:
 
 
 static func test_heavies_hit_harder_and_walk_slower() -> String:
-	var a: FightSim = make_sim(1000)
-	var b: FightSim = make_sim(1000)
+	var a: FightSim = make_sim(850)
+	var b: FightSim = make_sim(850)
 	a.fighter(0).weight_class = 0
 	b.fighter(0).weight_class = 2
 	var ha: Dictionary = find(run(a, 40, {1: FightInput.REAR}, {}), "hit")
@@ -1339,12 +1418,12 @@ static func test_heavies_hit_harder_and_walk_slower() -> String:
 # --------------------------------------------------------------------------- cage
 
 static func test_knocked_into_cage_bounces() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
 	# Put P2 with his back to the fence and teep him into it.
 	sim.fighter(1).pos_y = -(limit - 60)
 	sim.fighter(0).pos_y = -(limit - 60) + 1200
-	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.KICK_LEAD}, {})
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.TEEP_CHORD}, {})
 	if find(ev, "hit").is_empty():
 		return "teep should land"
 	if find(ev, "cage").is_empty():
@@ -1357,7 +1436,7 @@ static func test_knocked_into_cage_bounces() -> String:
 # --------------------------------------------------------------------------- hitstop
 
 static func _stop_after_hit(strike: int) -> int:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	for k: int in range(1, 60):
 		for e: Dictionary in sim.step(strike if k == 1 else 0, 0):
 			if e["type"] == "hit":
@@ -1366,7 +1445,7 @@ static func _stop_after_hit(strike: int) -> int:
 
 
 static func test_hitstop_freezes_both_fighters() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var landed: bool = false
 	for k: int in range(1, 60):
 		for e: Dictionary in sim.step(FightInput.REAR if k == 1 else 0, 0):
@@ -1396,7 +1475,7 @@ static func test_heavier_hits_freeze_longer() -> String:
 
 
 static func test_press_during_hitstop_comes_out() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var landed_at: int = -1
 	for k: int in range(1, 60):
 		for e: Dictionary in sim.step(FightInput.LEAD if k == 1 else 0, 0):
@@ -1421,7 +1500,7 @@ static func _finish_round(sim: FightSim) -> Array[Dictionary]:
 
 
 static func test_round_break_and_next_round() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	var ev: Array[Dictionary] = _finish_round(sim)
 	if find(ev, "round_end").is_empty() or find(ev, "round_start").is_empty():
 		return "round should end and the next one start"
@@ -1433,7 +1512,7 @@ static func test_round_break_and_next_round() -> String:
 
 
 static func test_no_fighting_during_break() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.state.round_frames_left = 2
 	run(sim, 3, {}, {})
 	if sim.state.break_frames_left <= 0:
@@ -1446,15 +1525,15 @@ static func test_no_fighting_during_break() -> String:
 
 
 static func test_knockdowns_reset_each_round() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).knockdowns = 2
 	sim.fighter(1).round_knockdowns = 2
 	_finish_round(sim)
 	if sim.fighter(1).round_knockdowns != 0 or sim.fighter(1).knockdowns != 2:
 		return "round count should reset, fight total should stay"
 	# A knockdown in the new round is only the first of that round: no TKO.
-	sim.fighter(0).pos_y = 500
-	sim.fighter(1).pos_y = -500
+	sim.fighter(0).pos_y = 425
+	sim.fighter(1).pos_y = -425
 	sim.fighter(1).hp_head = 30
 	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {})
 	if find(ev, "knockdown").is_empty():
@@ -1465,7 +1544,7 @@ static func test_knockdowns_reset_each_round() -> String:
 
 
 static func test_saved_by_the_bell() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	sim.fighter(1).hp_head = 30
 	run(sim, 20, {1: FightInput.LEAD}, {})
 	if sim.fighter(1).kd_timer <= 0:
@@ -1479,7 +1558,7 @@ static func test_saved_by_the_bell() -> String:
 
 
 static func test_decision_only_after_last_round() -> String:
-	var sim: FightSim = make_sim(1000)
+	var sim: FightSim = make_sim(850)
 	run(sim, 30, {1: FightInput.LEAD}, {})
 	for r: int in range(1, Cfg.ROUNDS):
 		_finish_round(sim)
@@ -1623,8 +1702,8 @@ static func test_momentum_carries_after_release() -> String:
 
 
 static func test_stepping_in_hits_harder() -> String:
-	var still: FightSim = make_sim(1100)
-	var walking: FightSim = make_sim(1600)
+	var still: FightSim = make_sim(900)
+	var walking: FightSim = make_sim(1400)
 	var h_still: Dictionary = find(run(still, 40, {1: FightInput.REAR}, {}), "hit")
 	# Walk forward, throw the cross while still moving in.
 	var presses: Dictionary = {}
@@ -1640,8 +1719,8 @@ static func test_stepping_in_hits_harder() -> String:
 
 
 static func test_moving_away_softens_hits() -> String:
-	var still: FightSim = make_sim(1100)
-	var backing: FightSim = make_sim(1000)
+	var still: FightSim = make_sim(900)
+	var backing: FightSim = make_sim(700)
 	var h_still: Dictionary = find(run(still, 40, {1: FightInput.REAR}, {}), "hit")
 	var h_back: Dictionary = find(run(backing, 40, {1: FightInput.REAR}, {}, 0, FightInput.MOVE_BACK), "hit")
 	if h_back.is_empty():
@@ -1654,8 +1733,8 @@ static func test_moving_away_softens_hits() -> String:
 # --------------------------------------------------------------------------- injuries
 
 static func test_worn_guard_weakens_your_strikes() -> String:
-	var fresh: FightSim = make_sim(1000)
-	var worn: FightSim = make_sim(1000)
+	var fresh: FightSim = make_sim(850)
+	var worn: FightSim = make_sim(850)
 	worn.fighter(0).guard = 0
 	worn.fighter(0).guard_delay = 1000 # keep it empty for the test
 	var h1: Dictionary = find(run(fresh, 40, {1: FightInput.REAR}, {}), "hit")
@@ -1734,8 +1813,8 @@ static func test_rollback_restore_replays_exactly() -> String:
 
 
 static func test_different_inputs_change_checksum() -> String:
-	var a: FightSim = make_sim(1000)
-	var b: FightSim = make_sim(1000)
+	var a: FightSim = make_sim(850)
+	var b: FightSim = make_sim(850)
 	run(a, 30, {1: FightInput.LEAD}, {})
 	run(b, 30, {1: FightInput.REAR}, {})
 	if a.state.checksum() == b.state.checksum():

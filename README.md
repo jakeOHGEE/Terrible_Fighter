@@ -17,8 +17,9 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 | Left / right hook | LB + X / Y | Q + J / I |
 | Left / right uppercut | RB + X / Y | Shift + J / I |
 | Body jab / body cross | LT + X / Y | E + J / I |
-| Teep / Leg kick | A / B | K / L |
-| Body kick / Head kick | LT + B / LB + B | E + L / Q + L |
+| Lead (left) leg / body / head kick | A / LT + A / LB + A | K / E + K / Q + K |
+| Rear (right) leg / body / head kick | B / LT + B / LB + B | L / E + L / Q + L |
+| Teep (push kick) | LB + RB + A | Q + Shift + K |
 | Knee | RB + A / B | Shift + K / L |
 | High guard (head) | RT (hold) | Space (hold) |
 | Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
@@ -30,7 +31,9 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 
 **Counters (rock-paper-scissors):** slip left is punished by a left hook, slip right by a right hook, a duck by an uppercut or knee (x2). Hit someone while they kick (x1.6), go to the body or legs while they slip or duck (x1.5), or teep someone walking in (x1.5). The wrong guard is a clean hit.
 
-**Combos:** alternating sides flows fastest (jab-cross-hook, hook into leg kick). After a kick the leg has to land first; the same rear hand twice is slow.
+**Punches count only when they land:** a punch has to actually touch the other fighter's head or body; throw from too far and it's a miss.
+
+**Combos:** alternating sides flows fastest (jab-cross-hook, hook into leg kick, cross into lead kick); punches roll into kicks quickly. After a kick the leg has to land first; the same rear hand twice is slow.
 
 ## What's in it
 
