@@ -31,6 +31,8 @@ const GUARD_LEAD: Vector3 = Vector3(-0.13, 0.64, -0.3)
 const GUARD_REAR: Vector3 = Vector3(0.12, 0.62, -0.2)
 const BLOCK_LEAD: Vector3 = Vector3(-0.09, 0.7, -0.22)
 const BLOCK_REAR: Vector3 = Vector3(0.09, 0.69, -0.2)
+const BLOCK_LOW_LEAD: Vector3 = Vector3(-0.13, 0.33, -0.2)  # elbows down over the ribs
+const BLOCK_LOW_REAR: Vector3 = Vector3(0.13, 0.31, -0.17)
 # Body (feet) space.
 const HIP_LEAD: Vector3 = Vector3(-0.11, HIP_Y, 0.0)
 const HIP_REAR: Vector3 = Vector3(0.11, HIP_Y, 0.0)
@@ -50,8 +52,9 @@ const SPRING_ZETA: float = 0.45
 const SPRING_K_SHIFT: float = 120.0
 
 # Ragdoll
-const GETUP_FRAMES: int = 50         # last frames of a knockdown spent getting up
-const RAGDOLL_BLEND_TIME: float = 0.35
+const GETUP_FRAMES: int = 110        # last frames of a knockdown spent getting up (~1.8 s)
+const RAGDOLL_BLEND_TIME: float = 0.15 # final hand-over from physics to the animated rig
+const GETUP_TRACK_GAIN: float = 9.0    # how hard the muscles pull parts toward the get-up pose
 const LAYER_WORLD: int = 1
 const LAYER_RAGDOLL: int = 2
 
@@ -98,6 +101,13 @@ var _hand_v: Dictionary = {"lead": Vector3.ZERO, "rear": Vector3.ZERO}
 var _kick: Dictionary = {}      # side -> smoothed kicking-foot position (body space)
 var _kick_v: Dictionary = {}
 var _smooth_ready: bool = false
+# Transitions: the body pose from strikes, head movement and guards goes through a fast
+# critically damped spring, so a cancel, an interrupted strike or a guard change blends
+# instead of snapping (the springs are quick enough that strikes stay sharp).
+const ACTION_OMEGA: float = 34.0
+const KICK_RELEASE_OMEGA: float = 30.0
+var _act: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+var _act_v: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
 
 # Feet
 var _feet: Dictionary = {}      # side -> {planted, from, to, t}
@@ -124,6 +134,9 @@ var _time: float = 0.0
 var _ragdoll: Node3D = null
 var _rag_bodies: Dictionary = {} # part name -> RigidBody3D
 var _rag_blend: float = -1.0     # -1 = not blending back, 0..1 = blending to animated pose
+var _getup_active: bool = false  # physics get-up in progress (active ragdoll)
+var _getup_g: float = 0.0        # get-up progress 0..1
+var _getup_yaw: float = 0.0      # which way he faced on the floor (relative to facing the opponent)
 var _rag_from: Dictionary = {}   # part name -> Transform3D captured when blending starts
 var _ragdoll_parent: Node3D
 
@@ -218,6 +231,8 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_lie_offset = Vector3.ZERO
 	_tone = 0.0
 	_smooth_ready = false
+	_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+	_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
 
 
 # =========================================================================== per frame
@@ -241,14 +256,20 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 
 	_step_springs(delta, f)
 
-	var down: bool = f.kd_timer > 0 or f.is_ko == 1
-	var getting_up: bool = f.kd_timer > 0 and f.kd_timer <= GETUP_FRAMES and f.is_ko == 0
+	var knee_kd: bool = f.kd_timer > 0 and f.kd_kind == 1 and f.is_ko == 0
+	var down: bool = (f.kd_timer > 0 and not knee_kd) or f.is_ko == 1
+	var getting_up: bool = f.kd_timer > 0 and f.kd_timer <= GETUP_FRAMES and f.is_ko == 0 and not knee_kd
 
-	# Ragdoll lifecycle
-	if _ragdoll != null:
-		if getting_up and _rag_blend < 0.0:
+	# Ragdoll lifecycle: lying -> active-ragdoll get-up -> short hand-over to the animated rig
+	if getting_up:
+		_getup_g = clampf(1.0 - (float(f.kd_timer) - alpha) / float(GETUP_FRAMES), 0.0, 1.0)
+	if _ragdoll != null and _rag_blend < 0.0:
+		if getting_up and not _getup_active:
+			_begin_getup()
+		elif _getup_active and (_getup_g >= 0.97 or not down):
 			_begin_ragdoll_blend()
-		elif not down and _rag_blend < 0.0:
+		elif not down and not _getup_active:
+			_read_landing()
 			_begin_ragdoll_blend() # saved by the bell / restart: get up quickly
 
 	_pose(f, alpha, delta, down, getting_up)
@@ -268,7 +289,10 @@ func _physics_process(delta: float) -> void:
 	if _ragdoll != null and not _pending_pairs.is_empty():
 		_update_self_collision()
 	if _ragdoll != null and _rag_blend < 0.0:
-		_ragdoll_muscles(delta)
+		if _getup_active:
+			_drive_getup()
+		else:
+			_ragdoll_muscles(delta)
 	var active: bool = _ragdoll == null and _body.visible
 	for part: String in COLLIDER_PARTS:
 		var body: AnimatableBody3D = _limb_colliders[part]
@@ -294,9 +318,143 @@ func _face(target: Vector3) -> void:
 		look_at(global_position + to, Vector3.UP) # -Z faces the opponent
 
 
+# Get-up key poses (body space; hands in body space too). Face up: lie -> sit and plant a hand
+# -> one knee -> stand. Face down / side: lie -> hands and knees -> one knee -> stand.
+const GU_UP: Array = [
+	{"off": Vector3(0, -0.76, 0), "rot": Vector3(1.5, 0, 0),
+		"lf": Vector3(-0.15, 0.07, -0.85), "rf": Vector3(0.15, 0.07, -0.8), "kp": Vector3(0, 1, 0),
+		"lh": Vector3(-0.36, 0.05, 0.2), "rh": Vector3(0.36, 0.05, 0.2)},
+	{"off": Vector3(0, -0.72, 0.05), "rot": Vector3(0.55, 0, 0),
+		"lf": Vector3(-0.17, 0.07, -0.5), "rf": Vector3(0.12, 0.07, -0.25), "kp": Vector3(0, 1, -0.3),
+		"lh": Vector3(-0.15, 0.45, -0.3), "rh": Vector3(0.36, 0.03, 0.3)},
+]
+const GU_DOWN: Array = [
+	{"off": Vector3(0, -0.76, 0), "rot": Vector3(-1.5, 0, 0),
+		"lf": Vector3(-0.15, 0.07, 0.85), "rf": Vector3(0.15, 0.07, 0.8), "kp": Vector3(0, -1, 0),
+		"lh": Vector3(-0.3, 0.05, -0.35), "rh": Vector3(0.3, 0.05, -0.35)},
+	{"off": Vector3(0, -0.4, 0), "rot": Vector3(-1.2, 0, 0),
+		"lf": Vector3(-0.12, 0.07, 0.45), "rf": Vector3(0.12, 0.07, 0.45), "kp": Vector3(0, -1, -0.6),
+		"lh": Vector3(-0.22, 0.04, -0.5), "rh": Vector3(0.22, 0.04, -0.5)},
+]
+const GU_KNEEL: Dictionary = {"off": Vector3(0, -0.42, 0), "rot": Vector3(-0.15, 0, 0),
+	"lf": Vector3(-0.17, 0.07, -0.32), "rf": Vector3(0.16, 0.07, 0.45), "kp": Vector3(0, 0.2, -1),
+	"lh": Vector3(-0.15, 0.5, -0.3), "rh": Vector3(0.13, 1.15, -0.2)}
+
+
+# Flash knockdown: drops to one knee, glove on the canvas, then stands back up (no ragdoll).
+const GU_TAKE_KNEE: Dictionary = {"off": Vector3(0, -0.45, 0.02), "rot": Vector3(-0.32, 0, 0),
+	"lf": Vector3(-0.17, 0.07, -0.34), "rf": Vector3(0.16, 0.07, 0.45), "kp": Vector3(0, 0.2, -1),
+	"lh": Vector3(-0.22, 0.09, -0.42), "rh": Vector3(0.1, 0.5, -0.28)}
+
+
+## p: 0 -> 1 over the knee knockdown count.
+func _pose_take_knee(p: float) -> void:
+	var stand: Dictionary = {"off": Vector3.ZERO, "rot": Vector3.ZERO, "lf": FOOT_LEAD, "rf": FOOT_REAR,
+		"kp": Vector3(0, 0, -1), "lh": GUARD_LEAD + Vector3(0, HIP_Y, 0),
+		"rh": GUARD_REAR + Vector3(0, HIP_Y, 0)}
+	var a: Dictionary = stand
+	var b: Dictionary = GU_TAKE_KNEE
+	var t: float = 1.0
+	if p < 0.12:
+		t = p / 0.12 # drops
+	elif p > 0.72:
+		a = GU_TAKE_KNEE # gets back up
+		b = stand
+		t = (p - 0.72) / 0.28
+	t = t * t * (3.0 - 2.0 * t)
+	var off: Vector3 = (a["off"] as Vector3).lerp(b["off"], t)
+	var rot: Vector3 = (a["rot"] as Vector3).lerp(b["rot"], t)
+	var on_knee: float = 1.0 - absf(off.y - GU_TAKE_KNEE["off"].y) / 0.45
+	off.y += sin(_time * 3.0) * 0.008 * on_knee # breathing hard on the knee
+	_body.rotation = Vector3.ZERO
+	_body.position = Vector3.ZERO
+	_pivot.rotation = rot
+	_pivot.position = Vector3(0, HIP_Y, 0) + off
+	_head_pivot.rotation = Vector3(0.25 * on_knee, 0, 0) # head down
+	var knee_pole: Vector3 = (a["kp"] as Vector3).lerp(b["kp"], t)
+	for side: String in ["lead", "rear"]:
+		var key: String = "lf" if side == "lead" else "rf"
+		var hip: Vector3 = Vector3(-0.11 if side == "lead" else 0.11, HIP_Y + off.y, off.z)
+		var foot: Vector3 = (a[key] as Vector3).lerp(b[key], t)
+		var pole: Vector3 = Vector3(0, -0.2, -1) if side == "rear" and on_knee > 0.3 else knee_pole
+		_place_leg(side, hip, foot, pole)
+	for side: String in ["lead", "rear"]:
+		var key: String = "lh" if side == "lead" else "rh"
+		var hand_body: Vector3 = (a[key] as Vector3).lerp(b[key], t)
+		var hand_piv: Vector3 = _pivot.to_local(_body.to_global(hand_body))
+		var shoulder: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+		var elbow_pole: Vector3 = Vector3(-0.6 if side == "lead" else 0.6, -0.5, 0.4)
+		_place_arm(side, shoulder, hand_piv, elbow_pole)
+		_hand[side] = hand_piv
+		_hand_v[side] = Vector3.ZERO
+
+
+func _pose_getup(g: float) -> void:
+	var seq: Array = GU_UP if _lie_kind == 0 else GU_DOWN
+	var stand: Dictionary = {"off": Vector3.ZERO, "rot": Vector3.ZERO, "lf": FOOT_LEAD, "rf": FOOT_REAR,
+		"kp": Vector3(0, 0, -1), "lh": GUARD_LEAD + Vector3(0, HIP_Y, 0),
+		"rh": GUARD_REAR + Vector3(0, HIP_Y, 0)}
+	var keys: Array = [seq[0], seq[1], GU_KNEEL, stand]
+	var stops: Array[float] = [0.0, 0.3, 0.65, 1.0]
+	var k: int = 0
+	while k < 2 and g > stops[k + 1]:
+		k += 1
+	var t: float = clampf((g - stops[k]) / (stops[k + 1] - stops[k]), 0.0, 1.0)
+	t = t * t * (3.0 - 2.0 * t)
+	var a: Dictionary = keys[k]
+	var b: Dictionary = keys[k + 1]
+	var off: Vector3 = (a["off"] as Vector3).lerp(b["off"], t)
+	var rot: Vector3 = (a["rot"] as Vector3).lerp(b["rot"], t)
+	# Rise where he landed, turning from the way he lay to face the opponent as he stands.
+	var settle: float = smoothstep(0.55, 1.0, g)
+	_body.rotation = Vector3(0, lerp_angle(_getup_yaw, 0.0, settle), 0)
+	_body.position = _lie_offset * (1.0 - settle)
+	_pivot.rotation = rot
+	_pivot.position = Vector3(0, HIP_Y, 0) + off
+	_head_pivot.rotation = Vector3(-0.4 * clampf(rot.x, 0.0, 1.0), 0, 0) # chin tucked off the canvas
+	var knee_pole: Vector3 = (a["kp"] as Vector3).lerp(b["kp"], t)
+	for side: String in ["lead", "rear"]:
+		var key: String = "lf" if side == "lead" else "rf"
+		var hip: Vector3 = Vector3(-0.11 if side == "lead" else 0.11, HIP_Y + off.y, off.z)
+		var foot: Vector3 = (a[key] as Vector3).lerp(b[key], t)
+		var pole: Vector3 = knee_pole
+		if k >= 1 and side == "rear":
+			pole = Vector3(0, -0.2, -1) # the knee that goes down to the canvas
+		_place_leg(side, hip, foot, pole)
+	for side: String in ["lead", "rear"]:
+		var key: String = "lh" if side == "lead" else "rh"
+		var hand_body: Vector3 = (a[key] as Vector3).lerp(b[key], t)
+		var hand_piv: Vector3 = _pivot.to_local(_body.to_global(hand_body))
+		var shoulder: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+		var elbow_pole: Vector3 = Vector3(-0.6 if side == "lead" else 0.6, -0.5, 0.4)
+		_place_arm(side, shoulder, hand_piv, elbow_pole)
+	_hand["lead"] = _pivot.to_local(_body.to_global(b["lh"] if t > 0.5 else a["lh"]))
+	_hand["rear"] = _pivot.to_local(_body.to_global(b["rh"] if t > 0.5 else a["rh"]))
+
+
 func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: bool) -> void:
-	var lead_hand: Vector3 = BLOCK_LEAD if f.blocking == 1 else GUARD_LEAD
-	var rear_hand: Vector3 = BLOCK_REAR if f.blocking == 1 else GUARD_REAR
+	if f.kd_timer > 0 and f.kd_kind == 1 and f.is_ko == 0 and _ragdoll == null:
+		_update_feet(delta, {}, true)
+		_kick.clear()
+		_pose_take_knee(clampf(1.0 - (float(f.kd_timer) - alpha) / float(Cfg.KNOCKDOWN_KNEE_FRAMES), 0.0, 1.0))
+		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO} # stand up into a neutral stance
+		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+		return
+	if getting_up:
+		_update_feet(delta, {}, true)
+		_kick.clear()
+		_pose_getup(_getup_g)
+		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO} # stand up into a neutral stance
+		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+		return
+	var lead_hand: Vector3 = GUARD_LEAD
+	var rear_hand: Vector3 = GUARD_REAR
+	if f.blocking == 1:
+		lead_hand = BLOCK_LEAD
+		rear_hand = BLOCK_REAR
+	elif f.blocking == 2:
+		lead_hand = BLOCK_LOW_LEAD
+		rear_hand = BLOCK_LOW_REAR
 	var lead_elbow: Vector3 = Vector3(-0.5, -1, 0.3)
 	var rear_elbow: Vector3 = Vector3(0.5, -1, 0.3)
 	var lead_knee: Vector3 = Vector3(-0.3, 0, -1)
@@ -311,9 +469,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		striking = true
 		var m: Dictionary = MoveDB.get_move(f.move_id)
 		var fm: float = maxf(0.0, float(f.move_frame) - 1.0 + alpha)
-		if f.move_slow == 1 and f.move_frame < int(m["windup"]):
-			# Gassed wind-up runs at 2/3 speed: follow the sim's tick counter instead.
-			fm = minf(float(m["windup"]), maxf(0.0, float(f.move_ticks) - 1.0 + alpha) / 1.5)
+		if f.move_windup_pm != 1000 and f.move_frame < int(m["windup"]):
+			# Combo flow / gassed change the wind-up speed: follow the sim's tick counter instead.
+			fm = minf(float(m["windup"]),
+				maxf(0.0, float(f.move_ticks) - 1.0 + alpha) * 1000.0 / float(f.move_windup_pm))
 		var raw: float = _extension(fm, float(m["windup"]), float(m["active"]), float(m["recovery"]))
 		var t: float = clampf(raw, 0.0, 1.2)
 		var chamber: float = clampf(-raw / 0.15, 0.0, 1.0)
@@ -374,18 +533,35 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 				lead_knee = Vector3(0, 1, -0.6)
 				rot.x += 0.22 * maxf(tb, chamber)
 			MoveDB.REAR_LEG_KICK:
-				var wind_pt: Vector3 = Vector3(0.45, 0.35, -0.1)
-				var hit_pt: Vector3 = Vector3(-0.15, 0.48, -(reach - 0.45))
-				kick_foot["rear"] = FOOT_REAR.lerp(wind_pt, chamber).lerp(hit_pt, t)
-				rear_knee = Vector3(1, 0.4, -0.6)
-				rot += Vector3(0, 0.7 * tb + 0.15 * chamber, 0.25 * tb)
-				rear_hand = rear_hand.lerp(Vector3(0.45, 0.4, 0.15), t)
+				_roundhouse(kick_foot, 0.5, reach, t, tb, chamber, f.move_id)
+				rear_knee = Vector3(1, 0.5, -0.5)
+				rot += Vector3(0, 0.85 * tb + 0.12 * chamber, 0.22 * tb)
+				off.x -= 0.06 * tb # weight over the planted lead foot
+				rear_hand = rear_hand.lerp(Vector3(0.5, 0.35, 0.2), tb) # counterbalance swing
+			MoveDB.BODY_KICK, MoveDB.HEAD_KICK:
+				var head: bool = f.move_id == MoveDB.HEAD_KICK
+				# Head kick: the hips rise and the kick comes in tighter so the leg can reach.
+				_roundhouse(kick_foot, 1.36 if head else 0.98, reach - (0.15 if head else 0.0), t, tb,
+					chamber, f.move_id)
+				rear_knee = Vector3(1, 0.6, -0.4)
+				# Hips turn over, the torso leans away to counterbalance, up on the standing toes.
+				rot += Vector3(0, 0.95 * tb + 0.12 * chamber, (0.5 if head else 0.32) * tb)
+				off.x -= (0.1 if head else 0.07) * tb
+				off.y += (0.11 if head else 0.04) * tb
+				rear_hand = rear_hand.lerp(Vector3(0.55, 0.3, 0.25), tb)
+				lead_hand = lead_hand.lerp(Vector3(-0.08, 0.74, -0.18), 0.6) # cover the chin
 			MoveDB.REAR_KNEE:
-				kick_foot["rear"] = FOOT_REAR.lerp(Vector3(0.08, 0.35, 0.05), maxf(t, chamber))
-				rear_knee = Vector3(0, 0.2, -1)
-				rot.x += 0.25 * maxf(tb, chamber)
-				lead_hand = lead_hand.lerp(Vector3(-0.1, 0.65, -0.45), t)
-				rear_hand = rear_hand.lerp(Vector3(0.1, 0.65, -0.45), t)
+				# Knee lifts, then the hips drive it straight through the body: thigh nearly
+				# level, shin hanging down and back, leaning back a touch, hands pulling down.
+				var lift: Vector3 = Vector3(0.12, 0.42, 0.12)
+				var drive: Vector3 = Vector3(0.08, 0.61, -0.16)
+				kick_foot["rear"] = FOOT_REAR.lerp(lift, maxf(chamber, minf(t * 2.0, 1.0))).lerp(drive, t)
+				rear_knee = Vector3(0, 0.6, -1)
+				rot.x += 0.12 * chamber + 0.2 * tb
+				off.z -= 0.1 * tb  # hips forward into it
+				off.y += 0.03 * tb # up on the toes of the standing foot
+				lead_hand = lead_hand.lerp(Vector3(-0.12, 0.6, -0.5), t)
+				rear_hand = rear_hand.lerp(Vector3(0.12, 0.6, -0.5), t)
 
 	# Off hand tucks tight to the chin while the other one throws (protect on the way out).
 	if striking:
@@ -414,6 +590,17 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		lead_hand = lead_hand.lerp(Vector3(-0.3, 0.3, -0.15), 0.7)
 		rear_hand = rear_hand.lerp(Vector3(0.3, 0.3, -0.1), 0.7)
 
+	# ---- low guard: sit down into the stance and hunch over the body
+	if f.blocking == 2 and not striking:
+		off.y -= 0.07
+		rot.x -= 0.14
+
+	# ---- transitions: blend the action layer (strikes, head movement, guard posture)
+	_follow(_act, _act_v, "rot", rot, ACTION_OMEGA, delta)
+	_follow(_act, _act_v, "off", off, ACTION_OMEGA, delta)
+	rot = _act["rot"]
+	off = _act["off"]
+
 	# ---- rocked: legs go loose and the upper body sways
 	var rocked: float = clampf(1.0 - float(f.hp_head) / (Cfg.MAX_HP_HEAD * 0.3), 0.0, 1.0)
 	if rocked > 0.0 and not down:
@@ -425,12 +612,15 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var local_v: Vector3 = global_transform.basis.inverse() * _velocity
 	var local_a: Vector3 = (local_v - _prev_local_v) / maxf(delta, 0.001)
 	_prev_local_v = local_v
+	# Fighters keep the head over the stance: only a slight lean forward/back, and almost none
+	# sideways (a big sideways tilt reads as toppling over). The weight moves instead (below).
 	_lean = _lean.lerp(Vector3(
-		local_v.z * 0.05 + local_a.z * 0.012,     # forward travel / acceleration tips the torso forward
+		local_v.z * 0.03 + local_a.z * 0.005,
 		0.0,
-		-local_v.x * 0.06 - local_a.x * 0.012), clampf(delta * 10.0, 0.0, 1.0))
+		-local_v.x * 0.01 - local_a.x * 0.0015), clampf(delta * 8.0, 0.0, 1.0))
 	if not down:
-		rot += _lean.limit_length(0.22)
+		rot += _lean.limit_length(0.1)
+		off += _weight_shift(local_v)
 
 	# ---- springs on top (physical hit reactions)
 	rot += _spr_rot
@@ -500,10 +690,47 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		elif down or getting_up:
 			foot_local = FOOT_LEAD if side == "lead" else FOOT_REAR
 			_kick.erase(side)
+		elif _kick.has(side):
+			# Kick just ended or was cut short: the foot travels back down to the canvas
+			# instead of teleporting to its planted spot.
+			var target: Vector3 = _body.to_local(_foot_world(side))
+			_follow(_kick, _kick_v, side, target, KICK_RELEASE_OMEGA, delta)
+			foot_local = _kick[side]
+			if (foot_local - target).length() < 0.01:
+				_kick.erase(side)
 		else:
-			_kick.erase(side)
 			foot_local = _body.to_local(_foot_world(side))
 		_place_leg(side, hip, foot_local, lead_knee if side == "lead" else rear_knee)
+
+
+## Rear roundhouse (leg / body / head kick): the knee chambers out to the side, then the shin
+## sweeps across on a curve into the target height, and comes back the same way.
+func _roundhouse(kick_foot: Dictionary, height: float, reach: float, t: float, tb: float,
+		chamber: float, _move: int) -> void:
+	var chamber_pt: Vector3 = Vector3(0.38, 0.32 + height * 0.35, 0.12)
+	var hit_pt: Vector3 = Vector3(-0.12, height, -(reach - 0.45))
+	var mid: Vector3 = Vector3(0.55, height * 0.9 + 0.1, -(reach - 0.45) * 0.55)
+	var u: float = clampf(t, 0.0, 1.0)
+	# Quadratic curve chamber -> (out wide) -> target.
+	var arc: Vector3 = chamber_pt.lerp(mid, u).lerp(mid.lerp(hit_pt, u), u)
+	kick_foot["rear"] = FOOT_REAR.lerp(chamber_pt, maxf(chamber, minf(t * 3.0, 1.0))).lerp(arc, u)
+
+
+## Weight transfer while walking: the hips ride over the planted foot while the other one
+## steps, with a small bob, and lead slightly in the direction of travel.
+func _weight_shift(local_v: Vector3) -> Vector3:
+	var w: Vector3 = Vector3(clampf(local_v.x * 0.02, -0.04, 0.04), 0, 0)
+	for side: String in ["lead", "rear"]:
+		var ft: Dictionary = _feet[side]
+		var t: float = ft["t"]
+		if t < 0.0:
+			continue
+		var other: Dictionary = _feet["rear" if side == "lead" else "lead"]
+		var planted_local: Vector3 = _body.to_local(other["planted"])
+		var k: float = sin(PI * clampf(t, 0.0, 1.0))
+		w.x += clampf(planted_local.x * 0.3, -0.05, 0.05) * k
+		w.y -= 0.018 * k
+	return w
 
 
 ## Critically damped spring: moves store[key] toward target smoothly (no overshoot, no lag spikes).
@@ -624,6 +851,11 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 				_spr_head_v += Vector3(1.5, 11.0, 6.0) * s
 				_spr_rot_v += Vector3(0.5, 3.0, 1.5) * s
 				_spr_off_v += Vector3(-0.25, 0, 0.3) * s
+			elif move_id == MoveDB.HEAD_KICK:
+				# Shin across the side of the head: big sideways whip of head and shoulders.
+				_spr_head_v += Vector3(2.0, -13.0, -9.0) * s
+				_spr_rot_v += Vector3(0.6, -3.5, -2.6) * s
+				_spr_off_v += Vector3(0.4, -0.05, 0.2) * s
 			elif move_id == MoveDB.REAR_HOOK:
 				_spr_head_v += Vector3(1.5, -11.0, -6.0) * s
 				_spr_rot_v += Vector3(0.5, -3.0, -1.5) * s
@@ -646,6 +878,10 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 			_spr_rot_v += Vector3(-5.0, 0, 0) * s
 			_spr_head_v += Vector3(-2.5, 0, 0) * s
 			_spr_off_v += Vector3(0, -0.4, push) * s
+			if move_id == MoveDB.BODY_KICK:
+				# Round kick to the ribs: folds sideways over the liver.
+				_spr_rot_v += Vector3(0, -1.2, -2.2) * s
+				_spr_off_v += Vector3(0.35, 0, 0) * s
 		_:
 			# Leg kick buckles the lead leg.
 			_buckle_v += 5.0 * s
@@ -866,6 +1102,7 @@ func clear_ragdoll() -> void:
 	_pending_pairs.clear()
 	_hinges.clear()
 	_rag_blend = -1.0
+	_getup_active = false
 	if _body != null:
 		_body.visible = true
 
@@ -1010,8 +1247,38 @@ func _bend_hinge(upper: String, lower: String, root_pt: Vector3, joint_pt: Vecto
 	_hinges.append([upper, lower, j])
 
 
-func _begin_ragdoll_blend() -> void:
-	# Read how he landed so the get-up starts from that pose and that spot.
+func _begin_getup() -> void:
+	_read_landing()
+	_getup_active = true
+	for part: String in _rag_bodies:
+		(_rag_bodies[part] as RigidBody3D).angular_damp = 2.0
+
+
+## Physics get-up: every part keeps its mass, gravity and collisions, and its "muscles" pull it
+## toward the animated get-up pose with strength that ramps up. Hands and knees really push on
+## the canvas; early on he sags under gravity until the strength comes back.
+func _drive_getup() -> void:
+	var strength: float = smoothstep(0.0, 0.3, _getup_g)
+	var w: float = 0.04 + 0.26 * strength # per-step blend toward the muscle-driven velocity
+	for part: String in _rag_bodies:
+		var rb: RigidBody3D = _rag_bodies[part]
+		var src: MeshInstance3D = _parts[part]
+		var tgt: Transform3D = src.global_transform
+		var want_v: Vector3 = (tgt.origin - rb.global_position) * GETUP_TRACK_GAIN
+		rb.linear_velocity = rb.linear_velocity.lerp(want_v, w)
+		var q_t: Quaternion = tgt.basis.orthonormalized().get_rotation_quaternion()
+		var q_c: Quaternion = rb.global_transform.basis.orthonormalized().get_rotation_quaternion()
+		var q: Quaternion = (q_t * q_c.inverse()).normalized()
+		if q.w < 0.0:
+			q = -q
+		var ang: float = 2.0 * acos(clampf(q.w, -1.0, 1.0))
+		var s: float = sqrt(maxf(0.0, 1.0 - q.w * q.w))
+		var axis: Vector3 = Vector3(q.x, q.y, q.z) / s if s > 0.0001 else Vector3.ZERO
+		rb.angular_velocity = rb.angular_velocity.lerp(axis * ang * GETUP_TRACK_GAIN, w)
+
+
+## Read how and where he landed: which get-up to use, where, and which way he's lying.
+func _read_landing() -> void:
 	var chest: RigidBody3D = _rag_bodies["chest"]
 	var fwd: Vector3 = -chest.global_transform.basis.z # torso front
 	var right: Vector3 = chest.global_transform.basis.x
@@ -1026,6 +1293,16 @@ func _begin_ragdoll_blend() -> void:
 	# Where the lying pose would put the pelvis on its own, then shift it onto the ragdoll's.
 	var anim_pelvis: Vector3 = LIE_POS[_lie_kind] + Basis.from_euler(LIE_ROT[_lie_kind]) * Vector3(0, HIP_Y, 0)
 	_lie_offset = Vector3(local_p.x - anim_pelvis.x, 0, local_p.z - anim_pelvis.z).limit_length(1.5)
+	# Heading on the floor: on his back he sits up facing his feet; face down he pushes up
+	# facing the way his head points.
+	var up_axis: Vector3 = chest.global_transform.basis.y # pelvis -> head
+	var head_dir: Vector3 = global_transform.basis.inverse() * Vector3(up_axis.x, 0, up_axis.z)
+	var facing: Vector3 = -head_dir if _lie_kind == 0 else head_dir
+	_getup_yaw = atan2(-facing.x, -facing.z) if facing.length() > 0.05 else 0.0
+	_lie_offset = Vector3(local_p.x, 0, local_p.z).limit_length(1.5)
+
+
+func _begin_ragdoll_blend() -> void:
 	_rag_from.clear()
 	for part: String in _rag_bodies:
 		var rb: RigidBody3D = _rag_bodies[part]

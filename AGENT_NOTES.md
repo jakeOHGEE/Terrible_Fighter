@@ -34,10 +34,12 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/FighterState.gd`, `sim/FightState.gd` | Plain int state, copy/restore, checksum |
 | `sim/FightSim.gd` | `step(p1_input, p2_input) -> events` |
 | `sim/CombatMath.gd`, `sim/SimRng.gd` | Integer sqrt, multipliers, RNG, hashing |
+| `sim/Scoring.gd` | Fight stats layout, the three judges, 10-point must, decisions |
 | `sim/DummyAI.gd` | Sparring AI (Idle / Block / Spar). Reads the player (strike and evade habits, blocking, pressure/retreat, whiffs) and adapts; movement follows the fight (presses when winning, backs off and pivots off the cage when losing, in-and-out rhythm when even); seeded and deterministic |
 | `world/PadInput.gd` | Controller/keyboard → input int (the only place analog values exist) |
 | `world/FighterRig.gd` | Mannequin fighter: IK limbs, shuffle footwork, spring hit reactions, Jolt ragdoll (presentation only) |
 | `world/DebugArena.tscn` | Playable arena: render interpolation, camera, HUD + controls panel, damage popups, chain-link cage |
+| `world/FightSummary.gd` | Post-fight screen: result, stats, scorecards |
 | `world/CageFence.gdshader` | Chain-link fence that turns see-through near the camera and in front of the fighters |
 | `test/SimScenarios.gd` | All sim tests (shared) |
 | `test/run_sim_tests.gd` | Standalone runner, no GUT needed |
@@ -47,7 +49,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 
 - Play: open `world/DebugArena.tscn`, press **F6**.
 - Tests (before every commit), from the project folder:
-  `godot --headless --path . -s res://test/run_sim_tests.gd` → `72 / 72 sim tests passed`
+  `godot --headless --path . -s res://test/run_sim_tests.gd` → `93 / 93 sim tests passed`
 - Or GUT panel → directory `res://test/unit` → Run All.
 
 ## Controls (Xbox naming)
@@ -60,31 +62,44 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | RB + X / Y | Left uppercut / Right uppercut |
 | LT + X / Y | Body jab / Body cross |
 | A / B | Teep / Rear leg kick |
+| LT + B / LB + B | Body kick / Head kick |
 | RB + A or B | Rear knee |
-| RT (hold) | Guard (covers head, body and legs) |
+| RT (hold) | High guard (head) |
+| RT + LT (hold) | Low guard (body and legs) |
 | Right stick flick L/R / down | Slip left/right / Duck |
 | Start / Back / RS click | Restart / Dummy mode / Camera |
+| Start on a 2nd controller | Player 2 joins (Back on that pad hands P2 back to the AI) |
 
-Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K teep, L leg kick, Shift+K/L knee, Space block, arrows slip/duck, R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
+Controller ownership: P1 is the first pad to press a button (plus any pad pressed in the same tick, i.e. Windows/Steam duplicates). P2 stays the AI until a different pad presses Start. Extra or virtual devices can no longer switch the AI off (that was the "AI doesn't fight in the exe" bug: P2 used to go to any pad in slot 1).
+
+Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K teep, L leg kick, Shift+K/L knee, E+L body kick, Q+L head kick, Space high guard, Space+E low guard, arrows slip/duck, R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
 
 ## Phase 1 mechanics in place
 
-- **Rounds:** 3 x 1:30 with a 5 s break (testing value). Bell stops action, saves a downed fighter, resets positions. Decision (most damage) after the last round.
-- **Knockdowns:** empty head/body → knockdown (4 s, back up at 35%). 3 knockdowns **in one round** = TKO; the count resets each round. A counter/punish that empties the head = clean KO. Low-health counters can flash-drop (seeded RNG).
-- **Strikes:** 11 strikes, wind-ups of 8+ frames so blocks are reactable. Edge-triggered with an 8-frame buffer; cancels only after a move connects. Hooks, uppercuts and knees step in (`lunge_mm`).
+- **Rounds:** 3 x 1:30 with a 5 s break (testing value). Bell stops action, saves a downed fighter, resets positions.
+- **Judging (`sim/Scoring.gd`):** per-round stats for both fighters (thrown, landed, significant thrown/landed, head/body/legs, damage, knockdowns, effective aggression frames, ring-control frames, blocked, slipped). Three invented judges score every round on the 10-point must system with different weightings (damage-first, volume, aggression/control): within 2.5% = 10-10, otherwise 10-9; 10-8 for two knockdowns more or 2.5x the points; 10-7 for three. After the last round: unanimous, split, majority decision or draw. Stoppage rounds are scored too, for the summary. Round cards show at the bell; `world/FightSummary.gd` shows result, stats and scorecards after the fight.
+- **Knockdowns:** empty head/body or a balance fall = full knockdown (ragdoll, 4 s count, back up at 35%). A burst of recent damage (head 300 / body 340, fading at 120 per second) or a lucky low-health counter = flash knockdown: he takes a knee (scripted pose, 2.5 s count, health as it was). During any count the standing fighter walks to the neutral spot on the far side. 3 knockdowns **in one round** = TKO; the count resets each round. A counter that empties the head = clean KO.
+- **Between rounds:** 5 s break; the corner restores 40% of the permanently lost health, 50% of the lost max stamina and 60% of the missing stamina; health keeps healing up to the cap.
+- **Strikes:** 13 strikes (head kick: 22-frame wind-up, 175 damage, the fight-ender; body kick: drains stamina), wind-ups of 8+ frames so blocks are reactable. Hooks, uppercuts and knees step in (`lunge_mm`).
+- **Combinations (flow):** every strike has a `limb` (lead/rear hand/leg). `MoveDB.flow(prev, next)` rates a pair natural (opposite hands; hand into the opposite-side leg), ok (lead hand again; hand into same-side leg; anything after a kick) or awkward (rear hand twice; kick into kick). A chained strike (cut in, or started within 10 frames of the last one ending) winds up at 70% / 90% / 115%. It can cut into the previous strike's recovery after 2 / 6 / never frames if that one connected, after 8 / never / never if it whiffed, +6 frames when leaving a kick. Presses made during your own strike wait in a 2-deep queue (they don't expire until you're free), so fast jab-cross-hook keeps all three. Getting hit or slipping resets the chain. Third strike of jab-cross-teep is active on frame 45 vs 66 for teep-cross-teep. HUD shows N-HIT COMBO from 3 clean hits.
 - **Rock-paper-scissors counters:** slip left is punished by the left hook, slip right by the right hook, duck by uppercuts and the knee (2x damage, extra stun, knee goes to the head). Any other head strike is evaded by an active slip/duck and opens a 40-frame counter window.
 - **Other counter multipliers:** caught mid-strike 1.35x, counter window 1.5x, both 1.75x.
-- **Guard:** covers head, body and legs. Only blocked shots drain the guard meter (getting hit with the guard down leaves it alone). Recovers 0.75 s after the last blocked shot, empty to full in ~4 s (like stamina). Empty meter = guard break: 1 s with no guard and no recovery, then it rebuilds from empty; strikes thrown while broken do 60% power.
+- **Guard:** two guards. High guard (RT / Space) covers the head; low guard (RT+LT / Space+E) covers body and legs. The wrong guard is a clean hit (HUD: AROUND THE GUARD). Only blocked shots drain the guard meter. Recovers 0.75 s after the last blocked shot, empty to full in ~4 s. Empty meter = guard break: at least 1 s with no guard, then it STAYS broken while the opponent is within 1.6 m (up to 4 s total) - you have to get out of range to start rebuilding; strikes thrown while broken do 60% power.
+- **Head movement:** flick to slip/duck; hold the flick to stay at the deepest point (still evading) for up to 0.75 s at 18 stamina per frame.
 - **Health recovery:** after 2.5 s without a clean hit, zones heal at 30/s up to a cap; 35% of every clean hit is permanent. HUD dims the recoverable part.
 - **Stamina:** strikes and slips are expensive but recovery is fast (empty to full in under 4 s); it pauses 0.1 s after each strike/slip finishes and 1 s after the tank empties. Emptying the tank makes you **gassed** for 1.5 s (and while the tank is at 0): strikes still come out but wind up 50% slower and do half damage. The strike that empties the tank is still full speed. Body shots drain stamina and max stamina; damage falls off below half a tank.
 - **Momentum:** movement accelerates and brakes (relative to the opponent); feet plant when striking. Walking into a strike (attacker's momentum when it was thrown + defender's momentum into it) adds up to +25% damage; moving away takes off up to 15%. Gassed fighters move at 75%.
 - **Injuries:** LEGS damage slows walking and acceleration (down to 25% with no leg health left). A worn-down GUARD meter (below half) weakens your own strikes (down to 75%). BODY damage slows stamina recovery (down to 35%). Shown on the HUD.
 
+- **Missing costs more:** a whiffed or slipped strike costs +40% of its stamina cost on top (landed and blocked don't). Whiffed kicks still also lose a little max stamina.
+- **Planted feet:** standing (nearly) still for 10 frames before a strike = +12% damage (`still_frames`, `move_planted`). The attacker's own forward step now counts half in the momentum bonus; the defender walking into the shot still counts fully. Jab: planted 50, walking in 49, drifting sideways 45.
+- **Teep pushback** scales with the kicker's forward momentum: +2% per mm/frame, 50%-180%. Standing teep moves them ~530 mm, a stepping teep ~880 mm.
+- **Situational counters** (on top of the slip/duck punishes, best multiplier wins): any strike landing while they kick = caught on one leg x1.6 and 35% less balance; a body or leg shot landing during a slip or duck = caught moving x1.5 (head movement doesn't move the body); a teep landing on someone walking forward = stops the pressure x1.5, kills their forward momentum (even when blocked) and adds 8 frames of stun. The AI uses all three (level-scaled).
 - **Hitstop (in the sim):** both fighters freeze 3-7 frames on a clean hit (by damage, +2 for counters/punishes), 3 on a block, 9 on a knockdown/KO. The clock holds; presses during the freeze are buffered.
 - **Balance / stagger / stun (from the weighty-hit handoff):** each clean hit's power vs the victim's balance (weight x leg health x stun). Light = flinch, medium = stagger (extra stun, pushed further; a big one makes a hand reach out), past the fall line = knockdown even with health left. Hits build a stun meter that drains over ~5 s.
 - **Weight classes:** Light / Middle / Heavy per fighter (picker under each fighter's bars). Weight sets push share, balance, walk speed (+6% / -7%) and power (-7% / +8%); visual size and ragdoll mass follow.
 - **Cage bounces:** knockback into the fence bounces off it (40% kept) and adds stun.
-- **AI levels:** Amateur, Contender (default), Ranked, Champion: reaction time, block/slip rate, wrong-way slips, punish/whiff/counter rates, pace, how fast it reads you, combo drops. Pick under P2's bars or keys 1-4.
+- **AI levels:** Amateur (default), Prospect, Contender, Ranked, Champion: reaction time, block/slip rate, wrong-way slips, punish/whiff/counter rates, pace, how fast it reads you, combo drops, and how often it keeps a high guard (`guard`) or shells up against a busy opponent (`shell`). Pick under P2's bars or keys 1-5. Every number improves level to level (test `test_ai_level_numbers_only_get_better`). Measured vs an Amateur-AI stand-in, 48 one-minute fights each: AI's share of damage 49% / 52% / 56% / 71% / 73%, strikes defended 1% / 5% / 12% / 12% / 23% (with two guards, defending needs the right guard). The AI reads the level of the incoming shot for high/low guard, keeps a low guard against body/leg-kick punchers, goes around a held guard, punishes kicks with a jab, teeps forward pressure and answers slips with body shots.
 
 ## Presentation (not part of the deterministic sim)
 
@@ -99,12 +114,18 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - Ragdolls collide with themselves (limbs can't pass through the body); parts that start overlapping get a temporary exception until they separate.
 - Flinch: forearms snap up after a straight to the head. Stagger lean and save-hand. Cage slam reaction.
 - Ragdoll elbows and knees are one-way hinges (2 to 140 degrees; Godot's hinge limit sign verified by a physics test). Legs keep tone for weak knockdowns so the fall is a slower topple; arms reach for the canvas just before landing (catch-fall).
+- Movement: almost no sideways lean (it read as toppling); the hips ride over the planted foot while the other one steps, with a small bob, and lead slightly in the direction of travel (`_weight_shift`).
+- Knee: lifts, then the hips drive it through with the thigh level and shin hanging back, leaning back a touch with the hands pulling down. Rear kicks use `_roundhouse(height)`: knee chambers out wide, shin sweeps across on a curve to the target height (leg 0.5 m), with a counterbalance arm swing and hip turnover.
+- Transitions: the body pose from strikes, head movement and guard posture runs through a fast critically damped spring (omega 34), so combo cancels, interrupted strikes and guard changes blend instead of snapping; a kick that ends or is cut short brings the foot back down on a spring instead of teleporting it. Measured worst single-frame torso jump on a jab-cross-hook cancel: 0.47 rad before, 0.12 rad after; kick foot snap on a kick-to-cross cancel: 0.79 m before, 0.18 m after.
+- Physics get-up: after a knockdown the ragdoll is driven (velocity tracking, strength ramping up) toward key poses chosen from how it landed: face up sits up -> one knee -> stand; face down -> hands and knees -> one knee -> stand. Then it blends back to the animated rig.
 - Jolt rigid-body ragdoll on knockdowns and KOs; knockdowns blend back to the get-up. Every limb of a standing fighter has a kinematic collider, so ragdolls land against, slide off and get shoved by the other fighter. Physics never feeds back into the fight result.
+
+## Controllers
+
+P1 is the first controller to press a button; P2 is the AI until another controller presses Start. Godot reads Xbox and PlayStation pads the same way (positions, not labels), so both work; the controls panel can show Xbox, PlayStation or keyboard names and picks PlayStation automatically for a Sony pad. The panel has two pages (strikes & defence / counters, combos & system).
 
 ## Next up (Phase 2 candidates)
 
-- Leg checks, lean back, rest of the arsenal (uppercuts, overhand, head kick, elbows).
-- 10-point-must scoring and multi-round flow.
-- Hit-stop and VFX (presentation side only).
-- Real FighterAI with 4 difficulties.
-- Placeholder Mixamo/Blender rig synced to frame data (in-place animations, sim owns position).
+- Real fighter models and animations (Mixamo/Blender), synced to the frame data (in-place, the sim owns position).
+- Sound, hit VFX, broadcast presentation (walkouts, replays, commentary), created fighters, perks, career mode.
+- Online versus with rollback (the sim is ready for it: deterministic, copyable state, checksums).

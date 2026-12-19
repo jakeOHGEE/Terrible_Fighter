@@ -11,8 +11,8 @@
 ##   slip left  -> eaten by the left (lead) hook      slip right -> eaten by the right (rear) hook
 ##   duck       -> eaten by uppercuts and the knee
 ## Any other head strike is evaded by an active slip/duck. Punishes do PUNISH multiplier damage.
-## cancel_into: moves that may be started during recovery, but only if this move connected
-## (hit or blocked). Whiffs can't be cancelled, so landing clean is rewarded.
+## limb: which hand or leg throws it. Combo flow between two strikes comes from the limbs
+## (see flow() below), so a new strike only needs its limb to chain properly.
 extends RefCounted
 
 const NONE: int = -1
@@ -27,11 +27,24 @@ const REAR_KNEE: int = 7
 const REAR_HOOK: int = 8
 const LEAD_UPPERCUT: int = 9
 const REAR_UPPERCUT: int = 10
-const COUNT: int = 11
+const HEAD_KICK: int = 11
+const BODY_KICK: int = 12
+const COUNT: int = 13
 
 const ZONE_HEAD: int = 0
 const ZONE_BODY: int = 1
 const ZONE_LEGS: int = 2
+
+const LIMB_LEAD_HAND: int = 0
+const LIMB_REAR_HAND: int = 1
+const LIMB_LEAD_LEG: int = 2
+const LIMB_REAR_LEG: int = 3
+
+# How naturally one strike flows into the next (FightConfig turns these into frames).
+const FLOW_NATURAL: int = 0  # alternating sides, e.g. jab -> cross, cross -> hook, hook -> leg kick
+const FLOW_OK: int = 1       # workable, e.g. double jab, anything after a kick (the leg must land)
+const FLOW_AWKWARD: int = 2  # same rear hand twice, kick -> kick: slow and easy to read
+const FLOW_NAMES: Array[String] = ["natural", "ok", "awkward"]
 
 # Head movement types (FightInput re-exports these).
 const EVADE_NONE: int = 0
@@ -41,84 +54,85 @@ const EVADE_DUCK: int = 3
 
 const MOVES: Array[Dictionary] = [
 	{ # JAB
-		"name": "Jab", "windup": 8, "active": 3, "recovery": 11,
+		"limb": LIMB_LEAD_HAND, "name": "Jab", "windup": 8, "active": 3, "recovery": 11,
 		"damage": 45, "stamina_cost": 300, "range_mm": 1150, "zone": ZONE_HEAD,
 		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 40,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
-		"cancel_into": [CROSS, LEAD_HOOK, BODY_CROSS, REAR_LEG_KICK, REAR_HOOK, REAR_UPPERCUT],
 	},
 	{ # CROSS
-		"name": "Cross", "windup": 12, "active": 3, "recovery": 16,
+		"limb": LIMB_REAR_HAND, "name": "Cross", "windup": 12, "active": 3, "recovery": 16,
 		"damage": 85, "stamina_cost": 520, "range_mm": 1250, "zone": ZONE_HEAD,
 		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 70,
 		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
-		"cancel_into": [LEAD_HOOK, BODY_JAB, REAR_LEG_KICK, LEAD_UPPERCUT],
 	},
 	{ # LEAD_HOOK
-		"name": "Lead Hook", "windup": 14, "active": 3, "recovery": 18,
+		"limb": LIMB_LEAD_HAND, "name": "Lead Hook", "windup": 14, "active": 3, "recovery": 18,
 		"damage": 105, "stamina_cost": 620, "range_mm": 1000, "zone": ZONE_HEAD,
 		"guard_damage": 140, "hit_stun": 26, "block_stun": 12, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [EVADE_SLIP_LEFT],
-		"cancel_into": [CROSS, REAR_LEG_KICK, REAR_HOOK, REAR_UPPERCUT],
 	},
 	{ # BODY_JAB
-		"name": "Body Jab", "windup": 9, "active": 3, "recovery": 13,
+		"limb": LIMB_LEAD_HAND, "name": "Body Jab", "windup": 9, "active": 3, "recovery": 13,
 		"damage": 40, "stamina_cost": 330, "range_mm": 1100, "zone": ZONE_BODY,
 		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 30,
 		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": false, "punishes": [],
-		"cancel_into": [CROSS, LEAD_HOOK],
 	},
 	{ # BODY_CROSS
-		"name": "Body Cross", "windup": 13, "active": 3, "recovery": 18,
+		"limb": LIMB_REAR_HAND, "name": "Body Cross", "windup": 13, "active": 3, "recovery": 18,
 		"damage": 80, "stamina_cost": 560, "range_mm": 1200, "zone": ZONE_BODY,
 		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 50,
 		"lunge_mm": 60, "stamina_drain": 600, "max_stamina_drain": 140, "kick": false, "punishes": [],
-		"cancel_into": [LEAD_HOOK],
 	},
 	{ # TEEP
-		"name": "Teep", "windup": 14, "active": 4, "recovery": 20,
+		"limb": LIMB_LEAD_LEG, "name": "Teep", "windup": 14, "active": 4, "recovery": 20,
 		"damage": 60, "stamina_cost": 620, "range_mm": 1450, "zone": ZONE_BODY,
 		"guard_damage": 120, "hit_stun": 22, "block_stun": 12, "push_mm": 450,
 		"lunge_mm": 0, "stamina_drain": 250, "max_stamina_drain": 50, "kick": true, "punishes": [],
-		"cancel_into": [],
 	},
 	{ # REAR_LEG_KICK
-		"name": "Rear Leg Kick", "windup": 17, "active": 4, "recovery": 22,
+		"limb": LIMB_REAR_LEG, "name": "Rear Leg Kick", "windup": 17, "active": 4, "recovery": 22,
 		"damage": 110, "stamina_cost": 850, "range_mm": 1350, "zone": ZONE_LEGS,
 		"guard_damage": 120, "hit_stun": 22, "block_stun": 10, "push_mm": 20,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
-		"cancel_into": [],
 	},
 	{ # REAR_KNEE
-		"name": "Rear Knee", "windup": 14, "active": 4, "recovery": 20,
+		"limb": LIMB_REAR_LEG, "name": "Rear Knee", "windup": 14, "active": 4, "recovery": 20,
 		"damage": 110, "stamina_cost": 740, "range_mm": 900, "zone": ZONE_BODY,
 		"guard_damage": 180, "hit_stun": 28, "block_stun": 14, "push_mm": 60,
 		"lunge_mm": 260, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [EVADE_DUCK],
-		"cancel_into": [LEAD_HOOK],
 	},
 	{ # REAR_HOOK
-		"name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
+		"limb": LIMB_REAR_HAND, "name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
 		"damage": 115, "stamina_cost": 680, "range_mm": 1000, "zone": ZONE_HEAD,
 		"guard_damage": 150, "hit_stun": 27, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_SLIP_RIGHT],
-		"cancel_into": [LEAD_HOOK, REAR_LEG_KICK],
 	},
 	{ # LEAD_UPPERCUT
-		"name": "Lead Uppercut", "windup": 11, "active": 3, "recovery": 16,
+		"limb": LIMB_LEAD_HAND, "name": "Lead Uppercut", "windup": 11, "active": 3, "recovery": 16,
 		"damage": 80, "stamina_cost": 480, "range_mm": 900, "zone": ZONE_HEAD,
 		"guard_damage": 130, "hit_stun": 26, "block_stun": 11, "push_mm": 30,
 		"lunge_mm": 220, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
-		"cancel_into": [CROSS, REAR_HOOK, REAR_UPPERCUT],
 	},
 	{ # REAR_UPPERCUT
-		"name": "Rear Uppercut", "windup": 14, "active": 3, "recovery": 19,
+		"limb": LIMB_REAR_HAND, "name": "Rear Uppercut", "windup": 14, "active": 3, "recovery": 19,
 		"damage": 110, "stamina_cost": 620, "range_mm": 900, "zone": ZONE_HEAD,
 		"guard_damage": 160, "hit_stun": 28, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 240, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
-		"cancel_into": [LEAD_HOOK],
+	},
+	{ # HEAD_KICK - slow, expensive and easy to read, but it ends fights
+		"limb": LIMB_REAR_LEG, "name": "Head Kick", "windup": 22, "active": 4, "recovery": 26,
+		"damage": 175, "stamina_cost": 1150, "range_mm": 1400, "zone": ZONE_HEAD,
+		"guard_damage": 260, "hit_stun": 32, "block_stun": 14, "push_mm": 120,
+		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
+	},
+	{ # BODY_KICK - roundhouse to the ribs: drains the tank
+		"limb": LIMB_REAR_LEG, "name": "Body Kick", "windup": 18, "active": 4, "recovery": 22,
+		"damage": 125, "stamina_cost": 950, "range_mm": 1400, "zone": ZONE_BODY,
+		"guard_damage": 200, "hit_stun": 26, "block_stun": 12, "push_mm": 150,
+		"lunge_mm": 0, "stamina_drain": 450, "max_stamina_drain": 90, "kick": true, "punishes": [],
 	},
 ]
 
@@ -151,7 +165,29 @@ static func punishes(move_id: int, evade_type: int) -> bool:
 	return list.has(evade_type)
 
 
-static func can_cancel(from_id: int, to_id: int) -> bool:
-	var m: Dictionary = MOVES[from_id]
-	var list: Array = m["cancel_into"]
-	return list.has(to_id)
+static func is_kick(id: int) -> bool:
+	return bool(MOVES[id]["kick"])
+
+
+## How well `next` follows `prev` in a combination. Based on which limb throws each:
+##   opposite hands                     -> natural   (jab-cross, cross-hook, hook-cross)
+##   hand -> leg on the other side      -> natural   (hook/jab -> rear leg kick, cross -> teep)
+##   lead hand again                    -> ok        (double jab, jab-hook)
+##   hand -> leg on the same side       -> ok
+##   leg -> anything but a leg          -> ok        (the kicking leg has to land first)
+##   rear hand again, leg -> leg        -> awkward
+static func flow(prev: int, next: int) -> int:
+	var a: int = MOVES[prev]["limb"]
+	var b: int = MOVES[next]["limb"]
+	var a_leg: bool = a >= LIMB_LEAD_LEG
+	var b_leg: bool = b >= LIMB_LEAD_LEG
+	if a_leg and b_leg:
+		return FLOW_AWKWARD
+	if a_leg:
+		return FLOW_OK
+	if a == b:
+		return FLOW_OK if a == LIMB_LEAD_HAND else FLOW_AWKWARD
+	if b_leg:
+		var same_side: bool = (a == LIMB_LEAD_HAND) == (b == LIMB_LEAD_LEG)
+		return FLOW_OK if same_side else FLOW_NATURAL
+	return FLOW_NATURAL

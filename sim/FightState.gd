@@ -5,11 +5,16 @@ extends RefCounted
 const Cfg := preload("res://sim/FightConfig.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const SimRng := preload("res://sim/SimRng.gd")
+const Scoring := preload("res://sim/Scoring.gd")
 
 const RESULT_NONE: int = 0
 const RESULT_KO: int = 1
 const RESULT_TKO: int = 2
 const RESULT_DECISION: int = 3
+
+## Adds to one fighter's stat for the current round.
+func add_stat(fighter: int, stat: int, amount: int = 1) -> void:
+	stats[Scoring.stat_index(fighter, round, stat)] += amount
 
 var frame: int = 0
 var round: int = 1
@@ -20,6 +25,10 @@ var rng_state: int = 1
 var winner: int = -1        # -1 fighting, 0 = P1, 1 = P2, 2 = draw
 var result: int = RESULT_NONE
 var fighters: Array = [FighterState.new(), FighterState.new()]
+var stats: Array[int] = Scoring.new_stats()  # see Scoring.gd for the layout
+var cards: Array[int] = Scoring.new_cards()  # judges' round scores
+var rounds_scored: int = 0
+var decision: int = 0                        # Scoring.DEC_* when it went to the judges
 
 
 func setup(seed_value: int) -> void:
@@ -32,6 +41,10 @@ func setup(seed_value: int) -> void:
 	winner = -1
 	result = RESULT_NONE
 	fighters = [FighterState.new(), FighterState.new()]
+	stats = Scoring.new_stats()
+	cards = Scoring.new_cards()
+	rounds_scored = 0
+	decision = 0
 	place_fighters()
 
 
@@ -62,6 +75,10 @@ func copy_from(o: Object) -> void:
 	rng_state = o.rng_state
 	winner = o.winner
 	result = o.result
+	stats = o.stats.duplicate()
+	cards = o.cards.duplicate()
+	rounds_scored = o.rounds_scored
+	decision = o.decision
 	for i: int in 2:
 		fighters[i].copy_from(o.fighters[i])
 
@@ -80,4 +97,10 @@ func checksum() -> int:
 	for f: Object in fighters:
 		for v: int in f.to_ints():
 			h = SimRng.hash_int(h, v)
+	for v: int in stats:
+		h = SimRng.hash_int(h, v)
+	for v: int in cards:
+		h = SimRng.hash_int(h, v)
+	h = SimRng.hash_int(h, rounds_scored)
+	h = SimRng.hash_int(h, decision)
 	return h

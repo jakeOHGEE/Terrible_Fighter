@@ -1,6 +1,6 @@
-# Stand-Up Fighter (prototype)
+# Terrible Fighter (prototype)
 
-A 3D stand-up fighting game prototype: kickboxing, Muay Thai and MMA striking, with no grappling. Made in Godot 4.8.
+A 3D stand-up fighting game prototype: kickboxing and Muay Thai striking, no grappling. Made in Godot 4.8.
 
 **Play it:** download the latest `StandUpFighter-windows.zip` from the [Releases](../../releases) page, unzip it, and run `StandUpFighter.exe`. Nothing to install.
 
@@ -8,7 +8,7 @@ A 3D stand-up fighting game prototype: kickboxing, Muay Thai and MMA striking, w
 
 ## Controls
 
-A controller (Xbox-style) is recommended. Keyboard works too. Press **H** in game to show the full controls panel.
+A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboard works too. Press **H** in game to show the full controls panel; it can show Xbox, PlayStation or keyboard names.
 
 | | Controller | Keyboard |
 |---|---|---|
@@ -18,22 +18,27 @@ A controller (Xbox-style) is recommended. Keyboard works too. Press **H** in gam
 | Left / right uppercut | RB + X / Y | Shift + J / I |
 | Body jab / body cross | LT + X / Y | E + J / I |
 | Teep / Leg kick | A / B | K / L |
+| Body kick / Head kick | LT + B / LB + B | E + L / Q + L |
 | Knee | RB + A / B | Shift + K / L |
-| Guard (head, body, legs) | RT (hold) | Space (hold) |
-| Slip left / right | Right stick flick left / right | Arrow left / right |
+| High guard (head) | RT (hold) | Space (hold) |
+| Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
+| Slip left / right (hold to stay slipped) | Right stick flick left / right | Arrow left / right |
 | Duck | Right stick flick down | Arrow down |
 | Restart / Dummy mode / Camera | Start / Back / RS click | R / Tab / C |
-| AI level / Reduced motion / Pause | | 1-4 / M / P |
+| AI level / Reduced motion / Pause | | 1-5 / M / P |
+| Player 2 joins | Start on a second controller (Back leaves) | |
 
-**Counters (rock-paper-scissors):** if they slip left, a left hook punishes it. If they slip right, a right hook. If they duck, an uppercut or knee. Punishes do double damage.
+**Counters (rock-paper-scissors):** slip left is punished by a left hook, slip right by a right hook, a duck by an uppercut or knee (x2). Hit someone while they kick (x1.6), go to the body or legs while they slip or duck (x1.5), or teep someone walking in (x1.5). The wrong guard is a clean hit.
+
+**Combos:** alternating sides flows fastest (jab-cross-hook, hook into leg kick). After a kick the leg has to land first; the same rear hand twice is slow.
 
 ## What's in it
 
-- 3 rounds, knockdowns (3 in a round is a TKO), KOs and decisions
-- Per-zone damage (head, body, legs) with injuries: hurt legs slow you, a worn guard weakens your punches, and body damage slows your stamina
-- Stamina and gassing out, momentum, hitstop, stagger and stun, weight classes, cage bounces
-- Physics ragdoll knockdowns with get-ups
-- A sparring AI with 4 levels (Amateur, Contender, Ranked, Champion) that reads and adapts to how you fight
+- 3 rounds judged by three judges on the 10-point must system (unanimous, split and majority decisions, draws), with fight stats and scorecards after the fight
+- Knockdowns (3 in a round is a TKO), flash knockdowns where the fighter takes a knee, neutral corners, KOs
+- Per-zone damage (head, body, legs) with injuries, stamina and gassing out, momentum and planted-feet power, hitstop, stagger and stun, weight classes, cage bounces
+- Physics ragdoll knockdowns with physics-driven get-ups
+- A sparring AI with 5 levels (Amateur, Prospect, Contender, Ranked, Champion) that reads and adapts to how you fight
 
 ## For developers
 

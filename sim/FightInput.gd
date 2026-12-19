@@ -52,6 +52,10 @@ static func strike_from(pressed: int, held: int) -> int:
 	if pressed & KICK_REAR:
 		if held & MOD_CLOSE:
 			return MoveDB.REAR_KNEE
+		if held & MOD_HOOK:
+			return MoveDB.HEAD_KICK
+		if held & MOD_BODY:
+			return MoveDB.BODY_KICK
 		return MoveDB.REAR_LEG_KICK
 	return MoveDB.NONE
 

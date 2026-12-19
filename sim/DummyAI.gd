@@ -36,19 +36,24 @@ const MODE_NAMES: Array[String] = ["Idle", "Block", "Spar"]
 #   counter: % to use its own counter window   pace: x time between its attacks
 #   reads: x how quickly it picks up your habits   drop: % chance to abandon a combo midway
 const LEVEL_AMATEUR: int = 0
-const LEVEL_CONTENDER: int = 1
-const LEVEL_RANKED: int = 2
-const LEVEL_CHAMPION: int = 3
-const LEVEL_NAMES: Array[String] = ["Amateur", "Contender", "Ranked", "Champion"]
+const LEVEL_PROSPECT: int = 1
+const LEVEL_CONTENDER: int = 2
+const LEVEL_RANKED: int = 3
+const LEVEL_CHAMPION: int = 4
+const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked", "Champion"]
+# guard: how often it keeps a high guard when tired, hurt or backing off (per mille of the time)
+# shell: how often it covers up between your strikes when you're throwing a lot
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 8, "defense": 400, "wrong": 50, "punish": 350, "whiff": 15,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30},
-	{"react": 7, "react_rand": 6, "defense": 750, "wrong": 35, "punish": 700, "whiff": 35,
-		"counter": 50, "pace": 1200, "reads": 700, "drop": 15},
-	{"react": 4, "react_rand": 5, "defense": 1000, "wrong": 25, "punish": 1000, "whiff": 55,
-		"counter": 65, "pace": 1000, "reads": 1000, "drop": 5},
-	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 10, "punish": 1400, "whiff": 75,
-		"counter": 80, "pace": 950, "reads": 1300, "drop": 0},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 0, "shell": 0},
+	{"react": 10, "react_rand": 7, "defense": 500, "wrong": 44, "punish": 445, "whiff": 21,
+		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 220, "shell": 0},
+	{"react": 8, "react_rand": 6, "defense": 650, "wrong": 38, "punish": 600, "whiff": 30,
+		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 550, "shell": 150},
+	{"react": 6, "react_rand": 5, "defense": 950, "wrong": 26, "punish": 900, "whiff": 48,
+		"counter": 60, "pace": 1150, "reads": 900, "drop": 8, "guard": 900, "shell": 650},
+	{"react": 3, "react_rand": 2, "defense": 1400, "wrong": 8, "punish": 1400, "whiff": 75,
+		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000},
 ]
 
 # Button shorthands for combos
@@ -63,6 +68,8 @@ const BC: int = FightInput.REAR | FightInput.MOD_BODY
 const TEEP: int = FightInput.KICK_LEAD
 const LEGK: int = FightInput.KICK_REAR
 const KNEE: int = FightInput.KICK_REAR | FightInput.MOD_CLOSE
+const HK: int = FightInput.KICK_REAR | FightInput.MOD_HOOK
+const BK: int = FightInput.KICK_REAR | FightInput.MOD_BODY
 
 # [buttons...], base weight, distance (mm) it's favoured from (it walks in for the others)
 const COMBOS: Array = [
@@ -84,6 +91,10 @@ const COMBOS: Array = [
 	[[KNEE], 3, 1000],
 	[[LH, RH], 3, 1150],
 	[[RU, LH, C], 3, 1100],
+	[[BK], 4, 1400],
+	[[J, BK], 4, 1350],
+	[[J, C, HK], 2, 1350],
+	[[LH, HK], 2, 1300],
 ]
 
 # Model "habit" values are decaying event counts x1000; HABIT_STRONG ~ a few recent repeats.
@@ -123,6 +134,13 @@ var _mood: int = 0               # -1 backing off, 0 even (in-and-out), 1 pressi
 
 func _lv(key: String) -> int:
 	return int(LEVELS[level][key])
+
+
+## 0-999, fixed for a whole window of `period` frames, so a habit that "fires" stays on for the
+## window instead of flickering the guard on and off every frame. Deterministic.
+static func _window_roll(frame: int, period: int) -> int:
+	var w: int = frame / period
+	return ((w * 7919 + period * 104729) ^ (w >> 3)) % 1000
 
 
 func _init(seed_value: int = 1) -> void:
@@ -169,7 +187,7 @@ func _observe(st: Object, o: Object) -> void:
 	if o.evade_type != 0 and o.evade_frame == 1:
 		_evades[o.evade_type] += learn
 	var b: int = o.prev_buttons
-	_block_ema += ((1000 if o.blocking == 1 else 0) - _block_ema) / 240
+	_block_ema += ((1000 if o.blocking != 0 else 0) - _block_ema) / 240
 	_fwd_ema += ((1000 if b & FightInput.MOVE_FWD else 0) - _fwd_ema) / 240
 	_back_ema += ((1000 if b & FightInput.MOVE_BACK else 0) - _back_ema) / 240
 	if st.frame % DECAY_EVERY == 0:
@@ -207,7 +225,30 @@ func _uppers() -> int:
 
 
 func _kicks() -> int:
-	return _strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK]
+	return (_strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK] + _strikes[MoveDB.HEAD_KICK]
+		+ _strikes[MoveDB.BODY_KICK])
+
+
+## How much of their offence goes to the body and legs (vs the head), from what it has seen.
+func _low_shots() -> int:
+	var n: int = 0
+	for id: int in MoveDB.COUNT:
+		if int(MoveDB.get_move(id)["zone"]) != MoveDB.ZONE_HEAD:
+			n += _strikes[id]
+	return n
+
+
+func _head_shots() -> int:
+	var n: int = 0
+	for id: int in MoveDB.COUNT:
+		if int(MoveDB.get_move(id)["zone"]) == MoveDB.ZONE_HEAD:
+			n += _strikes[id]
+	return n
+
+
+## The guard that covers `zone` (high for the head, low for body and legs).
+static func _guard_for(zone: int) -> int:
+	return FightInput.BLOCK if zone == MoveDB.ZONE_HEAD else FightInput.BLOCK | FightInput.MOD_BODY
 
 
 func _turtle() -> bool:
@@ -290,7 +331,14 @@ func _spar(st: Object, me: int) -> int:
 				punisher = RH
 			elif o.evade_type == FightInput.EVADE_DUCK:
 				punisher = [RU, LU, KNEE][_roll(3)] if d < 950 else [RU, LU][_roll(2)]
+			if _roll(100) < 30:
+				punisher = [BJ, BC][_roll(2)] # body shots catch any head movement (safer read)
 			_start_plan([punisher], 40)
+
+	# ---- teep someone walking in: stops the pressure (counter damage, kills their momentum)
+	if (o.vel_fwd >= Cfg.PRESSURE_VEL and f.is_free() and _plan.is_empty()
+			and d >= 1050 and d <= 1450 and _roll(1000) < _lv("counter")):
+		_start_plan([TEEP], 20)
 
 	# ---- punish a whiffed strike in its recovery
 	if (o.move_id != MoveDB.NONE and o.move_hit_done == 1 and o.move_connected == 0
@@ -304,6 +352,14 @@ func _spar(st: Object, me: int) -> int:
 	if f.counter_window > 0 and f.is_free() and _plan.is_empty() and d <= 1300 \
 			and _roll(100) < _lv("counter"):
 		_start_plan([[C, LH, RH, C, RU][_roll(5)]], 40)
+
+	# ---- go around a held guard: body/legs against a high guard, head against a low one
+	if o.blocking != 0 and f.is_free() and _plan.is_empty() and d <= 1300 \
+			and _roll(1000) < _lv("reads") / 20:
+		if o.blocking == 1:
+			_start_plan([[BJ, BC], [BC, LEGK], [LEGK]][_roll(3)], 50)
+		else:
+			_start_plan([[J, C], [C, LH], [LH, C]][_roll(3)], 50)
 
 	# ---- a turtle drops the guard: hit them right away
 	if _turtle() and o.blocking == 0 and (o.prev_buttons & FightInput.BLOCK) == 0 \
@@ -344,7 +400,9 @@ func _spar(st: Object, me: int) -> int:
 		elif not _plan_started and d > _reach(_plan[0]):
 			return out | FightInput.MOVE_FWD | (_strafe if _roll(3) == 0 else 0)
 		elif f.move_id == MoveDB.NONE or not MoveDB.is_committed(f.move_id, f.move_frame):
-			out |= _plan[0]
+			# Throwing: drop any scheduled guard first, or a held low guard's body modifier would
+			# turn a planned jab into a body jab.
+			out = (out & ~(FightInput.BLOCK | FightInput.MOD_BODY)) | _plan[0]
 			if f.move_id == MoveDB.NONE or f.move_connected == 1:
 				_plan.remove_at(0)
 				_plan_started = true
@@ -395,13 +453,15 @@ func _spar(st: Object, me: int) -> int:
 
 	# Guard habits get better with level: amateurs keep their hands low.
 	var guard_up: bool = (tired or hurt) and d < 1300 and (frame / 20) % 3 != 0 \
-		and level >= LEVEL_CONTENDER
-	if _mood == -1 and d < 1450 and (frame / 18) % 4 != 0 and level >= LEVEL_CONTENDER:
+		and _window_roll(frame, 20) < _lv("guard")
+	if _mood == -1 and d < 1450 and (frame / 18) % 4 != 0 and _window_roll(frame, 18) < _lv("guard"):
 		guard_up = true # backing off behind a high guard
-	if _busy() and d < 1250 and (frame / 15) % 2 == 0 and level >= LEVEL_RANKED:
+	if _busy() and d < 1250 and (frame / 15) % 2 == 0 and _window_roll(frame, 15) < _lv("shell"):
 		guard_up = true # they're letting their hands go: shell up between counters
 	if guard_up:
-		out |= FightInput.BLOCK
+		# Guess where they'll throw: keep the low guard against a body/leg-kick puncher.
+		out |= _guard_for(MoveDB.ZONE_BODY if _low_shots() > _head_shots() + HABIT_STRONG
+			else MoveDB.ZONE_HEAD)
 	return out
 
 
@@ -430,11 +490,20 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool) -> void:
 	var trade_chance: int = 0 if defensive else (14 if _pressure() else 8)
 	block_chance = block_chance * _lv("defense") / 1000
 	evade_chance = evade_chance * _lv("defense") / 1000
+	# They're kicking: beat it with a fast jab while they stand on one leg.
+	if bool(m["kick"]) and d <= 1200 and _roll(100) < mini(70, _lv("punish") / 15):
+		_plan.clear()
+		_start_plan([J], 20)
+		return
 	var r: int = _roll(100)
 	var delay: int = _lv("react") + _roll(_lv("react_rand") + 1) # human-ish reaction time
 	if r < block_chance:
 		_plan.clear() # stop the attack to defend
-		_scheduled.append([frame + delay, FightInput.BLOCK, windup + int(m["active"]) + 6])
+		# Read the level of the shot: high guard for head strikes, low guard for body and legs.
+		var guard_btn: int = _guard_for(zone)
+		if _roll(100) < _lv("wrong"):
+			guard_btn = _guard_for(MoveDB.ZONE_BODY if zone == MoveDB.ZONE_HEAD else MoveDB.ZONE_HEAD)
+		_scheduled.append([frame + delay, guard_btn, windup + int(m["active"]) + 6])
 	elif r < block_chance + evade_chance and zone == MoveDB.ZONE_HEAD:
 		var evade: int = _good_evade(move_id)
 		if _roll(100) < _lv("wrong"):
@@ -521,7 +590,7 @@ func _weight(c: Array, d: int) -> int:
 	var has_lh: bool = buttons.has(LH)
 	var has_rh: bool = buttons.has(RH)
 	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE)
-	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP)
+	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK)
 	# Set traps for their favourite head movement.
 	if has_lh:
 		w += w * mini(3000, _evades[FightInput.EVADE_SLIP_LEFT]) / 1000

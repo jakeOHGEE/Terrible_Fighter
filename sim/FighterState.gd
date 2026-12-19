@@ -28,7 +28,12 @@ var exhausted: int = 0         # frames of being "gassed": strikes are slow and 
 var guard: int = Cfg.MAX_GUARD
 var guard_broken: int = 0      # frames left of broken guard
 var guard_delay: int = 0       # frames until the guard meter starts recovering
-var blocking: int = 0          # 1 while guard is up
+var blocking: int = 0          # 0 none, 1 high guard (head), 2 low guard (body and legs)
+var guard_break_age: int = 0   # frames since the guard broke (it stays broken while they're close)
+var evade_hold: int = 0        # frames the current slip/duck has been held
+var kd_kind: int = 0           # 0 = down (collapsed), 1 = took a knee (flash knockdown)
+var burst_head: int = 0        # recent head damage (decays fast): flash knockdowns
+var burst_body: int = 0        # recent body damage
 
 var move_id: int = MoveDB.NONE
 var move_frame: int = 0
@@ -37,6 +42,14 @@ var move_connected: int = 0    # 1 if it hit or was blocked (enables cancels)
 var move_slow: int = 0         # 1 = thrown while gassed: slower wind-up, half damage
 var move_ticks: int = 0        # sim frames since the move started (move_frame lags it when slow)
 var move_momentum: int = 0     # forward momentum when the strike was thrown (1/16 mm per frame)
+var still_frames: int = 0      # frames standing (nearly) still, for the planted-feet bonus
+var move_planted: int = 0      # 1 if this strike was thrown off planted feet
+var move_windup_pm: int = 1000 # wind-up length (per mille): combo flow x gassed
+var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if thrown fresh
+var last_move: int = MoveDB.NONE # previous strike (for combo flow)
+var since_move: int = 0        # frames since last_move finished
+var chain_len: int = 0         # strikes in the current combination (1 = single shot)
+var chain_hits: int = 0        # clean hits landed in the current combination
 
 var hitstun: int = 0
 var blockstun: int = 0
@@ -46,6 +59,7 @@ var counter_window: int = 0
 
 var buffered_move: int = MoveDB.NONE
 var buffer_frames: int = 0
+var buffered_move2: int = MoveDB.NONE # second queued strike (fast three-button combos)
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -69,6 +83,11 @@ func copy_from(o: Object) -> void:
 	move_id = o.move_id; move_frame = o.move_frame
 	move_hit_done = o.move_hit_done; move_connected = o.move_connected
 	move_slow = o.move_slow; move_ticks = o.move_ticks
+	move_windup_pm = o.move_windup_pm; move_flow = o.move_flow; last_move = o.last_move
+	since_move = o.since_move; chain_len = o.chain_len; chain_hits = o.chain_hits
+	guard_break_age = o.guard_break_age; evade_hold = o.evade_hold
+	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
+	buffered_move2 = o.buffered_move2; still_frames = o.still_frames; move_planted = o.move_planted
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
@@ -84,6 +103,8 @@ func to_ints() -> PackedInt64Array:
 		hitstun, blockstun, evade_type, evade_frame, counter_window, buffered_move,
 		buffer_frames, push_x, push_y, knockdowns, kd_timer, is_ko, damage_dealt,
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
+		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
+		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body,
 	])
 
 

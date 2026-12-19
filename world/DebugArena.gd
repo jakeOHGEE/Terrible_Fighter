@@ -12,6 +12,8 @@ const FightSim := preload("res://sim/FightSim.gd")
 const FightState := preload("res://sim/FightState.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
+const Scoring := preload("res://sim/Scoring.gd")
+const FightSummary := preload("res://world/FightSummary.gd")
 const PadInput := preload("res://world/PadInput.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
@@ -24,11 +26,12 @@ const MESSAGE_FRAMES: int = 90
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
 var _ai: DummyAI
-var ai_level: int = DummyAI.LEVEL_CONTENDER
+var ai_level: int = DummyAI.LEVEL_AMATEUR
 var weight_classes: Array[int] = [1, 1] # Middle / Middle
 var broadcast_cam: bool = false
 var paused: bool = false
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
+var pads_override: Array[int] = [] # non-empty replaces the connected-controller list (tests)
 
 var _rigs: Array[FighterRig] = []
 # Render interpolation: sim runs at 60 Hz, the screen may run faster. Positions are drawn
@@ -52,6 +55,15 @@ var _clock_label: Label
 var _message_label: Label
 var _message_timer: int = 0
 var _prev_debug_buttons: int = 0
+var _hud_layer: CanvasLayer
+var _summary: Control
+# Controller ownership. P1 = every pad that woke up together on the first press (a pad that
+# Windows/Steam lists twice still counts as one player). P2 is the AI until a DIFFERENT pad
+# presses Start, so an extra or virtual device can never switch the AI off by itself.
+var _p1_pads: Array[int] = []
+var _p2_pad: int = -1
+var _pad_was_active: Dictionary = {} # device -> bool, for rising-edge detection
+var _pad_start_prev: Dictionary = {} # device -> bool
 
 
 func _ready() -> void:
@@ -79,6 +91,9 @@ func _restart() -> void:
 	for i: int in 2:
 		sim.fighter(i).weight_class = weight_classes[i]
 	_snap_fighters()
+	if _summary != null:
+		_summary.queue_free()
+		_summary = null
 	_message("ROUND 1  -  FIGHT!", Color(1, 0.85, 0.3))
 	_snap_camera()
 
@@ -99,12 +114,14 @@ func _physics_process(_delta: float) -> void:
 	_handle_debug_buttons()
 	if paused:
 		return
-	var p1: int = PadInput.read_pad(0) | PadInput.read_keyboard()
+	var p1: int = PadInput.read_keyboard()
+	for d: int in _p1_pads:
+		p1 |= PadInput.read_pad(d)
 	if p1_override >= 0:
 		p1 = p1_override
 	var p2: int
-	if Input.get_connected_joypads().has(1):
-		p2 = PadInput.read_pad(1)
+	if _p2_pad >= 0:
+		p2 = PadInput.read_pad(_p2_pad)
 	else:
 		p2 = _ai.think(sim.state, 1, ai_mode)
 	for i: int in 2:
@@ -140,14 +157,72 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
+## True while any button on a pad is held. Sticks and triggers are left out on purpose: some
+## devices (pedals, virtual pads) report a stuck axis, and they must never claim a player.
+static func _pad_active(d: int) -> bool:
+	for btn: int in [JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_X, JOY_BUTTON_Y, JOY_BUTTON_BACK,
+			JOY_BUTTON_START, JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER,
+			JOY_BUTTON_LEFT_STICK, JOY_BUTTON_RIGHT_STICK, JOY_BUTTON_DPAD_UP,
+			JOY_BUTTON_DPAD_DOWN, JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_RIGHT]:
+		if Input.is_joy_button_pressed(d, btn):
+			return true
+	return false
+
+
+## Works out which controller belongs to whom. Runs every tick before input is read.
+func _update_devices() -> void:
+	var pads: Array[int] = pads_override if not pads_override.is_empty() \
+		else Input.get_connected_joypads()
+	for d: int in _p1_pads.duplicate():
+		if not pads.has(d):
+			_p1_pads.erase(d)
+	if _p2_pad >= 0 and not pads.has(_p2_pad):
+		_p2_pad = -1
+		_message("P2 CONTROLLER DISCONNECTED - AI TAKES OVER", Color.WHITE)
+	# Pads whose buttons were pressed this tick (rising edge). P1 is the first pad to press a
+	# button, plus any pad pressed in the same tick (Windows/Steam duplicates of it).
+	var woke: Array[int] = []
+	for d: int in pads:
+		var active: bool = _pad_active(d)
+		if active and _pad_was_active.has(d) and not bool(_pad_was_active[d]):
+			woke.append(d)
+		_pad_was_active[d] = active
+	if _p1_pads.is_empty():
+		for d: int in woke:
+			if d != _p2_pad:
+				_p1_pads.append(d)
+	# Join / leave as P2: Start on a pad that isn't P1's joins, Back on the P2 pad leaves.
+	var p1_start: bool = false
+	for d: int in _p1_pads:
+		p1_start = p1_start or Input.is_joy_button_pressed(d, JOY_BUTTON_START)
+	for d: int in pads:
+		var start: bool = Input.is_joy_button_pressed(d, JOY_BUTTON_START)
+		var start_pressed: bool = start and not bool(_pad_start_prev.get(d, false))
+		_pad_start_prev[d] = start
+		if start_pressed and not p1_start and not _p1_pads.has(d) and _p2_pad != d:
+			_p2_pad = d
+			_message("PLAYER 2 JOINED", Color(0.5, 0.7, 1.0))
+	if _p2_pad >= 0 and Input.is_joy_button_pressed(_p2_pad, JOY_BUTTON_BACK):
+		_p2_pad = -1
+		_message("PLAYER 2 LEFT - AI TAKES OVER", Color.WHITE)
+
+
+func _p1_pad_button(btn: int) -> bool:
+	for d: int in _p1_pads:
+		if Input.is_joy_button_pressed(d, btn):
+			return true
+	return false
+
+
 func _handle_debug_buttons() -> void:
+	_update_devices()
 	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause
 	var b: int = 0
-	if Input.is_physical_key_pressed(KEY_R) or Input.is_joy_button_pressed(0, JOY_BUTTON_START):
+	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_START):
 		b |= 1
-	if Input.is_physical_key_pressed(KEY_TAB) or Input.is_joy_button_pressed(0, JOY_BUTTON_BACK):
+	if Input.is_physical_key_pressed(KEY_TAB) or _p1_pad_button(JOY_BUTTON_BACK):
 		b |= 2
-	if Input.is_physical_key_pressed(KEY_C) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_STICK):
+	if Input.is_physical_key_pressed(KEY_C) or _p1_pad_button(JOY_BUTTON_RIGHT_STICK):
 		b |= 4
 	if Input.is_physical_key_pressed(KEY_P):
 		b |= 8
@@ -155,7 +230,7 @@ func _handle_debug_buttons() -> void:
 		b |= 16
 	if Input.is_physical_key_pressed(KEY_M):
 		b |= 32
-	for k: int in 4:
+	for k: int in DummyAI.LEVEL_NAMES.size():
 		if Input.is_physical_key_pressed(KEY_1 + k):
 			b |= 64 << k
 	var pressed: int = b & ~_prev_debug_buttons
@@ -172,7 +247,7 @@ func _handle_debug_buttons() -> void:
 	if pressed & 32:
 		reduced_motion = not reduced_motion
 		_message("Reduced motion " + ("ON" if reduced_motion else "OFF"), Color.WHITE)
-	for k: int in 4:
+	for k: int in DummyAI.LEVEL_NAMES.size():
 		if pressed & (64 << k):
 			_set_ai_level(k)
 	if pressed & 8:
@@ -196,8 +271,17 @@ func _on_event(e: Dictionary) -> void:
 					else "SLIPPED INTO IT"
 				_message("%s  x%.2f" % [into, float(e["mult"]) / 1000.0], Color(1, 0.55, 0.1))
 				_kick_camera(d, 1.6)
+			elif String(e.get("counter_kind", "")) == "around_guard":
+				_message("AROUND THE GUARD", Color(0.9, 0.9, 0.9))
+			elif String(e.get("counter_kind", "")) != "":
+				var names: Dictionary = {"one_leg": "CAUGHT ON ONE LEG", "caught_moving": "CAUGHT MOVING",
+					"stopped": "TEEP STOPS THE PRESSURE"}
+				_message("%s  x%.2f" % [names.get(String(e["counter_kind"]), "COUNTER"),
+					float(e["mult"]) / 1000.0], Color(1, 0.8, 0.2))
 			elif bool(e["counter"]):
 				_message("COUNTER  x%.2f" % (float(e["mult"]) / 1000.0), Color(1, 0.8, 0.2))
+			elif int(e.get("chain_hits", 0)) >= 3:
+				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -220,13 +304,15 @@ func _on_event(e: Dictionary) -> void:
 		"evaded":
 			_message("SLIPPED", Color(0.6, 0.9, 1.0))
 		"guard_break":
-			_message("GUARD BROKEN", Color(1, 0.5, 0.2))
+			_message("GUARD BROKEN - GET OUT OF RANGE", Color(1, 0.5, 0.2))
 		"knockdown":
-			var flash_txt: String = "FLASH " if bool(e["flash"]) else ""
-			_message("%sKNOCKDOWN  %d of %d this round" % [flash_txt, int(e["count"]),
-				Cfg.TKO_KNOCKDOWNS_PER_ROUND], Color(1, 0.3, 0.3))
+			var knee: bool = int(e.get("kind", 0)) == 1
+			_message("%s  %d of %d\n%s" % ["FLASH KNOCKDOWN" if knee else "KNOCKDOWN", int(e["count"]),
+				Cfg.TKO_KNOCKDOWNS_PER_ROUND, "Takes a knee - neutral corner" if knee else "Neutral corner"],
+				Color(1, 0.3, 0.3))
 			_kick_camera(int(e["fighter"]), 1.8)
-			_drop(int(e["fighter"]))
+			if not knee:
+				_drop(int(e["fighter"]))
 		"ko":
 			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
 			_kick_camera(int(e["fighter"]), 2.2)
@@ -239,11 +325,16 @@ func _on_event(e: Dictionary) -> void:
 			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
 		"tko":
 			_message("TKO!", Color(1, 0.2, 0.2))
+		"round_scored":
+			if sim.state.winner == -1:
+				var parts: Array[String] = []
+				for sc: Array in e["scores"]:
+					parts.append("%d-%d" % [int(sc[0]), int(sc[1])])
+				_message("END OF ROUND %d\nJudges: %s" % [int(e["round"]), "   ".join(parts)],
+					Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
 		"fight_end":
-			var w: int = e["winner"]
-			var how: String = ["", "KO", "TKO", "DECISION"][int(e["result"])]
-			var who: String = "DRAW" if w == 2 else "P%d WINS" % (w + 1)
-			_message("%s  by %s\nStart / R to restart" % [who, how], Color(1, 0.9, 0.4), 100000)
+			_message("", Color.WHITE, 1)
+			_show_summary()
 
 
 # --------------------------------------------------------------------------- scene building
@@ -479,6 +570,7 @@ func _build_physics_world() -> void:
 func _build_hud() -> void:
 	var layer: CanvasLayer = CanvasLayer.new()
 	add_child(layer)
+	_hud_layer = layer
 	for i: int in 2:
 		var box: VBoxContainer = VBoxContainer.new()
 		box.custom_minimum_size = Vector2(300, 0)
@@ -549,8 +641,13 @@ func _build_hud() -> void:
 
 # --------------------------------------------------------------------------- controls panel
 
-const SCHEME_PAD: int = 0
+const SCHEME_PAD: int = 0   # Xbox names
 const SCHEME_KEYS: int = 1
+const SCHEME_PS: int = 2    # PlayStation names (same physical buttons)
+const SCHEME_ORDER: Array[int] = [SCHEME_PAD, SCHEME_PS, SCHEME_KEYS]
+const SCHEME_NAMES: Array[String] = ["Xbox", "PlayStation", "Keyboard"]
+const PS_NAMES: Dictionary = {"A": "Cross", "B": "Circle", "X": "Square", "Y": "Triangle",
+	"LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2", "Start": "Options", "Back": "Share"}
 const KEY_COLOR: Color = Color(1.0, 0.82, 0.35)
 const SECTION_COLOR: Color = Color(0.55, 0.75, 1.0)
 
@@ -560,9 +657,11 @@ const CONTROLS: Array = [
 		["Left stick", "W A S D", "Move in / out, circle"],
 	]],
 	["DEFENSE", [
-		["RT (hold)", "Space (hold)", "Guard (all zones)"],
+		["RT (hold)", "Space (hold)", "High guard (head)"],
+		["RT + LT", "Space + E", "Low guard (body, legs)"],
 		["RS flick L / R", "Arrow L / R", "Slip left / right"],
 		["RS flick down", "Arrow down", "Duck"],
+		["Hold the flick", "Hold the arrow", "Stay slipped (costs stamina)"],
 	]],
 	["HANDS", [
 		["X", "J", "Jab"],
@@ -575,18 +674,30 @@ const CONTROLS: Array = [
 		["A", "K", "Teep (push kick)"],
 		["B", "L", "Leg kick"],
 		["RB + A / B", "Shift + K / L", "Knee"],
+		["LT + B", "E + L", "Body kick"],
+		["LB + B", "Q + L", "Head kick"],
 	]],
-	["COUNTERS  (x2 damage)", [
-		["They slip left", "They slip left", "Left hook"],
-		["They slip right", "They slip right", "Right hook"],
-		["They duck", "They duck", "Uppercut or knee"],
+	["COUNTERS", [
+		["They slip left", "They slip left", "Left hook (x2)"],
+		["They slip right", "They slip right", "Right hook (x2)"],
+		["They duck", "They duck", "Uppercut or knee (x2)"],
+		["They kick", "They kick", "Hit them on one leg (x1.6)"],
+		["They slip / duck", "They slip / duck", "Body or leg shot (x1.5)"],
+		["They walk in", "They walk in", "Teep stops them (x1.5)"],
+	]],
+	["COMBOS  (alternate sides = fastest)", [
+		["X, Y, LB+X", "J, I, Q+J", "Jab-cross-hook: flows"],
+		["LB+X, B", "Q+J, L", "Hook into leg kick: flows"],
+		["Kick first", "Kick first", "Slower: the leg must land"],
+		["Y, Y", "I, I", "Same rear hand: slow"],
 	]],
 	["SYSTEM", [
 		["Start", "R", "Restart"],
 		["Back", "Tab", "Dummy mode"],
+		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
 		["RS click", "C", "Camera"],
 		["-", "P / H", "Pause / hide panel"],
-		["-", "1 - 4", "AI level"],
+		["-", "1 - 5", "AI level"],
 		["-", "M", "Reduced motion"],
 	]],
 ]
@@ -595,13 +706,15 @@ var _scheme: int = SCHEME_PAD
 var _controls_panel: PanelContainer
 var _controls_body: VBoxContainer
 var _scheme_buttons: Array[Button] = []
+var _controls_page: int = 0 # 0: strikes and defence, 1: counters, combos and system
+var _page_row: HBoxContainer
 var _controls_open: bool = false
 var _toggle_btn: Button
 var _level_buttons: Array[Button] = []
 
 
 func _build_controls_panel() -> Control:
-	_scheme = SCHEME_PAD if not Input.get_connected_joypads().is_empty() else SCHEME_KEYS
+	_scheme = _detect_scheme()
 	_controls_panel = PanelContainer.new()
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.06, 0.1, 0.62)
@@ -620,10 +733,10 @@ func _build_controls_panel() -> Control:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(spacer)
 	var group: ButtonGroup = ButtonGroup.new()
-	for k: int in 2:
-		var btn: Button = _toggle_button(["Controller", "Keyboard"][k], group)
-		btn.button_pressed = k == _scheme
-		btn.pressed.connect(_set_scheme.bind(k))
+	for k: int in SCHEME_ORDER.size():
+		var btn: Button = _toggle_button(SCHEME_NAMES[k], group)
+		btn.button_pressed = SCHEME_ORDER[k] == _scheme
+		btn.pressed.connect(_set_scheme.bind(SCHEME_ORDER[k]))
 		header.add_child(btn)
 		_scheme_buttons.append(btn)
 	_toggle_btn = Button.new()
@@ -633,6 +746,18 @@ func _build_controls_panel() -> Control:
 	header.add_child(_toggle_btn)
 	outer.add_child(header)
 
+	# Two pages so the panel never runs off the bottom of the screen.
+	_page_row = HBoxContainer.new()
+	_page_row.add_theme_constant_override("separation", 4)
+	var pgroup: ButtonGroup = ButtonGroup.new()
+	for k: int in 2:
+		var pb: Button = _toggle_button(["Strikes & defense", "Counters, combos & system"][k], pgroup, 4, 13)
+		pb.button_pressed = k == _controls_page
+		pb.pressed.connect(func() -> void:
+			_controls_page = k
+			_fill_controls())
+		_page_row.add_child(pb)
+	outer.add_child(_page_row)
 	_controls_body = VBoxContainer.new()
 	outer.add_child(_controls_body)
 	_fill_controls()
@@ -645,18 +770,20 @@ func _set_controls_open(open: bool) -> void:
 	_controls_body.visible = open
 	for b: Button in _scheme_buttons:
 		b.visible = open
+	if _page_row != null:
+		_page_row.visible = open
 	_toggle_btn.text = "Hide (H)" if open else "Show (H)"
 
 
 ## Gold-when-selected toggle button that never takes keyboard/pad focus
 ## (so Space or a pad button can't accidentally click it mid-fight).
-func _toggle_button(text: String, group: ButtonGroup, margin: int = 5) -> Button:
+func _toggle_button(text: String, group: ButtonGroup, margin: int = 5, font: int = 14) -> Button:
 	var btn: Button = Button.new()
 	btn.text = text
 	btn.toggle_mode = true
 	btn.button_group = group
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", 14)
+	btn.add_theme_font_size_override("font_size", font)
 	var on: StyleBoxFlat = StyleBoxFlat.new()
 	on.bg_color = Color(0.95, 0.75, 0.25)
 	on.set_corner_radius_all(4)
@@ -700,10 +827,10 @@ func _set_weight(i: int, k: int) -> void:
 ## AI difficulty picker under P2's bars.
 func _build_level_picker() -> Control:
 	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
+	row.add_theme_constant_override("separation", 2)
 	var group: ButtonGroup = ButtonGroup.new()
 	for k: int in DummyAI.LEVEL_NAMES.size():
-		var btn: Button = _toggle_button(DummyAI.LEVEL_NAMES[k], group, 3)
+		var btn: Button = _toggle_button(DummyAI.LEVEL_NAMES[k], group, 2, 12)
 		btn.tooltip_text = "AI level (key %d)" % (k + 1)
 		btn.button_pressed = k == ai_level
 		btn.pressed.connect(_set_ai_level.bind(k))
@@ -721,6 +848,33 @@ func _set_ai_level(k: int) -> void:
 	_message("AI: " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
 
 
+## Keyboard with no pad; PlayStation names if a Sony pad is connected; otherwise Xbox names.
+static func _detect_scheme() -> int:
+	var pads: Array[int] = Input.get_connected_joypads()
+	if pads.is_empty():
+		return SCHEME_KEYS
+	for d: int in pads:
+		var n: String = Input.get_joy_name(d).to_lower()
+		for tag: String in ["ps4", "ps5", "ps3", "playstation", "dualsense", "dualshock", "sony"]:
+			if n.contains(tag):
+				return SCHEME_PS
+	return SCHEME_PAD
+
+
+## "LB + X" -> "L1 + Square" (Godot reads both pads the same way; only the names differ).
+static func _ps_label(text: String) -> String:
+	var t: String = text.replace("RS click", "R3")
+	var re: RegEx = RegEx.create_from_string("[A-Za-z0-9]+")
+	var out: String = ""
+	var last: int = 0
+	for m: RegExMatch in re.search_all(t):
+		out += t.substr(last, m.get_start() - last)
+		var w: String = m.get_string()
+		out += String(PS_NAMES.get(w, w))
+		last = m.get_end()
+	return out + t.substr(last)
+
+
 func _set_scheme(scheme: int) -> void:
 	_scheme = scheme
 	_fill_controls()
@@ -730,7 +884,7 @@ func _fill_controls() -> void:
 	for c: Node in _controls_body.get_children():
 		c.queue_free()
 	# Sections laid out two per row so the panel stays short.
-	var pairs: Array = [[0, 1], [2, 3], [4, 5]]
+	var pairs: Array = [[0, 1], [2, 3]] if _controls_page == 0 else [[4, 5], [6]]
 	for pair: Array in pairs:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 18)
@@ -749,7 +903,8 @@ func _section(data: Array) -> Control:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 0)
 	for entry: Array in data[1]:
-		var key: Label = _label(String(entry[_scheme]), 14, KEY_COLOR)
+		var txt: String = _ps_label(String(entry[0])) if _scheme == SCHEME_PS else String(entry[_scheme])
+		var key: Label = _label(txt, 14, KEY_COLOR)
 		key.custom_minimum_size = Vector2(96, 0)
 		grid.add_child(key)
 		grid.add_child(_label(String(entry[2]), 14, Color(0.88, 0.88, 0.92)))
@@ -794,10 +949,12 @@ func _update_hud() -> void:
 			inj.append("BODY: stamina recovers %d%% slower" % (body / 10))
 		if not inj.is_empty():
 			s += "\n" + "   ".join(inj)
-		if i == 1 and not Input.get_connected_joypads().has(1):
-			s += "\nDummy: " + DummyAI.MODE_NAMES[ai_mode] + " (" + DummyAI.LEVEL_NAMES[ai_level] + ")"
+		if i == 1 and _p2_pad >= 0:
+			s += "\nP2: PLAYER (controller)   Back on that pad = hand back to the AI"
+		elif i == 1:
+			s += "\nP2: AI  " + DummyAI.LEVEL_NAMES[ai_level] + " - " + DummyAI.MODE_NAMES[ai_mode]
 			if ai_mode == DummyAI.MODE_SPAR:
-				s += "   AI read: " + _ai.read_text()
+				s += "\nAI read: " + _ai.read_text()
 		_hud_labels[i].text = s
 
 
@@ -815,10 +972,28 @@ func _state_text(f: FighterState) -> String:
 	if f.evade_type != 0:
 		return ["", "SLIP L", "SLIP R", "DUCK"][f.evade_type]
 	if f.blocking == 1:
-		return "BLOCK"
+		return "HIGH GUARD"
+	if f.blocking == 2:
+		return "LOW GUARD"
+	if f.guard_broken > 0:
+		return "GUARD BROKEN"
 	if f.counter_window > 0:
 		return "COUNTER WINDOW"
 	return "READY"
+
+
+## Post-fight screen with the result, stats and the judges' cards (shown a moment after the end
+## so the finish itself can be seen).
+func _show_summary() -> void:
+	if _summary != null:
+		_summary.queue_free()
+	var p: FightSummary = FightSummary.new()
+	p.setup(sim.state)
+	p.modulate.a = 0.0
+	_hud_layer.add_child(p)
+	_summary = p
+	var tw: Tween = create_tween()
+	tw.tween_property(p, "modulate:a", 1.0, 0.4).set_delay(1.6)
 
 
 func _message(text: String, col: Color, frames: int = MESSAGE_FRAMES) -> void:

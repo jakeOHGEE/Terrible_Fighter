@@ -39,6 +39,17 @@ const HIT_BRAKE: int = 36      # getting hit: you slide a little
 const MOMENTUM_DAMAGE_PER_MM: int = 5
 const MOMENTUM_BONUS_MAX: int = 250   # +25%
 const MOMENTUM_BONUS_MIN: int = -150  # -15%
+const ATTACKER_MOMENTUM_PERMILLE: int = 500 # the attacker's own step counts half; walking INTO a shot counts fully
+# Planted feet: standing still for a moment before throwing adds power.
+const PLANT_SPEED: int = 6 * 16         # slower than this (1/16 mm per frame) counts as standing still
+const PLANTED_FRAMES: int = 10          # ...for this long before the strike starts
+const PLANTED_BONUS: int = 120          # +12% damage (stacks with combos; not with backing away)
+# Teep pushback grows with the kicker's forward momentum (stepping teep) and shrinks backing away.
+const TEEP_PUSH_PER_MM: int = 20        # +2% push per mm/frame of forward speed
+const TEEP_PUSH_MIN: int = 500
+const TEEP_PUSH_MAX: int = 1800
+# Missing costs more than landing or being blocked.
+const WHIFF_EXTRA_STAMINA: int = 400    # +40% of the strike's cost on a miss or an evaded shot
 
 # Health / stamina / guard
 const MAX_HP_HEAD: int = 1000
@@ -61,6 +72,8 @@ const GUARD_BREAK_FRAMES: int = 60           # broken guard: 1 s with no guard a
                                               # then it rebuilds from empty (like stamina)
 const GUARD_BROKEN_POWER_PERMILLE: int = 600  # strikes thrown with a broken guard: 60% power
 const GUARD_BREAK_EXTRA_STUN: int = 20
+const GUARD_RECOVER_DIST_MM: int = 1600       # after the 1 s, a broken guard stays broken while the
+const GUARD_BREAK_MAX_FRAMES: int = 240       # opponent is this close, up to 4 s in total
 const BLOCK_CHIP_PERMILLE: int = 150
 const LOW_STAMINA_DAMAGE_FLOOR_PERMILLE: int = 600 # damage at 0 stamina
 const WHIFF_KICK_MAX_STAMINA_DRAIN: int = 60
@@ -73,6 +86,9 @@ const PERMANENT_DAMAGE_PERMILLE: int = 350  # 35% of each clean hit can't be hea
 
 # Head movement
 const EVADE_COST: int = 500
+const EVADE_HOLD_FRAME: int = 7     # holding the slip/duck keeps you at its deepest point...
+const EVADE_HOLD_MAX: int = 45      # ...for up to 0.75 s...
+const EVADE_HOLD_COST: int = 18     # ...draining this much stamina per frame
 const EVADE_TOTAL_FRAMES: int = 16
 const EVADE_ACTIVE_START: int = 2
 const EVADE_ACTIVE_END: int = 11
@@ -83,10 +99,25 @@ const MULT_CAUGHT_MID_STRIKE: int = 1350
 const MULT_COUNTER_WINDOW: int = 1500
 const MULT_BOTH: int = 1750
 const MULT_PUNISH: int = 2000                 # slipped/ducked INTO the strike (rock-paper-scissors)
+# More rock-paper-scissors (situational counters):
+const MULT_ONE_LEG: int = 1600         # caught on one leg: any strike landing while they kick
+const ONE_LEG_BALANCE_LOSS: int = 350  # ...and 35% less balance, so it staggers/drops easier
+const MULT_CAUGHT_MOVING: int = 1500   # body/leg shot landing during a slip or duck (head moves, body doesn't)
+const MULT_STOP_PRESSURE: int = 1500   # teep landing on someone walking forward into it
+const PRESSURE_VEL: int = 18 * 16      # forward speed (1/16 mm per frame) that counts as walking in
+const STOP_PRESSURE_STUN: int = 8      # extra hit-stun when the teep stops them
 const PUNISH_EXTRA_STUN: int = 8
 
 # Input
-const INPUT_BUFFER_FRAMES: int = 8
+const INPUT_BUFFER_FRAMES: int = 8          # a press is kept this long once you're free to act
+# Combinations (see MoveDB.flow). Index = FLOW_NATURAL, FLOW_OK, FLOW_AWKWARD.
+# A strike pressed during another one waits in the buffer (it doesn't expire while you're
+# busy) and comes out at the cancel point, or when the first strike finishes.
+const CHAIN_WINDUP_PERMILLE: Array[int] = [700, 900, 1150] # next strike's wind-up length
+const CHAIN_CANCEL_ON_CONNECT: Array[int] = [2, 6, -1]  # recovery frames before it can cut in (-1 = never)
+const CHAIN_CANCEL_ON_WHIFF: Array[int] = [8, -1, -1]   # whiffs: only natural follow-ups, and later
+const CHAIN_KICK_EXTRA_FRAMES: int = 6      # after a kick the leg has to land before cutting in
+const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
 
 # Hitstop: both fighters freeze for a few frames when a strike connects (impact weight).
 # Part of the sim, so it is deterministic and identical online. Inputs during it are buffered.
@@ -125,6 +156,23 @@ const CAGE_STUN: int = 120                 # slamming into the fence rattles you
 # Rounds
 const ROUNDS: int = 3
 const ROUND_FRAMES: int = 90 * 60               # 1:30 rounds for now (change freely)
+# Judging (see Scoring.gd)
+const AGGRESSION_RANGE_MM: int = 1800   # pressing forward this close counts as effective aggression
+const AGGRESSION_VEL: int = 12 * 16      # forward speed (1/16 mm/frame) that counts as pressing
+const CONTROL_RANGE_MM: int = 2500
+const CONTROL_MARGIN_MM: int = 250       # this much nearer the centre than the opponent = control
+# Accumulated damage: a burst of clean damage in a short time can drop a fighter even with
+# health left (flash knockdown: he takes a knee instead of collapsing).
+const BURST_DECAY: int = 2             # per frame (~120 damage per second fades)
+const BURST_FLASH_HEAD: int = 300      # this much recent head damage = flash knockdown
+const BURST_FLASH_BODY: int = 340      # this much recent body damage = folds to a knee (liver)
+const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count than a full one
+# Neutral corner: during the count the standing fighter walks away to the far side.
+const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
+const NEUTRAL_WALK_MM: int = 30          # per frame
+# Between rounds the corner patches up some of the lasting damage.
+const BREAK_CAP_RECOVER_PERMILLE: int = 400       # of the permanently lost health
+const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
 const ROUND_BREAK_FRAMES: int = 5 * 60           # short for testing; broadcast rules use 60 s
 const BREAK_STAMINA_RECOVER_PERMILLE: int = 600  # share of missing stamina recovered in the corner
 
