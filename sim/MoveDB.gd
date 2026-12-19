@@ -34,6 +34,21 @@ const LEAD_BODY_KICK: int = 14
 const LEAD_HEAD_KICK: int = 15
 const COUNT: int = 16
 
+## Short shots made for close range: stronger inside.
+static func is_inside_strike(id: int) -> bool:
+	return id == LEAD_HOOK or id == REAR_HOOK or id == LEAD_UPPERCUT or id == REAR_UPPERCUT \
+		or id == REAR_KNEE
+
+
+## Leg kicks (can be checked).
+static func is_leg_kick(id: int) -> bool:
+	return id == REAR_LEG_KICK or id == LEAD_LEG_KICK
+
+
+## Kicks to the body that can be caught.
+static func is_catchable(id: int) -> bool:
+	return id == BODY_KICK or id == LEAD_BODY_KICK or id == TEEP
+
 const ZONE_HEAD: int = 0
 const ZONE_BODY: int = 1
 const ZONE_LEGS: int = 2

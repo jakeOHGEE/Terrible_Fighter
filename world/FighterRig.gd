@@ -38,6 +38,7 @@ const BLOCK_LOW_REAR: Vector3 = Vector3(0.13, 0.31, -0.17)
 const HIP_LEAD: Vector3 = Vector3(-0.11, HIP_Y, 0.0)
 const HIP_REAR: Vector3 = Vector3(0.11, HIP_Y, 0.0)
 const FOOT_LEAD: Vector3 = Vector3(-0.17, 0.07, -0.26)
+const CHECK_LIFT_FRAMES: int = 20 # how long the shin stays up after a low-guard tap
 const FOOT_REAR: Vector3 = Vector3(0.19, 0.07, 0.26)
 
 # Shuffle footwork
@@ -542,6 +543,17 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		rear_elbow = StrikePoses.pole(id, "rear_elbow", rear_elbow)
 		lead_knee = StrikePoses.pole(id, "lead_knee", lead_knee)
 		rear_knee = StrikePoses.pole(id, "rear_knee", rear_knee)
+
+	# ---- a fresh low-guard tap lifts the lead shin (the check), knee out to the side
+	if not striking and f.blocking == 2 and f.guard_age < CHECK_LIFT_FRAMES:
+		var cf: float = (float(f.guard_age) + alpha) / float(CHECK_LIFT_FRAMES)
+		var lift: float = sin(PI * clampf(cf, 0.0, 1.0))
+		kick_foot["lead"] = FOOT_LEAD + Vector3(-0.08, 0.36, -0.06) * lift
+		lead_knee = Vector3(-1, 0.2, -0.6)
+	# ---- caught kick: the leg stays trapped, the kicker hops on the standing leg
+	if f.caught_leg > 0:
+		off.y += 0.035 * absf(sin(_time * 13.0))
+		rot.x += 0.08
 
 	# ---- head movement (fractional frame too)
 	if f.evade_type != 0:

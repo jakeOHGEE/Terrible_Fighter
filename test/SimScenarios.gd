@@ -153,13 +153,120 @@ static func test_high_and_low_guard() -> String:
 	]
 	for c: Array in cases:
 		var sim: FightSim = make_sim(900)
-		var ev: Array[Dictionary] = run(sim, 50, {1: int(c[0])}, {}, 0, int(c[1]))
+		# Guard up well before the strike (a guard tapped just before it would check / catch).
+		var ev: Array[Dictionary] = run(sim, 70, {20: int(c[0])}, {}, 0, int(c[1]))
 		var was_blocked: bool = not find(ev, "blocked").is_empty() and find(ev, "hit").is_empty()
 		if was_blocked != bool(c[2]):
 			return "strike %d vs guard %d: blocked=%s, expected %s" % [int(c[0]), int(c[1]),
 				str(was_blocked), str(c[2])]
 		if not bool(c[2]) and String(find(ev, "hit").get("counter_kind", "")) != "around_guard":
 			return "a shot around the guard should be flagged around_guard"
+	return ""
+
+
+## P2 holds `guard` from frame `guard_from`; P1 throws `strike` on frame 1. Returns the events.
+static func _strike_vs_guard_tap(strike: int, guard: int, guard_from: int, dist: int = 1100) -> Array[Dictionary]:
+	var sim: FightSim = make_sim(dist)
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, 60):
+		ev.append_array(sim.step(strike if k == 1 else 0, guard if k >= guard_from else 0))
+	return ev
+
+
+static func test_leg_check_hurts_the_kicker() -> String:
+	var low: int = FightInput.BLOCK | FightInput.MOD_BODY
+	var windup: int = int(MoveDB.get_move(MoveDB.REAR_LEG_KICK)["windup"])
+	# Tapped just before it lands: checked.
+	var ev: Array[Dictionary] = _strike_vs_guard_tap(FightInput.KICK_REAR, low, windup - 5)
+	var c: Dictionary = find(ev, "checked")
+	if c.is_empty():
+		return "a low guard tapped 5 frames before the leg kick lands should check it"
+	if int(c["damage"]) <= 0:
+		return "the check should hurt the kicker's legs"
+	# Raised long before: just a normal block.
+	ev = _strike_vs_guard_tap(FightInput.KICK_REAR, low, 1)
+	if not find(ev, "checked").is_empty():
+		ev = _strike_vs_guard_tap(FightInput.KICK_REAR, low, 1)
+	if not find(ev, "checked").is_empty() or find(ev, "blocked").is_empty():
+		return "a low guard held from the start is a block, not a check"
+	# A punch into a fighter standing on one leg for a check: one-leg counter.
+	var sim: FightSim = make_sim(850)
+	var ev2: Array[Dictionary] = []
+	for k: int in range(1, 40):
+		ev2.append_array(sim.step(FightInput.REAR if k == 1 else 0, low if k >= 6 else 0))
+	if String(find(ev2, "hit").get("counter_kind", "")) != "one_leg":
+		return "a cross into a raised shin should land as a one-leg counter"
+	return ""
+
+
+static func test_kick_catch() -> String:
+	var windup: int = int(MoveDB.get_move(MoveDB.BODY_KICK)["windup"])
+	var caught: int = 0
+	var tries: int = 0
+	for seed: int in range(1, 21):
+		var sim: FightSim = FightSim.new(seed * 31)
+		sim.fighter(0).pos_y = 550
+		sim.fighter(1).pos_y = -550
+		var ev: Array[Dictionary] = []
+		for k: int in range(1, 40):
+			ev.append_array(sim.step(FightInput.KICK_REAR | FightInput.MOD_BODY if k == 1 else 0,
+				FightInput.BLOCK if k >= windup - 3 and k < 30 else 0))
+		tries += 1
+		if not find(ev, "caught").is_empty():
+			caught += 1
+			if sim.fighter(0).caught_leg == 0 and sim.state.frame < 40:
+				pass
+	if caught < 6 or caught > 18:
+		return "a well-timed guard should catch some body kicks, not all (%d of %d)" % [caught, tries]
+	# A caught kicker is stuck, and the catcher's punch lands as a one-leg counter and frees him.
+	for seed2: int in range(1, 30):
+		var sim2: FightSim = FightSim.new(seed2 * 31)
+		sim2.fighter(0).pos_y = 550
+		sim2.fighter(1).pos_y = -550
+		var ev3: Array[Dictionary] = []
+		var punched: bool = false
+		for k: int in range(1, 70):
+			var p2: int = FightInput.BLOCK if k >= windup - 3 and k < windup + 5 else 0
+			if sim2.fighter(0).caught_leg > 0 and not punched and k > windup + 4:
+				p2 = FightInput.REAR
+				punched = true
+			ev3.append_array(sim2.step(FightInput.LEAD if sim2.fighter(0).caught_leg > 0 else (FightInput.KICK_REAR | FightInput.MOD_BODY if k == 1 else 0), p2))
+		if find(ev3, "caught").is_empty():
+			continue
+		var h: Dictionary = {}
+		for e: Dictionary in ev3:
+			if e["type"] == "hit" and int(e["attacker"]) == 1:
+				h = e
+		if h.is_empty():
+			return "the catcher's punch should land on the caught kicker"
+		if int(h.get("mult", 1000)) < Cfg.MULT_ONE_LEG:
+			return "a punch on a caught kicker should land as a counter (x%d)" % int(h.get("mult", 1000))
+		if sim2.fighter(0).caught_leg != 0:
+			return "the punch should free the leg"
+		var p1_strikes: int = 0
+		for e2: Dictionary in ev3:
+			if e2["type"] == "strike_start" and int(e2["fighter"]) == 0:
+				p1_strikes += 1
+		if p1_strikes > 1:
+			return "a caught kicker can't throw anything (%d strikes)" % p1_strikes
+		return ""
+	return "setup: no catch happened in 29 tries"
+
+
+static func test_inside_range_power() -> String:
+	# Chest to chest, a jab is smothered and a hook digs in; at normal range both are normal.
+	var close: Dictionary = find(_strike_vs_guard_tap(FightInput.LEAD, 0, 999, 660), "hit")
+	var normal: Dictionary = find(_strike_vs_guard_tap(FightInput.LEAD, 0, 999, 900), "hit")
+	if close.is_empty() or normal.is_empty():
+		return "setup: jabs should land"
+	if int(close["range_pm"]) >= 800 or int(close["damage"]) >= int(normal["damage"]):
+		return "a jab chest to chest should be smothered (%d vs %d)" % [int(close["damage"]), int(normal["damage"])]
+	var hook_close: Dictionary = find(_strike_vs_guard_tap(FightInput.LEAD | FightInput.MOD_HOOK, 0, 999, 660), "hit")
+	if hook_close.is_empty() or int(hook_close["range_pm"]) <= 1000:
+		return "a hook inside should dig in harder"
+	var kick_close: Dictionary = find(_strike_vs_guard_tap(FightInput.KICK_REAR | FightInput.MOD_BODY, 0, 999, 700), "hit")
+	if kick_close.is_empty() or int(kick_close["range_pm"]) >= 700:
+		return "a body kick thrown chest to chest should be crowded"
 	return ""
 
 

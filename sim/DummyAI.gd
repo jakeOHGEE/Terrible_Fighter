@@ -43,17 +43,18 @@ const LEVEL_CHAMPION: int = 4
 const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked", "Champion"]
 # guard: how often it keeps a high guard when tired, hurt or backing off (per mille of the time)
 # shell: how often it covers up between your strikes when you're throwing a lot
+# check: % of leg kicks it sees in time and checks; catch: % of body kicks / teeps it tries to catch
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 7, "defense": 400, "wrong": 50, "punish": 350, "whiff": 15,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2},
 	{"react": 9, "react_rand": 6, "defense": 600, "wrong": 44, "punish": 445, "whiff": 21,
-		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 100},
+		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 100, "check": 12, "catch": 5},
 	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 600, "whiff": 30,
-		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300},
+		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10},
 	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 750, "whiff": 40,
-		"counter": 55, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650},
+		"counter": 55, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14},
 	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 75,
-		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000},
+		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20},
 ]
 
 # Button shorthands for combos
@@ -361,6 +362,11 @@ func _spar(st: Object, me: int) -> int:
 		_start_plan([TEEP], 20)
 	_was_in_teep_range = in_teep_range
 
+	# ---- caught their kick: hit them while they hop (straight right or a hook, maybe two)
+	if o.caught_leg > 0 and f.is_free() and _plan.is_empty():
+		_scheduled.clear() # let go of the guard
+		_start_plan([[C], [LH], [C, LH], [RU]][_roll(4)], 30)
+
 	# ---- punish a whiffed strike in its recovery
 	if (o.move_id != MoveDB.NONE and o.move_hit_done == 1 and o.move_connected == 0
 			and not MoveDB.is_committed(o.move_id, o.move_frame)
@@ -529,6 +535,18 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool) -> void:
 		_start_plan([J], 20)
 		return
 	var delay: int = _lv("react") + _roll(_lv("react_rand") + 1) # human-ish reaction time
+	# Leg kick seen in time: tap the low guard so the shin comes up as it lands (a check).
+	if MoveDB.is_leg_kick(move_id) and delay + 3 < windup and _roll(100) < _lv("check"):
+		_plan.clear()
+		var at: int = maxi(delay, windup - Cfg.CHECK_WINDOW_FRAMES + 3)
+		_scheduled.append([frame + at, FightInput.BLOCK | FightInput.MOD_BODY, windup + int(m["active"]) + 4 - at])
+		return
+	# Body kick / teep seen in time: snap the guard down on it to catch the leg.
+	if MoveDB.is_catchable(move_id) and delay + 3 < windup and _roll(100) < _lv("catch"):
+		_plan.clear()
+		var at2: int = maxi(delay, windup - Cfg.CATCH_WINDOW_FRAMES + 3)
+		_scheduled.append([frame + at2, FightInput.BLOCK | FightInput.MOD_BODY, windup + int(m["active"]) + 2 - at2])
+		return
 	# A kick seen early enough: step back out of its reach.
 	if bool(m["kick"]) and move_id != MoveDB.REAR_KNEE and delay + KICK_STEP_OUT_LEAD < windup \
 			and _roll(100) < KICK_STEP_OUT_CHANCE * _lv("defense") / 1000:
@@ -623,8 +641,18 @@ func _pick_combo(d: int) -> void:
 ## Combo weight, adapted to the player.
 func _weight(c: Array, d: int) -> int:
 	var w: int = int(c[1]) * 10
-	if d <= _reach(int((c[0] as Array)[0])) + FAVOUR_STEP_MM:
+	var first: int = int((c[0] as Array)[0])
+	if d <= _reach(first) + FAVOUR_STEP_MM:
 		w *= 2
+	# Chest to chest: short shots, not straight ones or kicks (they get smothered).
+	if d < Cfg.INSIDE_START_MM:
+		var first_id: int = FightInput.strike_from(first, first)
+		if MoveDB.is_inside_strike(first_id):
+			w *= 3
+		elif MoveDB.is_kick(first_id):
+			w /= 4
+		else:
+			w /= 2
 	var buttons: Array = c[0]
 	var has_lh: bool = buttons.has(LH)
 	var has_rh: bool = buttons.has(RH)

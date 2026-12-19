@@ -133,6 +133,30 @@ const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after o
 const PUNCH_KICK_CANCEL_ON_CONNECT: Array[int] = [0, 3, -1]
 const PUNCH_KICK_CANCEL_ON_WHIFF: Array[int] = [4, 8, -1]
 const PUNCH_KICK_WINDUP_PERMILLE: Array[int] = [650, 800, 1150]
+# ---- The three distances (handoff 3, priority 3)
+# Leg check: tap the low guard just before a leg kick lands - the shin comes up and the kicker
+# eats it. Standing on one leg for those frames: a punch then lands as a one-leg counter.
+const CHECK_WINDOW_FRAMES: int = 10      # a low guard tapped this recently checks a leg kick
+const CHECK_COOLDOWN_FRAMES: int = 30
+const CHECK_STAMINA: int = 250
+const CHECK_KICKER_DAMAGE_PERMILLE: int = 550 # of the kick's damage, to the kicker's own legs
+const CHECK_KICKER_STUN: int = 16
+const CHECK_CHIP_PERMILLE: int = 100     # the checker's shin takes a little too
+# Kick catch: a guard raised just before a body kick or teep lands may trap the leg.
+const CATCH_WINDOW_FRAMES: int = 7
+const CATCH_CHANCE_PERMILLE: int = 600
+const CATCH_HOLD_FRAMES: int = 45        # the kicker hops on one leg this long (or until hit)
+const CATCH_HOP_STAMINA: int = 12        # per frame the kicker is held
+const CATCH_PULL_TO_MM: int = 820        # the caught kicker is dragged in to this distance
+# Inside: when fighters are chest to chest, straight shots and kicks have no room (smothered)
+# and short shots (hooks, uppercuts, knees) dig in harder. Fades in between the two distances.
+const INSIDE_START_MM: int = 780         # punches start to get crowded closer than this
+const INSIDE_FULL_MM: int = 680
+const KICK_CROWD_START_MM: int = 920     # kicks start to get crowded closer than this
+const KICK_CROWD_FULL_MM: int = 720
+const SMOTHER_PUNCH_PERMILLE: int = 650  # straight punch power when fully smothered
+const SMOTHER_KICK_PERMILLE: int = 550   # kick power when fully crowded
+const INSIDE_BONUS_PERMILLE: int = 150   # +15% for short shots fully inside
 const INPUT_QUEUE_MAX_FRAMES: int = 20      # a queued press is dropped 1/3 s into the recovery if it can't come out
 
 # Hitstop: both fighters freeze for a few frames when a strike connects (impact weight).

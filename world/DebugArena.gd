@@ -28,7 +28,7 @@ const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
 ## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
-const GAME_VERSION: String = "v0.2.13"
+const GAME_VERSION: String = "v0.2.14"
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -278,6 +278,12 @@ func _handle_debug_buttons() -> void:
 
 func _on_event(e: Dictionary) -> void:
 	match String(e["type"]):
+		"checked":
+			_rigs[int(e["attacker"])].on_hit(MoveDB.ZONE_LEGS, int(e.get("damage", 0)) * 6, int(e["move"]), false, false)
+			_kick_camera(int(e["attacker"]), 0.4)
+			_message("CHECKED", Color(1, 0.85, 0.3), 45)
+		"caught":
+			_message("CAUGHT THE KICK", Color(1, 0.7, 0.2), 50)
 		"kd_recover":
 			if sim.state.winner == -1 and sim.state.break_frames_left == 0:
 				_message("BACK UP  +%d HEALTH" % int(e.get("recovered", 0)), Color(0.6, 1.0, 0.6), 60)
@@ -307,6 +313,8 @@ func _on_event(e: Dictionary) -> void:
 					float(e["mult"]) / 1000.0], Color(1, 0.8, 0.2))
 			elif bool(e["counter"]):
 				_message("COUNTER  x%.2f" % (float(e["mult"]) / 1000.0), Color(1, 0.8, 0.2))
+			elif int(e.get("range_pm", 1000)) < 800:
+				_message("SMOTHERED", Color(0.75, 0.75, 0.75), 30)
 			elif int(e.get("chain_hits", 0)) >= 3:
 				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
 		"blocked":
@@ -718,6 +726,8 @@ const CONTROLS: Array = [
 	["DEFENSE", [
 		["RT (hold)", "Space (hold)", "High guard (head)"],
 		["RT + LT", "Space + E", "Low guard (body, legs)"],
+		["RT + LT (tap)", "Space + E (tap)", "Check a leg kick (tap as it lands)"],
+		["Guard as it lands", "Guard as it lands", "Catch a body kick / teep, then punch"],
 		["RS flick L / R", "Left / Right", "Slip left / right"],
 		["RS flick down", "Down", "Duck"],
 		["Hold the flick", "Hold the arrow", "Stay slipped (costs stamina)"],
