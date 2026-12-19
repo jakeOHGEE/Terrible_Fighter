@@ -60,6 +60,10 @@ var counter_window: int = 0
 var buffered_move: int = MoveDB.NONE
 var buffer_frames: int = 0
 var buffered_move2: int = MoveDB.NONE # second queued strike (fast three-button combos)
+var buffer_age: int = 0        # frames the front queued strike has waited
+var recent_damage: int = 0     # clean damage taken lately (fades over ~10 s)
+var kd_damage: int = 0         # recent damage at the moment of the last knockdown
+var kd_protect: int = 0        # frames left of post-knockdown protection
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -87,7 +91,8 @@ func copy_from(o: Object) -> void:
 	since_move = o.since_move; chain_len = o.chain_len; chain_hits = o.chain_hits
 	guard_break_age = o.guard_break_age; evade_hold = o.evade_hold
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
-	buffered_move2 = o.buffered_move2; still_frames = o.still_frames; move_planted = o.move_planted
+	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
+	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
@@ -104,7 +109,8 @@ func to_ints() -> PackedInt64Array:
 		buffer_frames, push_x, push_y, knockdowns, kd_timer, is_ko, damage_dealt,
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
-		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body,
+		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
+		recent_damage, kd_damage, kd_protect,
 	])
 
 

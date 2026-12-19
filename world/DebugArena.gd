@@ -15,6 +15,8 @@ const DummyAI := preload("res://sim/DummyAI.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const FightSummary := preload("res://world/FightSummary.gd")
 const PadInput := preload("res://world/PadInput.gd")
+const InputDevice := preload("res://world/InputDevice.gd")
+const ButtonGlyph := preload("res://world/ButtonGlyph.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
 
@@ -22,6 +24,8 @@ const MM_TO_M: float = 0.001
 const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
+## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
+const GAME_VERSION: String = "v0.2.6"
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -57,6 +61,7 @@ var _message_timer: int = 0
 var _prev_debug_buttons: int = 0
 var _hud_layer: CanvasLayer
 var _summary: Control
+var _input_dev: InputDevice
 # Controller ownership. P1 = every pad that woke up together on the first press (a pad that
 # Windows/Steam lists twice still counts as one player). P2 is the AI until a DIFFERENT pad
 # presses Start, so an extra or virtual device can never switch the AI off by itself.
@@ -68,6 +73,12 @@ var _pad_start_prev: Dictionary = {} # device -> bool
 
 func _ready() -> void:
 	Engine.physics_ticks_per_second = Cfg.TICK_RATE
+	# Which device the player is on decides every prompt (controls panel, rematch hint).
+	_input_dev = InputDevice.new()
+	_input_dev.name = "InputDevice"
+	add_child(_input_dev)
+	_input_dev.kind = InputDevice.initial_kind()
+	_input_dev.changed.connect(_on_device_changed)
 	_build_environment()
 	_build_physics_world()
 	for i: int in 2:
@@ -205,6 +216,10 @@ func _update_devices() -> void:
 	if _p2_pad >= 0 and Input.is_joy_button_pressed(_p2_pad, JOY_BUTTON_BACK):
 		_p2_pad = -1
 		_message("PLAYER 2 LEFT - AI TAKES OVER", Color.WHITE)
+	if _input_dev != null:
+		_input_dev.ignore_devices.clear()
+		if _p2_pad >= 0:
+			_input_dev.ignore_devices.append(_p2_pad)
 
 
 func _p1_pad_button(btn: int) -> bool:
@@ -257,6 +272,12 @@ func _handle_debug_buttons() -> void:
 
 func _on_event(e: Dictionary) -> void:
 	match String(e["type"]):
+		"kd_recover":
+			if sim.state.winner == -1 and sim.state.break_frames_left == 0:
+				_message("BACK UP  +%d HEALTH" % int(e.get("recovered", 0)), Color(0.6, 1.0, 0.6), 60)
+		"strike_start":
+			if bool(e.get("too_close", false)):
+				_message("TOO CLOSE FOR A HEAD KICK - BODY KICK", Color(0.9, 0.9, 0.9), 50)
 		"hit":
 			var d: int = e["defender"]
 			_flash[d] = HIT_FLASH_FRAMES
@@ -595,13 +616,13 @@ func _build_hud() -> void:
 			var holder: Control = Control.new()
 			holder.custom_minimum_size = Vector2(220, 14)
 			row.add_child(holder)
-			if key in ["Head", "Body", "Legs"]:
+			if key in ["Head", "Body", "Legs", "Stamina"]:
 				var cap: ProgressBar = _make_bar((bar_colors[key] as Color).darkened(0.55),
 					Color(0.1, 0.1, 0.14, 0.85))
 				holder.add_child(cap)
 				bars[key + "Cap"] = cap
 			var bar: ProgressBar = _make_bar(bar_colors[key],
-				Color(0, 0, 0, 0) if key in ["Head", "Body", "Legs"] else Color(0.1, 0.1, 0.14, 0.85))
+				Color(0, 0, 0, 0) if key in ["Head", "Body", "Legs", "Stamina"] else Color(0.1, 0.1, 0.14, 0.85))
 			holder.add_child(bar)
 			box.add_child(row)
 			bars[key] = bar
@@ -638,6 +659,21 @@ func _build_hud() -> void:
 	_message_label.add_theme_constant_override("outline_size", 8)
 	layer.add_child(_message_label)
 
+	var ver: Label = _label("Terrible Fighter " + GAME_VERSION, 13, Color(0.75, 0.77, 0.85, 0.8))
+	ver.anchor_left = 1.0
+	ver.anchor_right = 1.0
+	ver.anchor_top = 1.0
+	ver.anchor_bottom = 1.0
+	ver.offset_left = -220
+	ver.offset_right = -10
+	ver.offset_top = -26
+	ver.offset_bottom = -6
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver.add_theme_color_override("font_color", Color.WHITE)
+	ver.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	ver.add_theme_constant_override("outline_size", 5)
+	layer.add_child(ver)
+
 
 # --------------------------------------------------------------------------- controls panel
 
@@ -659,8 +695,8 @@ const CONTROLS: Array = [
 	["DEFENSE", [
 		["RT (hold)", "Space (hold)", "High guard (head)"],
 		["RT + LT", "Space + E", "Low guard (body, legs)"],
-		["RS flick L / R", "Arrow L / R", "Slip left / right"],
-		["RS flick down", "Arrow down", "Duck"],
+		["RS flick L / R", "Left / Right", "Slip left / right"],
+		["RS flick down", "Down", "Duck"],
 		["Hold the flick", "Hold the arrow", "Stay slipped (costs stamina)"],
 	]],
 	["HANDS", [
@@ -714,7 +750,7 @@ var _level_buttons: Array[Button] = []
 
 
 func _build_controls_panel() -> Control:
-	_scheme = _detect_scheme()
+	_scheme = _scheme_for(_input_dev.kind) if _input_dev != null else _detect_scheme()
 	_controls_panel = PanelContainer.new()
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.06, 0.1, 0.62)
@@ -880,6 +916,89 @@ func _set_scheme(scheme: int) -> void:
 	_fill_controls()
 
 
+static func _scheme_for(device_kind: int) -> int:
+	match device_kind:
+		InputDevice.PLAYSTATION:
+			return SCHEME_PS
+		InputDevice.XBOX:
+			return SCHEME_PAD
+	return SCHEME_KEYS
+
+
+## The player picked up another device: every prompt follows (the buttons in the panel header
+## still let you look at another layout by hand until the next switch).
+func _on_device_changed(device_kind: int) -> void:
+	_scheme = _scheme_for(device_kind)
+	for k: int in _scheme_buttons.size():
+		_scheme_buttons[k].set_pressed_no_signal(SCHEME_ORDER[k] == _scheme)
+	if _controls_body != null:
+		_fill_controls()
+	if _summary != null and _summary.has_method("set_hint"):
+		_summary.call("set_hint", _prompt(_rematch_text()))
+
+
+func _rematch_text() -> String:
+	return "R" if _scheme == SCHEME_KEYS else "Start"
+
+
+const PAD_BUTTON_WORDS: Array[String] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start",
+	"Back", "RS", "LS"]
+const KEY_WORDS: Array[String] = ["Space", "Shift", "Tab", "Enter", "Esc", "Left", "Right", "Down",
+	"Up"]
+
+
+## A row of button icons and text for one prompt, e.g. "LB + X / Y" or "Shift + J / I", drawn
+## for the current device.
+func _prompt(text: String, size_px: int = 13) -> Control:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 3)
+	var pad: bool = _scheme != SCHEME_KEYS
+	var t: String = text.replace("RS click", "RS") if _scheme == SCHEME_PS else text
+	var re: RegEx = RegEx.create_from_string("[A-Za-z0-9]+")
+	var plain: String = ""
+	var last: int = 0
+	var flush: Callable = func(s: String) -> void:
+		var st: String = s.strip_edges()
+		if st != "":
+			row.add_child(_label(st, size_px, KEY_COLOR))
+	for m: RegExMatch in re.search_all(t):
+		plain += t.substr(last, m.get_start() - last)
+		last = m.get_end()
+		var w: String = m.get_string()
+		var glyph: Control = null
+		if pad and PAD_BUTTON_WORDS.has(w):
+			var face: bool = w.length() == 1
+			var name: String = w
+			if _scheme == SCHEME_PS:
+				name = "R3" if (w == "RS" and text.contains("RS click")) else String(PS_NAMES.get(w, w))
+			if face:
+				glyph = ButtonGlyph.make(name, ButtonGlyph.STYLE_PS_FACE if _scheme == SCHEME_PS \
+					else ButtonGlyph.STYLE_XBOX_FACE, size_px)
+			else:
+				glyph = ButtonGlyph.make(name, ButtonGlyph.STYLE_PILL, size_px)
+		elif not pad and (w.length() == 1 or KEY_WORDS.has(w)) and _is_key_token(t, m):
+			glyph = ButtonGlyph.make(w, ButtonGlyph.STYLE_KEY, size_px)
+		if glyph == null:
+			plain += w
+			continue
+		flush.call(plain)
+		plain = ""
+		row.add_child(glyph)
+	plain += t.substr(last)
+	flush.call(plain)
+	return row
+
+
+## Single letters count as keys only when they stand alone ("Q + J"), not inside words.
+static func _is_key_token(t: String, m: RegExMatch) -> bool:
+	if m.get_string().length() > 1:
+		return true
+	var before: String = t.substr(m.get_start() - 1, 1) if m.get_start() > 0 else " "
+	var after: String = t.substr(m.get_end(), 1) if m.get_end() < t.length() else " "
+	return not before.is_valid_identifier() and not after.is_valid_identifier() \
+		and before != "("
+
+
 func _fill_controls() -> void:
 	for c: Node in _controls_body.get_children():
 		c.queue_free()
@@ -903,8 +1022,8 @@ func _section(data: Array) -> Control:
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 0)
 	for entry: Array in data[1]:
-		var txt: String = _ps_label(String(entry[0])) if _scheme == SCHEME_PS else String(entry[_scheme])
-		var key: Label = _label(txt, 14, KEY_COLOR)
+		var txt: String = String(entry[0]) if _scheme != SCHEME_KEYS else String(entry[SCHEME_KEYS])
+		var key: Control = _prompt(txt)
 		key.custom_minimum_size = Vector2(96, 0)
 		grid.add_child(key)
 		grid.add_child(_label(String(entry[2]), 14, Color(0.88, 0.88, 0.92)))
@@ -929,6 +1048,8 @@ func _update_hud() -> void:
 		(bars["Body"] as ProgressBar).value = f.hp_body
 		(bars["Legs"] as ProgressBar).value = f.hp_legs
 		(bars["Stamina"] as ProgressBar).value = f.stamina * 1000 / Cfg.MAX_STAMINA
+		# The dim part shows the tank you still have; the empty end is what's gone for good.
+		(bars["StaminaCap"] as ProgressBar).value = f.max_stamina * 1000 / Cfg.MAX_STAMINA
 		(bars["Guard"] as ProgressBar).value = f.guard
 		var s: String = _state_text(f)
 		s += "   max stamina %d%%   KDs %d/%d this round (%d total)" % [
@@ -965,6 +1086,8 @@ func _state_text(f: FighterState) -> String:
 		return "DOWN (%d)" % (f.kd_timer / Cfg.TICK_RATE + 1)
 	if f.hitstun > 0:
 		return "HURT"
+	if f.kd_protect > 0:
+		return "REGAINING FOOTING"
 	if f.guard_broken > 0:
 		return "GUARD BROKEN"
 	if f.move_id != MoveDB.NONE:
@@ -989,6 +1112,7 @@ func _show_summary() -> void:
 		_summary.queue_free()
 	var p: FightSummary = FightSummary.new()
 	p.setup(sim.state)
+	p.set_hint(_prompt(_rematch_text()))
 	p.modulate.a = 0.0
 	_hud_layer.add_child(p)
 	_summary = p

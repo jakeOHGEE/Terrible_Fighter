@@ -12,6 +12,7 @@ extends Node3D
 
 const Cfg := preload("res://sim/FightConfig.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
+const StrikePoses := preload("res://world/StrikePoses.gd")
 const FightInput := preload("res://sim/FightInput.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 
@@ -45,6 +46,14 @@ const STEP_FORCE_BOTH: float = 0.45  # beyond this both feet may move at once (l
 const STEP_TIME: float = 0.11
 const STEP_LIFT: float = 0.03        # low: feet skim the canvas
 const STEP_LEAD_AHEAD: float = 0.12  # step ahead of the body so one foot at a time keeps up
+const GAIT_STRIDE_PER_SPEED: float = 0.1 # half a stride per m/s of speed
+const GAIT_STRIDE_MAX: float = 0.14   # longest half-stride (keeps the feet within reach)
+const GAIT_STEP_MIN: float = 0.11
+const GAIT_STEP_MAX: float = 0.2
+const GAIT_OVERLAP: float = 0.6      # the other foot may lift once this one is 60% through
+const GAIT_REACH: float = 0.32       # a planted foot this far behind steps no matter what
+const MAX_FRAME_DELTA: float = 1.0 / 20.0
+const WEIGHT_OMEGA: float = 16.0     # weight shift follows the steps through a spring (no wobble)
 
 # Hit-reaction springs (stiffness, damping ratio < 1 = a little wobble)
 const SPRING_K: float = 170.0
@@ -104,10 +113,10 @@ var _smooth_ready: bool = false
 # Transitions: the body pose from strikes, head movement and guards goes through a fast
 # critically damped spring, so a cancel, an interrupted strike or a guard change blends
 # instead of snapping (the springs are quick enough that strikes stay sharp).
-const ACTION_OMEGA: float = 34.0
+const ACTION_OMEGA: float = 50.0
 const KICK_RELEASE_OMEGA: float = 30.0
-var _act: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
-var _act_v: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+var _act: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
+var _act_v: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 
 # Feet
 var _feet: Dictionary = {}      # side -> {planted, from, to, t}
@@ -231,8 +240,8 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_lie_offset = Vector3.ZERO
 	_tone = 0.0
 	_smooth_ready = false
-	_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
-	_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+	_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
+	_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 
 
 # =========================================================================== per frame
@@ -240,6 +249,9 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 ## alpha: 0..1 progress from the previous sim tick to the current one (render interpolation).
 func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha: float,
 		delta: float, flash: bool, impact_shake: bool = false) -> void:
+	# A long frame (loading, window dragged, slow machine) must not blow the springs up: the
+	# stiff ones go unstable if integrated in steps that are too big.
+	delta = minf(delta, MAX_FRAME_DELTA)
 	_time += delta
 	position = world_pos
 	_face(opp_pos)
@@ -437,15 +449,15 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_update_feet(delta, {}, true)
 		_kick.clear()
 		_pose_take_knee(clampf(1.0 - (float(f.kd_timer) - alpha) / float(Cfg.KNOCKDOWN_KNEE_FRAMES), 0.0, 1.0))
-		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO} # stand up into a neutral stance
-		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO} # stand up into a neutral stance
+		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 		return
 	if getting_up:
 		_update_feet(delta, {}, true)
 		_kick.clear()
 		_pose_getup(_getup_g)
-		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO} # stand up into a neutral stance
-		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO}
+		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO} # stand up into a neutral stance
+		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 		return
 	var lead_hand: Vector3 = GUARD_LEAD
 	var rear_hand: Vector3 = GUARD_REAR
@@ -473,104 +485,27 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			# Combo flow / gassed change the wind-up speed: follow the sim's tick counter instead.
 			fm = minf(float(m["windup"]),
 				maxf(0.0, float(f.move_ticks) - 1.0 + alpha) * 1000.0 / float(f.move_windup_pm))
-		var raw: float = _extension(fm, float(m["windup"]), float(m["active"]), float(m["recovery"]))
-		var t: float = clampf(raw, 0.0, 1.2)
-		var chamber: float = clampf(-raw / 0.15, 0.0, 1.0)
-		# Kinetic chain: hips and shoulders turn ~2 frames before the fist/foot arrives.
-		var raw_body: float = _extension(fm + 2.0, float(m["windup"]), float(m["active"]), float(m["recovery"]))
-		var tb: float = clampf(raw_body, 0.0, 1.0)
-		var reach: float = float(m["range_mm"]) * 0.001
-		var hand_z: float = -(reach - 0.3)
-		match f.move_id:
-			MoveDB.JAB:
-				lead_hand = lead_hand.lerp(Vector3(-0.04, 0.66, hand_z), t)
-				lead_elbow = Vector3(-1, -0.6, 0)
-				rot += Vector3(-0.08, -0.22, 0) * tb
-			MoveDB.BODY_JAB:
-				lead_hand = lead_hand.lerp(Vector3(-0.04, 0.3, hand_z + 0.05), t)
-				lead_elbow = Vector3(-1, -0.6, 0)
-				rot += Vector3(-0.2, -0.2, 0) * tb
-				off.y -= 0.14 * t
-			MoveDB.CROSS:
-				rear_hand = rear_hand.lerp(Vector3(0.02, 0.66, hand_z), t)
-				rear_elbow = Vector3(1, -0.6, 0)
-				rot += Vector3(-0.12, 0.5, 0) * tb
-			MoveDB.BODY_CROSS:
-				rear_hand = rear_hand.lerp(Vector3(0.02, 0.3, hand_z + 0.05), t)
-				rear_elbow = Vector3(1, -0.6, 0)
-				rot += Vector3(-0.22, 0.45, 0) * tb
-				off.y -= 0.16 * t
-			MoveDB.LEAD_HOOK:
-				var swing: Vector3 = Vector3(-0.55, 0.62, -0.15).lerp(Vector3(0.08, 0.64, hand_z * 0.85), t)
-				lead_hand = lead_hand.lerp(swing, clampf(t * 1.6 + chamber * 0.3, 0.0, 1.0))
-				lead_elbow = Vector3(-1, 0.7, 0.2)
-				rot.y += -0.35 * chamber + 0.6 * tb
-			MoveDB.REAR_HOOK:
-				var swing_r: Vector3 = Vector3(0.55, 0.62, -0.1).lerp(Vector3(-0.08, 0.64, hand_z * 0.85), t)
-				rear_hand = rear_hand.lerp(swing_r, clampf(t * 1.6 + chamber * 0.3, 0.0, 1.0))
-				rear_elbow = Vector3(1, 0.7, 0.2)
-				rot.y += 0.35 * chamber - 0.55 * tb
-			MoveDB.LEAD_UPPERCUT, MoveDB.REAR_UPPERCUT:
-				# Dip the knees, drop the hand, then drive it up through the chin.
-				var lead_side: bool = f.move_id == MoveDB.LEAD_UPPERCUT
-				var sx: float = -0.08 if lead_side else 0.08
-				var low: Vector3 = Vector3(sx * 1.5, 0.3, -0.22)
-				var top: Vector3 = Vector3(sx * 0.5, 0.72, hand_z * 0.8)
-				var path: Vector3 = low.lerp(top, t)
-				if lead_side:
-					lead_hand = lead_hand.lerp(low, chamber).lerp(path, t)
-					lead_elbow = Vector3(-0.6, -1, 0.6)
-				else:
-					rear_hand = rear_hand.lerp(low, chamber).lerp(path, t)
-					rear_elbow = Vector3(0.6, -1, 0.6)
-				off.y -= 0.12 * chamber - 0.04 * t
-				rot.y += (-0.25 if lead_side else 0.4) * tb
-				rot.x += -0.12 * chamber + 0.08 * tb
-			MoveDB.TEEP:
-				var chamber_pt: Vector3 = Vector3(-0.12, 0.65, -0.35)
-				var push_pt: Vector3 = Vector3(-0.08, 0.95, -(reach - 0.35))
-				kick_foot["lead"] = FOOT_LEAD.lerp(chamber_pt, chamber).lerp(push_pt, t)
-				lead_knee = Vector3(0, 1, -0.6)
-				rot.x += 0.22 * maxf(tb, chamber)
-			MoveDB.REAR_LEG_KICK:
-				_roundhouse(kick_foot, 0.5, reach, t, tb, chamber, f.move_id)
-				rear_knee = Vector3(1, 0.5, -0.5)
-				rot += Vector3(0, 0.85 * tb + 0.12 * chamber, 0.22 * tb)
-				off.x -= 0.06 * tb # weight over the planted lead foot
-				rear_hand = rear_hand.lerp(Vector3(0.5, 0.35, 0.2), tb) # counterbalance swing
-			MoveDB.BODY_KICK, MoveDB.HEAD_KICK:
-				var head: bool = f.move_id == MoveDB.HEAD_KICK
-				# Head kick: the hips rise and the kick comes in tighter so the leg can reach.
-				_roundhouse(kick_foot, 1.36 if head else 0.98, reach - (0.15 if head else 0.0), t, tb,
-					chamber, f.move_id)
-				rear_knee = Vector3(1, 0.6, -0.4)
-				# Hips turn over, the torso leans away to counterbalance, up on the standing toes.
-				rot += Vector3(0, 0.95 * tb + 0.12 * chamber, (0.5 if head else 0.32) * tb)
-				off.x -= (0.1 if head else 0.07) * tb
-				off.y += (0.11 if head else 0.04) * tb
-				rear_hand = rear_hand.lerp(Vector3(0.55, 0.3, 0.25), tb)
-				lead_hand = lead_hand.lerp(Vector3(-0.08, 0.74, -0.18), 0.6) # cover the chin
-			MoveDB.REAR_KNEE:
-				# Knee lifts, then the hips drive it straight through the body: thigh nearly
-				# level, shin hanging down and back, leaning back a touch, hands pulling down.
-				var lift: Vector3 = Vector3(0.12, 0.42, 0.12)
-				var drive: Vector3 = Vector3(0.08, 0.61, -0.16)
-				kick_foot["rear"] = FOOT_REAR.lerp(lift, maxf(chamber, minf(t * 2.0, 1.0))).lerp(drive, t)
-				rear_knee = Vector3(0, 0.6, -1)
-				rot.x += 0.12 * chamber + 0.2 * tb
-				off.z -= 0.1 * tb  # hips forward into it
-				off.y += 0.03 * tb # up on the toes of the standing foot
-				lead_hand = lead_hand.lerp(Vector3(-0.12, 0.6, -0.5), t)
-				rear_hand = rear_hand.lerp(Vector3(0.12, 0.6, -0.5), t)
-
-	# Off hand tucks tight to the chin while the other one throws (protect on the way out).
-	if striking:
-		var thrown_lead: bool = f.move_id in [MoveDB.JAB, MoveDB.BODY_JAB, MoveDB.LEAD_HOOK, MoveDB.LEAD_UPPERCUT]
-		var thrown_rear: bool = f.move_id in [MoveDB.CROSS, MoveDB.BODY_CROSS, MoveDB.REAR_HOOK, MoveDB.REAR_UPPERCUT]
-		if thrown_lead:
-			rear_hand = rear_hand.lerp(Vector3(0.09, 0.71, -0.17), 0.8)
-		elif thrown_rear:
-			lead_hand = lead_hand.lerp(Vector3(-0.1, 0.72, -0.2), 0.8)
+		# The look of the strike comes from its key poses in StrikePoses.gd, stretched to the
+		# sim's frames (presentation only: the sim alone decides when it lands).
+		var wu: float = float(m["windup"])
+		var ac: float = float(m["active"])
+		var rc: float = float(m["recovery"])
+		var sc: float = StrikePoses.clock(fm, wu, ac, rc)
+		var sb: float = StrikePoses.clock(fm + StrikePoses.BODY_LEAD_FRAMES, wu, ac, rc)
+		var reach_z: float = -(float(m["range_mm"]) * 0.001 - 0.3)
+		var id: int = f.move_id
+		lead_hand = StrikePoses.sample(StrikePoses.track(id, "lead_hand"), sc, lead_hand, reach_z)
+		rear_hand = StrikePoses.sample(StrikePoses.track(id, "rear_hand"), sc, rear_hand, reach_z)
+		for side: String in ["lead", "rear"]:
+			var keys: Array = StrikePoses.track(id, side + "_foot")
+			if not keys.is_empty():
+				kick_foot[side] = StrikePoses.sample(keys, sc, FOOT_LEAD if side == "lead" else FOOT_REAR, reach_z)
+		rot += StrikePoses.sample(StrikePoses.track(id, "rot"), sb, Vector3.ZERO, reach_z)
+		off += StrikePoses.sample(StrikePoses.track(id, "off"), sb, Vector3.ZERO, reach_z)
+		lead_elbow = StrikePoses.pole(id, "lead_elbow", lead_elbow)
+		rear_elbow = StrikePoses.pole(id, "rear_elbow", rear_elbow)
+		lead_knee = StrikePoses.pole(id, "lead_knee", lead_knee)
+		rear_knee = StrikePoses.pole(id, "rear_knee", rear_knee)
 
 	# ---- head movement (fractional frame too)
 	if f.evade_type != 0:
@@ -620,7 +555,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		-local_v.x * 0.01 - local_a.x * 0.0015), clampf(delta * 8.0, 0.0, 1.0))
 	if not down:
 		rot += _lean.limit_length(0.1)
-		off += _weight_shift(local_v)
+		_follow(_act, _act_v, "ws", _weight_shift(local_v), WEIGHT_OMEGA, delta)
+		off += _act["ws"]
 
 	# ---- springs on top (physical hit reactions)
 	rot += _spr_rot
@@ -645,7 +581,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_hand_v["lead"] = Vector3.ZERO
 		_hand_v["rear"] = Vector3.ZERO
 		_smooth_ready = true
-	var omega: float = (42.0 if striking else 24.0) * (1.0 - 0.55 * _tone)
+	var omega: float = (70.0 if striking else 24.0) * (1.0 - 0.55 * _tone) # fast while striking: no input lag
 	var sag: Vector3 = Vector3(0, -0.16, 0.05) * _tone # loose arms drop
 	_follow(_hand, _hand_v, "lead", lead_hand + sag, omega, delta)
 	_follow(_hand, _hand_v, "rear", rear_hand + sag, omega, delta)
@@ -672,8 +608,14 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3, 0, rocked * sin(_time * 2.7) * 0.15)
 
 	# ---- arms
-	_place_arm("lead", SHOULDER_LEAD, (_hand["lead"] as Vector3) + hands_jolt, lead_elbow)
-	_place_arm("rear", SHOULDER_REAR, (_hand["rear"] as Vector3) + hands_jolt, rear_elbow)
+	for side: String in ["lead", "rear"]:
+		var sh: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+		var limited_hand: Vector3 = _limit_hand(side, sh, (_hand[side] as Vector3) + hands_jolt)
+		if limited_hand != (_hand[side] as Vector3) + hands_jolt:
+			# Pull the spring state in too (and kill the outward velocity) so it doesn't fight the limit.
+			_hand[side] = limited_hand - hands_jolt
+			_hand_v[side] = (_hand_v[side] as Vector3) * 0.5
+		_place_arm(side, sh, limited_hand, lead_elbow if side == "lead" else rear_elbow, true)
 
 	# ---- legs: planted shuffle feet unless kicking / down
 	var hip_drop: Vector3 = Vector3(off.x * 0.5, minf(0.0, off.y), 0)
@@ -700,20 +642,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 				_kick.erase(side)
 		else:
 			foot_local = _body.to_local(_foot_world(side))
-		_place_leg(side, hip, foot_local, lead_knee if side == "lead" else rear_knee)
-
-
-## Rear roundhouse (leg / body / head kick): the knee chambers out to the side, then the shin
-## sweeps across on a curve into the target height, and comes back the same way.
-func _roundhouse(kick_foot: Dictionary, height: float, reach: float, t: float, tb: float,
-		chamber: float, _move: int) -> void:
-	var chamber_pt: Vector3 = Vector3(0.38, 0.32 + height * 0.35, 0.12)
-	var hit_pt: Vector3 = Vector3(-0.12, height, -(reach - 0.45))
-	var mid: Vector3 = Vector3(0.55, height * 0.9 + 0.1, -(reach - 0.45) * 0.55)
-	var u: float = clampf(t, 0.0, 1.0)
-	# Quadratic curve chamber -> (out wide) -> target.
-	var arc: Vector3 = chamber_pt.lerp(mid, u).lerp(mid.lerp(hit_pt, u), u)
-	kick_foot["rear"] = FOOT_REAR.lerp(chamber_pt, maxf(chamber, minf(t * 3.0, 1.0))).lerp(arc, u)
+		_place_leg(side, hip, foot_local, lead_knee if side == "lead" else rear_knee, true)
 
 
 ## Weight transfer while walking: the hips ride over the planted foot while the other one
@@ -729,7 +658,7 @@ func _weight_shift(local_v: Vector3) -> Vector3:
 		var planted_local: Vector3 = _body.to_local(other["planted"])
 		var k: float = sin(PI * clampf(t, 0.0, 1.0))
 		w.x += clampf(planted_local.x * 0.3, -0.05, 0.05) * k
-		w.y -= 0.018 * k
+		w.y -= 0.012 * k
 	return w
 
 
@@ -785,9 +714,20 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 	if locked:
 		return
 	var speed: float = _velocity.length()
-	# Quicker, longer steps when moving fast; one foot at a time (step, then drag the other).
-	var step_time: float = clampf(STEP_TIME * 1.4 - speed * 0.03, 0.065, STEP_TIME * 1.4)
-	var ahead: float = clampf(step_time * 1.1, 0.07, STEP_LEAD_AHEAD)
+	# Distance-driven gait: a foot steps once the body has carried it a stride's worth away from
+	# where it belongs, and lands about half a stride ahead, so each step covers a full stride.
+	# The stride grows with speed (fewer, longer steps instead of fast tiny ones), and the step
+	# takes about as long as the body needs to cover half a stride, so the feet keep pace with
+	# the body (no sliding, no gliding).
+	var half: float = clampf(speed * GAIT_STRIDE_PER_SPEED, STEP_TRIGGER, GAIT_STRIDE_MAX)
+	var trigger: float = half
+	var step_time: float = STEP_TIME * 1.4
+	var lead_in: Vector3 = Vector3.ZERO
+	if speed > 0.05:
+		# Lands where its home will be when the step ends, plus half a stride in the direction
+		# of travel; it steps again once the body has carried it half a stride behind.
+		step_time = clampf(2.0 * half / speed * 0.4, GAIT_STEP_MIN, GAIT_STEP_MAX)
+		lead_in = _velocity * step_time + _velocity.normalized() * half * clampf(speed / 0.6, 0.0, 1.0)
 	var homes: Dictionary = {}
 	var errs: Dictionary = {}
 	var stepping: int = 0
@@ -795,11 +735,12 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 		var ft: Dictionary = _feet[side]
 		if float(ft["t"]) >= 0.0:
 			stepping += 1
-		var home: Vector3 = _foot_home(side) + _velocity * ahead
+		var here: Vector3 = _foot_home(side)
+		var home: Vector3 = here + lead_in
 		home.y = 0.07
 		homes[side] = home
 		var p: Vector3 = ft["planted"]
-		errs[side] = Vector2(home.x - p.x, home.z - p.z).length()
+		errs[side] = Vector2(here.x - p.x, here.z - p.z).length()
 	# First step from rest: lead foot when going forward or left, rear foot going back or right.
 	# After that the feet alternate.
 	var first: String = "lead" if (-local_vel.z - local_vel.x * 0.6) >= 0.0 else "rear"
@@ -811,9 +752,11 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 		if kick_foot.has(side) or float(ft["t"]) >= 0.0:
 			continue
 		var err: float = errs[side]
-		if err < STEP_TRIGGER:
+		if err < trigger:
 			continue
-		if stepping > 0 and err < STEP_FORCE_BOTH:
+		# One foot at a time, except: the next foot may lift once the other is most of the way
+		# down (an even rhythm instead of stop-start), or at once if it's about to be out of reach.
+		if stepping > 0 and err < GAIT_REACH and not _other_nearly_down(side):
 			continue
 		ft["from"] = ft["planted"]
 		ft["to"] = homes[side]
@@ -822,6 +765,11 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 		_last_step_side = side
 		stepping += 1
 		break
+
+
+func _other_nearly_down(side: String) -> bool:
+	var other: Dictionary = _feet["rear" if side == "lead" else "lead"]
+	return float(other["t"]) < 0.0 or float(other["t"]) >= GAIT_OVERLAP
 
 
 # =========================================================================== hit reaction springs
@@ -1329,8 +1277,28 @@ func _drive_ragdoll_blend(t: float) -> void:
 var _joint_world: Dictionary = {}
 
 
-func _place_arm(side: String, shoulder: Vector3, hand: Vector3, pole: Vector3) -> void:
+var ik_debug: Dictionary = {} # last solved joints per limb (for tests): [root, joint, end]
+
+
+# Joint limits for the animated rig (the ragdoll has its own physics joints). Without them a
+# pole that points the wrong way, a spring overshoot or the torso turning over a kick can bend
+# a knee backwards or swing a leg behind the hips.
+const KNEE_MIN_FWD: float = -0.1    # knee bend vs the pelvis' forward: forward or sideways only
+const THIGH_BACK_MAX: float = 0.4   # thigh may point at most ~24 degrees behind straight down
+const ELBOW_MIN_DOT: float = -0.05  # elbow bend vs outward / down / back
+const HAND_BEHIND_MAX: float = 0.12 # hand at most this far behind its shoulder (m)
+const HAND_CROSS_MAX: float = 0.12  # hand at most this far past the body's centre line (m)
+const HAND_ABOVE_MAX: float = 0.45
+const HAND_BELOW_MAX: float = 0.8
+
+
+func _place_arm(side: String, shoulder: Vector3, hand: Vector3, pole: Vector3, limited: bool = false) -> void:
 	var pts: Array[Vector3] = _ik(shoulder, hand, UPPER_ARM, FOREARM, pole)
+	if limited:
+		var outward: Vector3 = Vector3(-1, 0, 0) if side == "lead" else Vector3(1, 0, 0)
+		var allowed: Vector3 = (outward + Vector3(0, -0.6, 0.4)).normalized()
+		pts[0] = _limit_bend(shoulder, pts[0], pts[1], UPPER_ARM, allowed, ELBOW_MIN_DOT)
+	ik_debug[side + "_arm"] = [shoulder, pts[0], pts[1]]
 	_seg(_parts[side + "_upper"], shoulder, pts[0])
 	_seg(_parts[side + "_fore"], pts[0], pts[1])
 	(_parts[side + "_glove"] as Node3D).position = pts[1]
@@ -1338,13 +1306,73 @@ func _place_arm(side: String, shoulder: Vector3, hand: Vector3, pole: Vector3) -
 	_joint_world[side + "_elbow_pole"] = _pivot.global_transform.basis * pole
 
 
-func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3) -> void:
+func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, limited: bool = false) -> void:
 	var pts: Array[Vector3] = _ik(hip, foot, THIGH, SHIN, pole)
+	if limited:
+		# Work in the pelvis frame: it turns over on kicks, so "forward" for the knee turns with it.
+		var fwd: Vector3 = (_pivot.transform.basis * Vector3(0, 0, -1)).normalized()
+		pts[0] = _limit_bend(hip, pts[0], pts[1], THIGH, fwd, KNEE_MIN_FWD)
+		# Hip: the thigh can't swing far behind the pelvis. Rotate the whole leg forward about
+		# the hip's side axis if it does (lengths stay the same; the foot gives way).
+		var thigh: Vector3 = (pts[0] - hip).normalized()
+		var back_amt: float = thigh.dot(-fwd)
+		if back_amt > THIGH_BACK_MAX:
+			var axis: Vector3 = (_pivot.transform.basis * Vector3(1, 0, 0)).normalized()
+			var excess: float = asin(clampf(back_amt, -1.0, 1.0)) - asin(THIGH_BACK_MAX)
+			# Rotate so the thigh moves toward forward (sign picked by testing both).
+			var r1: Basis = Basis(axis, excess)
+			var r2: Basis = Basis(axis, -excess)
+			var r: Basis = r1 if (r1 * thigh).dot(-fwd) < (r2 * thigh).dot(-fwd) else r2
+			pts[0] = hip + r * (pts[0] - hip)
+			pts[1] = hip + r * (pts[1] - hip)
+	ik_debug[side + "_leg"] = [hip, pts[0], pts[1]]
 	_seg(_parts[side + "_thigh"], hip, pts[0])
 	_seg(_parts[side + "_shin"], pts[0], pts[1])
 	_seg(_parts[side + "_foot"], pts[1] + Vector3(0, -0.03, 0.04), pts[1] + Vector3(0, -0.05, -0.14))
 	_joint_world[side + "_knee"] = _body.to_global(pts[0])
 	_joint_world[side + "_knee_pole"] = _body.global_transform.basis * pole
+
+
+## Keeps a solved middle joint (knee/elbow) on the allowed side: if its bend direction points
+## too far away from `allowed`, it is swung around the root-end line (lengths unchanged).
+static func _limit_bend(a: Vector3, joint: Vector3, end: Vector3, l1: float, allowed: Vector3,
+		min_dot: float) -> Vector3:
+	var line: Vector3 = end - a
+	if line.length() < 0.001:
+		return joint
+	var dir: Vector3 = line.normalized()
+	var off: Vector3 = joint - a
+	var along: float = off.dot(dir)
+	var bend: Vector3 = off - dir * along
+	var h: float = bend.length()
+	if h < 0.005:
+		return joint # straight limb: nothing to limit
+	var b: Vector3 = bend / h
+	var ok: Vector3 = allowed - dir * allowed.dot(dir) # allowed direction within the bend plane
+	if ok.length() < 0.001:
+		return joint
+	ok = ok.normalized()
+	if b.dot(ok) >= min_dot:
+		return joint
+	# Rotate the bend toward the allowed side until it sits on the limit.
+	var side: Vector3 = dir.cross(ok).normalized()
+	var s: float = 1.0 if b.dot(side) >= 0.0 else -1.0
+	var limit_angle: float = acos(clampf(min_dot, -1.0, 1.0))
+	var nb: Vector3 = (ok * cos(limit_angle) + side * s * sin(limit_angle)).normalized()
+	return a + dir * along + nb * h
+
+
+## Keeps a hand inside a sane envelope around its shoulder (pivot space), so spring overshoot
+## and hit reactions can't fling it behind the back or across the body.
+static func _limit_hand(side: String, shoulder: Vector3, hand: Vector3) -> Vector3:
+	var h: Vector3 = hand
+	h.z = minf(h.z, shoulder.z + HAND_BEHIND_MAX)
+	h.y = clampf(h.y, shoulder.y - HAND_BELOW_MAX, shoulder.y + HAND_ABOVE_MAX)
+	if side == "lead":
+		h.x = minf(h.x, HAND_CROSS_MAX)
+	else:
+		h.x = maxf(h.x, -HAND_CROSS_MAX)
+	return h
 
 
 ## Two-bone IK: returns [joint, end]. The joint bends toward `pole`.
@@ -1385,27 +1413,6 @@ static func _basis_from_x(x_dir: Vector3) -> Basis:
 	var z: Vector3 = x.cross(up).normalized()
 	var y: Vector3 = z.cross(x).normalized()
 	return Basis(x, y, z)
-
-
-## Strike curve: 0 = guard, 1 = fully extended, slightly negative = loading up.
-##   first half of the wind-up: load (shoulder/hip draw back, eased)
-##   second half: snap out with an ease-out, arriving exactly as the sim's hit frames begin
-##   active: full extension with a touch of overshoot
-##   recovery: eased return to guard
-static func _extension(frame: float, windup: float, active: float, recovery: float) -> float:
-	var load_end: float = windup * 0.5
-	if frame <= load_end:
-		var x: float = frame / maxf(1.0, load_end)
-		return -0.15 * x * x * (3.0 - 2.0 * x)
-	if frame <= windup:
-		var x: float = (frame - load_end) / maxf(1.0, windup - load_end)
-		var e: float = 1.0 - pow(1.0 - x, 3.0)
-		return lerpf(-0.15, 1.0, e)
-	if frame <= windup + active:
-		var x: float = (frame - windup) / maxf(1.0, active)
-		return 1.0 + 0.04 * sin(PI * x)
-	var r: float = clampf((frame - windup - active) / maxf(1.0, recovery), 0.0, 1.0)
-	return 1.0 - r * r * (3.0 - 2.0 * r)
 
 
 # =========================================================================== colours / helpers

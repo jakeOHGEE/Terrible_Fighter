@@ -17,9 +17,9 @@ const START_DISTANCE_MM: int = 2400
 const UNIT: int = 1024 # fixed-point scale for direction vectors
 
 # Footwork (mm per frame)
-const WALK_FWD_MM: int = 38
-const WALK_BACK_MM: int = 30
-const WALK_SIDE_MM: int = 32
+const WALK_FWD_MM: int = 25   # 1.5 m/s (was 38 = 2.3 m/s, too fast)
+const WALK_BACK_MM: int = 20  # 1.2 m/s
+const WALK_SIDE_MM: int = 22  # 1.3 m/s
 const DIAGONAL_PERMILLE: int = 707
 const BLOCK_MOVE_PERMILLE: int = 500
 # Damage effects ("injuries"):
@@ -36,7 +36,7 @@ const BRAKE: int = 64          # slowing down / changing direction: ~0.15 s to s
 const STRIKE_BRAKE: int = 80   # feet plant quickly when throwing
 const HIT_BRAKE: int = 36      # getting hit: you slide a little
 # Stepping into a strike hits harder; moving away as it lands softens it (per-mille per mm/frame).
-const MOMENTUM_DAMAGE_PER_MM: int = 5
+const MOMENTUM_DAMAGE_PER_MM: int = 7
 const MOMENTUM_BONUS_MAX: int = 250   # +25%
 const MOMENTUM_BONUS_MIN: int = -150  # -15%
 const ATTACKER_MOMENTUM_PERMILLE: int = 500 # the attacker's own step counts half; walking INTO a shot counts fully
@@ -45,7 +45,7 @@ const PLANT_SPEED: int = 6 * 16         # slower than this (1/16 mm per frame) c
 const PLANTED_FRAMES: int = 10          # ...for this long before the strike starts
 const PLANTED_BONUS: int = 120          # +12% damage (stacks with combos; not with backing away)
 # Teep pushback grows with the kicker's forward momentum (stepping teep) and shrinks backing away.
-const TEEP_PUSH_PER_MM: int = 20        # +2% push per mm/frame of forward speed
+const TEEP_PUSH_PER_MM: int = 30        # +2% push per mm/frame of forward speed
 const TEEP_PUSH_MIN: int = 500
 const TEEP_PUSH_MAX: int = 1800
 # Missing costs more than landing or being blocked.
@@ -104,7 +104,7 @@ const MULT_ONE_LEG: int = 1600         # caught on one leg: any strike landing w
 const ONE_LEG_BALANCE_LOSS: int = 350  # ...and 35% less balance, so it staggers/drops easier
 const MULT_CAUGHT_MOVING: int = 1500   # body/leg shot landing during a slip or duck (head moves, body doesn't)
 const MULT_STOP_PRESSURE: int = 1500   # teep landing on someone walking forward into it
-const PRESSURE_VEL: int = 18 * 16      # forward speed (1/16 mm per frame) that counts as walking in
+const PRESSURE_VEL: int = 12 * 16      # forward speed (1/16 mm per frame) that counts as walking in
 const STOP_PRESSURE_STUN: int = 8      # extra hit-stun when the teep stops them
 const PUNISH_EXTRA_STUN: int = 8
 
@@ -116,8 +116,9 @@ const INPUT_BUFFER_FRAMES: int = 8          # a press is kept this long once you
 const CHAIN_WINDUP_PERMILLE: Array[int] = [700, 900, 1150] # next strike's wind-up length
 const CHAIN_CANCEL_ON_CONNECT: Array[int] = [2, 6, -1]  # recovery frames before it can cut in (-1 = never)
 const CHAIN_CANCEL_ON_WHIFF: Array[int] = [8, -1, -1]   # whiffs: only natural follow-ups, and later
-const CHAIN_KICK_EXTRA_FRAMES: int = 6      # after a kick the leg has to land before cutting in
+const CHAIN_KICK_EXTRA_FRAMES: int = 3      # after a kick the leg has to land before cutting in
 const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
+const INPUT_QUEUE_MAX_FRAMES: int = 20      # a queued press is dropped 1/3 s into the recovery if it can't come out
 
 # Hitstop: both fighters freeze for a few frames when a strike connects (impact weight).
 # Part of the sim, so it is deterministic and identical online. Inputs during it are buffered.
@@ -158,7 +159,7 @@ const ROUNDS: int = 3
 const ROUND_FRAMES: int = 90 * 60               # 1:30 rounds for now (change freely)
 # Judging (see Scoring.gd)
 const AGGRESSION_RANGE_MM: int = 1800   # pressing forward this close counts as effective aggression
-const AGGRESSION_VEL: int = 12 * 16      # forward speed (1/16 mm/frame) that counts as pressing
+const AGGRESSION_VEL: int = 8 * 16      # forward speed (1/16 mm/frame) that counts as pressing
 const CONTROL_RANGE_MM: int = 2500
 const CONTROL_MARGIN_MM: int = 250       # this much nearer the centre than the opponent = control
 # Accumulated damage: a burst of clean damage in a short time can drop a fighter even with
@@ -173,12 +174,29 @@ const NEUTRAL_WALK_MM: int = 30          # per frame
 # Between rounds the corner patches up some of the lasting damage.
 const BREAK_CAP_RECOVER_PERMILLE: int = 400       # of the permanently lost health
 const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
+# Overwork: running on fumes wears the tank down for good (like permanent health damage),
+# but only when you keep spending below a quarter tank. Normal use costs nothing.
+const OVERWORK_LINE_PERMILLE: int = 250  # below 25% of your max...
+const OVERWORK_LOSS_PERMILLE: int = 30   # ...3% of whatever you spend comes off max stamina
+const OVERWORK_EMPTY_LOSS: int = 150     # and emptying the tank costs 150 max stamina (1.5%)
+# A head kick needs room: thrown closer than this it comes out as a body kick.
+const HEAD_KICK_MIN_RANGE_MM: int = 850 
 const ROUND_BREAK_FRAMES: int = 5 * 60           # short for testing; broadcast rules use 60 s
 const BREAK_STAMINA_RECOVER_PERMILLE: int = 600  # share of missing stamina recovered in the corner
 
 # Knockdowns / finishes
 const KNOCKDOWN_FRAMES: int = 240
 const KNOCKDOWN_RECOVER_HP_PERMILLE: int = 350
+# Knockdown recovery: getting up gives back health based on the beating taken just before the
+# knockdown (recent damage, fading over ~10 s), so a fighter who survives a big knockdown
+# isn't finished by the next jab. Halved for each extra knockdown in the same round.
+const RECENT_DAMAGE_FADE: int = 60      # every 10 frames recent damage loses 1/60 (about 2/3 gone in 10 s)
+const KD_RECOVER_PERMILLE: int = 400    # 40% of the recent damage comes back on getting up...
+const KD_RECOVER_MIN: int = 60          # ...at least this much...
+const KD_RECOVER_MAX: int = 260         # ...and at most this much (head and body each)
+const KD_PROTECT_FRAMES: int = 90       # then 1.5 s of regaining footing:
+const KD_PROTECT_DAMAGE_PERMILLE: int = 750 # clean hits do 75%, no flash knockdowns,
+const KD_PROTECT_BALANCE_PERMILLE: int = 1300 # and 30% more balance (still knockdownable)
 const TKO_KNOCKDOWNS_PER_ROUND: int = 3 # third knockdown in the same round ends the fight
 const FLASH_KD_HEAD_PERMILLE: int = 300 # counters can flash-drop below 30% head health
 const FLASH_KD_CHANCE_PERMILLE: int = 250

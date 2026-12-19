@@ -11,6 +11,8 @@ const HEAD_COLOR: Color = Color(0.55, 0.75, 1.0)
 const TEXT: Color = Color(0.92, 0.92, 0.95)
 const DIM: Color = Color(0.65, 0.66, 0.72)
 
+var _hint_row: HBoxContainer
+
 
 func setup(st: FightState) -> void:
 	anchor_left = 0.5
@@ -40,7 +42,22 @@ func setup(st: FightState) -> void:
 	box.add_child(cols)
 	cols.add_child(_stats_table(st))
 	cols.add_child(_cards_table(st))
-	box.add_child(_label("Start / R: rematch", 14, DIM, true))
+	_hint_row = HBoxContainer.new()
+	_hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hint_row.add_theme_constant_override("separation", 6)
+	box.add_child(_hint_row)
+	set_hint(null)
+
+
+## The rematch prompt, drawn for the device in use (the arena passes the button icon).
+func set_hint(button: Control) -> void:
+	for c: Node in _hint_row.get_children():
+		c.queue_free()
+	if button == null:
+		_hint_row.add_child(_label("Start / R: rematch", 14, DIM, true))
+		return
+	_hint_row.add_child(button)
+	_hint_row.add_child(_label("rematch", 14, DIM, false))
 
 
 static func _result_text(st: FightState) -> String:

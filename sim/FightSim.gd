@@ -124,8 +124,17 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		_start_move(i, f.buffered_move, events, false)
 
 
-func _start_move(i: int, move_id: int, events: Array[Dictionary], is_cancel: bool) -> void:
+func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel: bool) -> void:
 	var f: FighterState = fighter(i)
+	var move_id: int = requested_id
+	var too_close: bool = false
+	if move_id == MoveDB.HEAD_KICK:
+		# No room for the leg to come round high: it comes out as a body kick.
+		var o: FighterState = fighter(1 - i)
+		if CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y) \
+				< Cfg.HEAD_KICK_MIN_RANGE_MM * Cfg.HEAD_KICK_MIN_RANGE_MM:
+			move_id = MoveDB.BODY_KICK
+			too_close = true
 	var m: Dictionary = MoveDB.get_move(move_id)
 	var was_gassed: bool = f.is_gassed()
 	# Combo flow: chained if it cuts into the last strike or starts right after it ends.
@@ -158,10 +167,11 @@ func _start_move(i: int, move_id: int, events: Array[Dictionary], is_cancel: boo
 	if f.is_gassed() and not was_gassed:
 		events.append({"type": "gassed", "fighter": i})
 	f.buffered_move = f.buffered_move2 # the next queued strike moves up
+	f.buffer_age = 0
 	f.buffer_frames = Cfg.INPUT_BUFFER_FRAMES if f.buffered_move2 != MoveDB.NONE else 0
 	f.buffered_move2 = MoveDB.NONE
 	events.append({"type": "strike_start", "fighter": i, "move": move_id, "cancel": is_cancel,
-		"slow": was_gassed, "flow": f.move_flow, "chain": f.chain_len})
+		"slow": was_gassed, "flow": f.move_flow, "chain": f.chain_len, "too_close": too_close})
 
 
 ## Two-deep queue: while a strike is out and one is already waiting, a third press goes to
@@ -172,6 +182,7 @@ func _queue_strike(f: FighterState, requested: int) -> void:
 	else:
 		f.buffered_move = requested
 		f.buffer_frames = Cfg.INPUT_BUFFER_FRAMES
+		f.buffer_age = 0
 
 
 ## Impact freeze: nothing moves or ticks, but new presses are buffered so they come out
@@ -199,7 +210,18 @@ func _charge_miss(f: FighterState, move_id: int) -> void:
 
 ## Spending stamina pauses its recovery; emptying the tank pauses it for a full second.
 func _spend_stamina(f: FighterState, cost: int) -> void:
+	var before: int = f.stamina
 	f.stamina = maxi(0, f.stamina - cost)
+	# Overwork: the part of this spend that happens below the line wears down max stamina.
+	var line: int = f.max_stamina * Cfg.OVERWORK_LINE_PERMILLE / 1000
+	# The part of the cost that falls below the line (all of it when already under it or empty).
+	var below: int = clampi(cost - maxi(0, before - line), 0, cost)
+	var loss: int = below * Cfg.OVERWORK_LOSS_PERMILLE / 1000
+	if f.stamina == 0 and before > 0:
+		loss += Cfg.OVERWORK_EMPTY_LOSS
+	if loss > 0:
+		f.max_stamina = maxi(Cfg.MIN_MAX_STAMINA, f.max_stamina - loss)
+		f.stamina = mini(f.stamina, f.max_stamina)
 	if f.stamina == 0:
 		f.stamina_delay = Cfg.STAMINA_DELAY_EXHAUSTED
 		f.exhausted = Cfg.EXHAUSTED_FRAMES
@@ -467,6 +489,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var planted: bool = a.move_planted == 1 and a.move_momentum >= 0
 	if not blocked:
 		dmg = dmg * (1000 + momentum_pm + (Cfg.PLANTED_BONUS if planted else 0)) / 1000
+		if d.kd_protect > 0:
+			dmg = dmg * Cfg.KD_PROTECT_DAMAGE_PERMILLE / 1000 # just got up: regaining footing
 	if a.guard_broken > 0:
 		dmg = dmg * Cfg.GUARD_BROKEN_POWER_PERMILLE / 1000 # arms are gone
 	else:
@@ -580,12 +604,14 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	# Balance: flinch, stagger, or knocked off his feet (even with health left).
 	var balance_drop: bool = _balance_check(a_idx, d_idx, dmg, events, bool(r.get("one_leg", false)))
 
+	d.recent_damage += dmg
 	# Accumulated damage (decays fast): a flurry can drop him even with health left.
 	if zone == MoveDB.ZONE_HEAD:
 		d.burst_head += dmg
 	elif zone == MoveDB.ZONE_BODY:
 		d.burst_body += dmg
-	var burst: bool = d.burst_head >= Cfg.BURST_FLASH_HEAD or d.burst_body >= Cfg.BURST_FLASH_BODY
+	var burst: bool = (d.burst_head >= Cfg.BURST_FLASH_HEAD or d.burst_body >= Cfg.BURST_FLASH_BODY) \
+		and d.kd_protect == 0
 
 	# Knockdowns and finishes
 	var out_of_health: bool = d.hp_head <= 0 or d.hp_body <= 0
@@ -593,7 +619,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		_finish(d_idx, FightState.RESULT_KO, events)
 		return
 	var flash: bool = false
-	if (not out_of_health and zone == MoveDB.ZONE_HEAD and mult > 1000
+	if (d.kd_protect == 0 and not out_of_health and zone == MoveDB.ZONE_HEAD and mult > 1000
 			and d.hp_head * 1000 < Cfg.MAX_HP_HEAD * Cfg.FLASH_KD_HEAD_PERMILLE):
 		flash = state.roll_permille() < Cfg.FLASH_KD_CHANCE_PERMILLE
 	if out_of_health or balance_drop:
@@ -613,6 +639,8 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 	var bal: int = d.weight() * legs / 1000 * (1000 - Cfg.STUN_BALANCE_LOSS * d.stun / 1000) / 1000
 	if one_leg:
 		bal = bal * (1000 - Cfg.ONE_LEG_BALANCE_LOSS) / 1000 # caught standing on one leg
+	if d.kd_protect > 0:
+		bal = bal * Cfg.KD_PROTECT_BALANCE_PERMILLE / 1000
 	var eff: int = power * 1000 / maxi(1, bal)
 	d.stun = mini(1000, d.stun + power * Cfg.STUN_PER_POWER / 1000)
 	if eff >= Cfg.BALANCE_FALL:
@@ -663,6 +691,8 @@ func _push(a: FighterState, d: FighterState, amount: int) -> void:
 func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 0) -> void:
 	var d: FighterState = fighter(d_idx)
 	d.kd_kind = kind
+	d.kd_damage = d.recent_damage
+	d.kd_protect = 0
 	d.burst_head = 0
 	d.burst_body = 0
 	d.knockdowns += 1
@@ -746,7 +776,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 				and f.evade_hold < Cfg.EVADE_HOLD_MAX and f.stamina > Cfg.EVADE_HOLD_COST
 				and f.hitstun == 0):
 			f.evade_hold += 1
-			f.stamina -= Cfg.EVADE_HOLD_COST
+			_spend_stamina(f, Cfg.EVADE_HOLD_COST)
 		else:
 			f.evade_frame += 1
 		if f.evade_frame >= Cfg.EVADE_TOTAL_FRAMES:
@@ -761,7 +791,16 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.blockstun -= 1
 	if f.counter_window > 0:
 		f.counter_window -= 1
-	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE: # queued presses wait out your own strike
+	# Queued presses wait out your own strike, but not forever: the clock only runs once the
+	# current strike is past its hit (its wind-up and active frames don't count).
+	var committed: bool = f.move_id != MoveDB.NONE and MoveDB.is_committed(f.move_id, f.move_frame)
+	if f.buffered_move != MoveDB.NONE and not committed:
+		f.buffer_age += 1
+		if f.buffer_age > Cfg.INPUT_QUEUE_MAX_FRAMES:
+			f.buffered_move = MoveDB.NONE
+			f.buffered_move2 = MoveDB.NONE
+			f.buffer_frames = 0
+	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE:
 		f.buffer_frames -= 1
 		if f.buffer_frames == 0:
 			f.buffered_move = MoveDB.NONE
@@ -802,6 +841,10 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.hp_body = mini(f.cap_body, f.hp_body + 1)
 		f.hp_legs = mini(f.cap_legs, f.hp_legs + 1)
 
+	if f.recent_damage > 0 and state.frame % 10 == 0:
+		f.recent_damage -= maxi(1, f.recent_damage / Cfg.RECENT_DAMAGE_FADE)
+	if f.kd_protect > 0 and f.kd_timer == 0:
+		f.kd_protect -= 1
 	f.burst_head = maxi(0, f.burst_head - Cfg.BURST_DECAY)
 	f.burst_body = maxi(0, f.burst_body - Cfg.BURST_DECAY)
 
@@ -818,13 +861,24 @@ func _recover_from_knockdown(i: int, events: Array[Dictionary]) -> void:
 	var floor_body: int = Cfg.MAX_HP_BODY * Cfg.KNOCKDOWN_RECOVER_HP_PERMILLE / 1000
 	f.hp_head = maxi(f.hp_head, floor_head)
 	f.hp_body = maxi(f.hp_body, floor_body)
-	f.cap_head = maxi(f.cap_head, f.hp_head)
-	f.cap_body = maxi(f.cap_body, f.hp_body)
+	# Recovery from the beating that led to the knockdown: more after a big one, less after a
+	# flash knockdown, halved for each extra knockdown this round.
+	var bonus: int = clampi(f.kd_damage * Cfg.KD_RECOVER_PERMILLE / 1000, Cfg.KD_RECOVER_MIN, Cfg.KD_RECOVER_MAX)
+	for k: int in range(1, f.round_knockdowns):
+		bonus /= 2
+	f.cap_head = mini(Cfg.MAX_HP_HEAD, maxi(f.cap_head, f.hp_head) + bonus / 2)
+	f.cap_body = mini(Cfg.MAX_HP_BODY, maxi(f.cap_body, f.hp_body) + bonus / 2)
+	f.hp_head = mini(f.cap_head, f.hp_head + bonus)
+	f.hp_body = mini(f.cap_body, f.hp_body + bonus)
 	f.guard = Cfg.MAX_GUARD
 	f.guard_broken = 0
 	f.stun = 0
-	f.regen_delay = Cfg.HP_REGEN_DELAY_FRAMES
-	events.append({"type": "kd_recover", "fighter": i})
+	f.burst_head = 0
+	f.burst_body = 0
+	f.recent_damage = 0
+	f.regen_delay = 0 # starts healing straight away
+	f.kd_protect = Cfg.KD_PROTECT_FRAMES
+	events.append({"type": "kd_recover", "fighter": i, "recovered": bonus})
 
 
 func _phase_round_clock(events: Array[Dictionary]) -> void:
@@ -889,6 +943,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 		var f: FighterState = fighter(i)
 		if f.kd_timer > 0:
 			_recover_from_knockdown(i, events)
+		f.kd_protect = 0 # the break itself is the recovery
 		f.move_id = MoveDB.NONE
 		f.move_frame = 0
 		f.move_hit_done = 0

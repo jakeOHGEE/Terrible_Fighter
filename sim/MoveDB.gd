@@ -172,7 +172,8 @@ static func is_kick(id: int) -> bool:
 ## How well `next` follows `prev` in a combination. Based on which limb throws each:
 ##   opposite hands                     -> natural   (jab-cross, cross-hook, hook-cross)
 ##   hand -> leg on the other side      -> natural   (hook/jab -> rear leg kick, cross -> teep)
-##   lead hand again                    -> ok        (double jab, jab-hook)
+##   jab -> lead hook / lead uppercut    -> natural   (the classic double-up)
+##   lead hand again                    -> ok        (double jab, hook-jab)
 ##   hand -> leg on the same side       -> ok
 ##   leg -> anything but a leg          -> ok        (the kicking leg has to land first)
 ##   rear hand again, leg -> leg        -> awkward
@@ -186,6 +187,9 @@ static func flow(prev: int, next: int) -> int:
 	if a_leg:
 		return FLOW_OK
 	if a == b:
+		# The jab sets up the lead hook / lead uppercut: the classic double-up flows.
+		if prev == JAB and (next == LEAD_HOOK or next == LEAD_UPPERCUT):
+			return FLOW_NATURAL
 		return FLOW_OK if a == LIMB_LEAD_HAND else FLOW_AWKWARD
 	if b_leg:
 		var same_side: bool = (a == LIMB_LEAD_HAND) == (b == LIMB_LEAD_LEG)

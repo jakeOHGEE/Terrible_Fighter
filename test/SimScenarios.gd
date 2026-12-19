@@ -256,6 +256,44 @@ static func test_head_kick_blocked_by_high_guard_body_kick_by_low() -> String:
 	return ""
 
 
+static func test_head_kick_too_close_becomes_body_kick() -> String:
+	var sim: FightSim = make_sim(Cfg.HEAD_KICK_MIN_RANGE_MM - 150)
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.KICK_REAR | FightInput.MOD_HOOK}, {})
+	var st: Dictionary = find(ev, "strike_start")
+	if int(st.get("move", -1)) != MoveDB.BODY_KICK or not bool(st.get("too_close", false)):
+		return "a head kick from too close should come out as a body kick, got %s" % str(st)
+	var h: Dictionary = find(ev, "hit")
+	if h.is_empty() or int(h["zone"]) != MoveDB.ZONE_BODY:
+		return "the converted kick should land to the body"
+	# With room it stays a head kick.
+	sim = make_sim(Cfg.HEAD_KICK_MIN_RANGE_MM + 150)
+	ev = run(sim, 5, {1: FightInput.KICK_REAR | FightInput.MOD_HOOK}, {})
+	if int(find(ev, "strike_start").get("move", -1)) != MoveDB.HEAD_KICK:
+		return "with room it should stay a head kick"
+	return ""
+
+
+static func test_overwork_wears_down_max_stamina() -> String:
+	# Normal use (above a quarter tank) costs nothing permanent.
+	var sim: FightSim = make_sim(2500)
+	run(sim, 20, {1: FightInput.REAR}, {})
+	if sim.fighter(0).max_stamina != Cfg.MAX_STAMINA:
+		return "a fresh cross must not touch max stamina (%d)" % sim.fighter(0).max_stamina
+	# Throwing on fumes wears it down, and emptying the tank costs a little more.
+	sim = make_sim(2500)
+	var f: FighterState = sim.fighter(0)
+	f.stamina = 600
+	run(sim, 20, {1: FightInput.REAR}, {})
+	var lost: int = Cfg.MAX_STAMINA - f.max_stamina
+	var expected: int = 600 * Cfg.OVERWORK_LOSS_PERMILLE / 1000 + Cfg.OVERWORK_EMPTY_LOSS
+	if absi(lost - expected) > 40:
+		return "emptying a 600 tank should cost about %d max stamina, lost %d" % [expected, lost]
+	# Not over-tuned: even gassing out ten times costs well under a fifth of the tank.
+	if lost * 10 > Cfg.MAX_STAMINA / 5:
+		return "overwork is too punishing (%d per empty tank)" % lost
+	return ""
+
+
 static func test_hook_and_knee_land_from_normal_range() -> String:
 	for btn: int in [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_CLOSE]:
 		var sim: FightSim = make_sim(1100)
@@ -363,6 +401,24 @@ static func test_natural_combo_flows_faster() -> String:
 		return "combination didn't complete (natural %d, clunky %d)" % [natural, clunky]
 	if natural >= clunky:
 		return "jab-cross-teep (%d) should be faster than teep-cross-teep (%d)" % [natural, clunky]
+	return ""
+
+
+static func test_queued_press_expires() -> String:
+	# A jab pressed early in a whiffed head kick can't cut in (whiff + kick) and the kick's
+	# recovery is longer than the queue limit, so it is dropped instead of firing much later.
+	var sim: FightSim = make_sim(2600)
+	var ev: Array[Dictionary] = run(sim, 90, {1: FightInput.KICK_REAR | FightInput.MOD_HOOK, 5: FightInput.LEAD}, {})
+	if count(ev, "strike_start") != 1:
+		return "the stale jab should have been dropped (%d strikes started)" % count(ev, "strike_start")
+	return ""
+
+
+static func test_jab_hook_is_natural() -> String:
+	if MoveDB.flow(MoveDB.JAB, MoveDB.LEAD_HOOK) != MoveDB.FLOW_NATURAL:
+		return "jab -> lead hook should be a natural combination"
+	if MoveDB.flow(MoveDB.LEAD_HOOK, MoveDB.JAB) != MoveDB.FLOW_OK:
+		return "hook -> jab should stay ok (same hand)"
 	return ""
 
 
@@ -1030,6 +1086,81 @@ static func test_knockdown_when_head_empty() -> String:
 	return ""
 
 
+## Knocks P2 down with `beating` recent damage on him, lets him rise, returns the sim.
+static func _kd_and_rise(beating: int, earlier_kds: int = 0) -> FightSim:
+	var sim: FightSim = make_sim(1000)
+	var d: FighterState = sim.fighter(1)
+	d.recent_damage = beating
+	d.round_knockdowns = earlier_kds
+	d.hp_head = 30
+	run(sim, 20, {1: FightInput.LEAD}, {})
+	run(sim, Cfg.KNOCKDOWN_FRAMES + 2, {}, {})
+	return sim
+
+
+static func test_knockdown_recovery_depends_on_damage() -> String:
+	var light: FightSim = _kd_and_rise(0)
+	var heavy: FightSim = _kd_and_rise(700)
+	if light.fighter(1).kd_timer != 0 or heavy.fighter(1).kd_timer != 0:
+		return "setup: both should be back up"
+	var floor_hp: int = Cfg.MAX_HP_HEAD * Cfg.KNOCKDOWN_RECOVER_HP_PERMILLE / 1000
+	var gl: int = light.fighter(1).hp_head - floor_hp
+	var gh: int = heavy.fighter(1).hp_head - floor_hp
+	if gl < Cfg.KD_RECOVER_MIN - 5:
+		return "even a flash knockdown should give a little back (%d)" % gl
+	if gh <= gl + 50:
+		return "a fighter who took a beating should recover more (heavy +%d vs light +%d)" % [gh, gl]
+	if gh > Cfg.KD_RECOVER_MAX + 10:
+		return "recovery must be capped (+%d)" % gh
+	var second: FightSim = _kd_and_rise(700, 1)
+	var g2: int = second.fighter(1).hp_head - floor_hp
+	if absi(g2 * 2 - gh) > 12:
+		return "a second knockdown in the round should give back about half (+%d vs +%d)" % [g2, gh]
+	return ""
+
+
+static func test_regaining_footing_window() -> String:
+	var sim: FightSim = _kd_and_rise(400)
+	var d: FighterState = sim.fighter(1)
+	if d.kd_protect <= 0:
+		return "should be regaining footing right after getting up"
+	sim.fighter(0).pos_x = 0; sim.fighter(0).pos_y = 500
+	d.pos_x = 0; d.pos_y = -500
+	sim.fighter(0).move_id = MoveDB.NONE
+	# Clean hits still land and hurt (not invincible), just a bit less.
+	var before: int = d.hp_head
+	var ev: Array[Dictionary] = run(sim, 16, {1: FightInput.REAR}, {})
+	if find(ev, "hit").is_empty() or d.hp_head >= before:
+		return "a cross should still land and hurt"
+	var protected_dmg: int = before - d.hp_head
+	var fresh: FightSim = make_sim(1000)
+	fresh.fighter(1).hp_head = before
+	run(fresh, 16, {1: FightInput.REAR}, {})
+	var normal_dmg: int = before - fresh.fighter(1).hp_head
+	if protected_dmg >= normal_dmg:
+		return "hits should do less while regaining footing (%d vs %d)" % [protected_dmg, normal_dmg]
+	# No flash knockdown from a burst during the window.
+	run(sim, 20, {}, {})
+	d.burst_head = Cfg.BURST_FLASH_HEAD + 100
+	ev = run(sim, 16, {1: FightInput.LEAD}, {})
+	if not find(ev, "knockdown").is_empty() and d.hp_head > 0:
+		return "no flash knockdowns while regaining footing"
+	run(sim, Cfg.KD_PROTECT_FRAMES + 5, {}, {})
+	if d.kd_protect != 0:
+		return "the window must end"
+	return ""
+
+
+static func test_recent_damage_fades() -> String:
+	var sim: FightSim = make_sim(3000)
+	sim.fighter(1).recent_damage = 500
+	run(sim, 600, {}, {})
+	var left: int = sim.fighter(1).recent_damage
+	if left > 250 or left < 100:
+		return "recent damage should fade over ~10 s (500 -> %d after 10 s)" % left
+	return ""
+
+
 static func test_three_knockdowns_is_tko() -> String:
 	var sim: FightSim = make_sim(1000)
 	sim.fighter(1).hp_head = 30
@@ -1493,7 +1624,7 @@ static func test_momentum_carries_after_release() -> String:
 
 static func test_stepping_in_hits_harder() -> String:
 	var still: FightSim = make_sim(1100)
-	var walking: FightSim = make_sim(1900)
+	var walking: FightSim = make_sim(1600)
 	var h_still: Dictionary = find(run(still, 40, {1: FightInput.REAR}, {}), "hit")
 	# Walk forward, throw the cross while still moving in.
 	var presses: Dictionary = {}
