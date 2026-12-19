@@ -19,13 +19,16 @@ const InputDevice := preload("res://world/InputDevice.gd")
 const ButtonGlyph := preload("res://world/ButtonGlyph.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
+const GymArena := preload("res://world/GymArena.gd")
+## Put the cage in the temporary gym (false: the old dark, empty arena around it).
+const USE_GYM: bool = true
 
 const MM_TO_M: float = 0.001
 const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
 ## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
-const GAME_VERSION: String = "v0.2.9"
+const GAME_VERSION: String = "v0.2.13"
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -45,6 +48,7 @@ var _curr_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _render_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _last_hit: Array[Dictionary] = [{}, {}] # per defender, for ragdoll direction
 var _fence_mat: ShaderMaterial
+var _arena: Node3D = null
 var _frame_mat: ShaderMaterial
 var _flash: Array[int] = [0, 0]
 var _camera: Camera3D
@@ -363,6 +367,16 @@ func _on_event(e: Dictionary) -> void:
 # --------------------------------------------------------------------------- scene building
 
 func _build_environment() -> void:
+	if USE_GYM:
+		_arena = GymArena.new()
+		_arena.name = "GymArena"
+		add_child(_arena)
+	else:
+		_build_dark_arena()
+	_build_cage_floor()
+
+
+func _build_dark_arena() -> void:
 	var env: Environment = Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.04, 0.05, 0.09)
@@ -379,6 +393,20 @@ func _build_environment() -> void:
 	key.shadow_enabled = true
 	add_child(key)
 
+	# Arena floor beyond the apron (seen when the camera is outside the cage).
+	var outside: MeshInstance3D = MeshInstance3D.new()
+	var ocyl: CylinderMesh = CylinderMesh.new()
+	ocyl.top_radius = 16.0
+	ocyl.bottom_radius = 16.0
+	ocyl.height = 0.05
+	outside.mesh = ocyl
+	outside.position.y = -0.12
+	outside.material_override = _mat(Color(0.06, 0.06, 0.09))
+	add_child(outside)
+
+
+## The cage: octagon canvas, apron and fence, sized from the sim's fight area.
+func _build_cage_floor() -> void:
 	var ring_r: float = Cfg.RING_RADIUS_MM * MM_TO_M
 	var canvas: MeshInstance3D = MeshInstance3D.new()
 	var cyl: CylinderMesh = CylinderMesh.new()
@@ -401,17 +429,6 @@ func _build_environment() -> void:
 	apron.position.y = -0.07
 	apron.material_override = _mat(Color(0.12, 0.12, 0.16))
 	add_child(apron)
-
-	# Arena floor beyond the apron (seen when the camera is outside the cage).
-	var outside: MeshInstance3D = MeshInstance3D.new()
-	var ocyl: CylinderMesh = CylinderMesh.new()
-	ocyl.top_radius = 16.0
-	ocyl.bottom_radius = 16.0
-	ocyl.height = 0.05
-	outside.mesh = ocyl
-	outside.position.y = -0.12
-	outside.material_override = _mat(Color(0.06, 0.06, 0.09))
-	add_child(outside)
 
 	_build_cage(ring_r)
 
@@ -495,6 +512,8 @@ func _update_fence_focus() -> void:
 		else:
 			pts.append(_render_pos[i] + Vector3.UP * 1.25)
 	for m: ShaderMaterial in [_fence_mat, _frame_mat]:
+		if m == null:
+			continue
 		m.set_shader_parameter("focus_a", pts[0])
 		m.set_shader_parameter("focus_b", pts[1])
 
@@ -526,6 +545,8 @@ func _update_camera(delta: float) -> void:
 	if _controls_panel != null and _controls_open:
 		var screen_right: Vector3 = (look - desired).cross(Vector3.UP).normalized()
 		look -= screen_right * 0.55
+	if _arena != null:
+		desired = GymArena.clamp_camera(desired) # stay inside the gym's walls
 	var k: float = 1.0 - exp(-6.0 * delta)
 	_camera.position = _camera.position.lerp(desired, k)
 	# Camera kick spring (natural frequency 18 rad/s, damping ratio 0.5), substepped for stability.

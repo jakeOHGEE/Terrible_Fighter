@@ -210,7 +210,7 @@ static func test_kicks_damage_legs_and_body() -> String:
 	run(sim, 50, {1: FightInput.KICK_REAR}, {})
 	if sim.fighter(1).hp_legs >= Cfg.MAX_HP_LEGS:
 		return "leg kick should damage the legs"
-	sim = make_sim(1300)
+	sim = make_sim(1100)
 	run(sim, 50, {1: FightInput.TEEP_CHORD}, {})
 	if sim.fighter(1).hp_body >= Cfg.MAX_HP_BODY:
 		return "teep should damage the body"
@@ -219,12 +219,12 @@ static func test_kicks_damage_legs_and_body() -> String:
 
 static func test_head_and_body_kicks() -> String:
 	# LB+B = head kick (head), LT+B = body kick (body, drains stamina).
-	var sim: FightSim = make_sim(1250)
+	var sim: FightSim = make_sim(1100)
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.KICK_REAR | FightInput.MOD_HOOK}, {})
 	var h: Dictionary = find(ev, "hit")
 	if h.is_empty() or int(h["move"]) != MoveDB.HEAD_KICK or int(h["zone"]) != MoveDB.ZONE_HEAD:
 		return "LB+B should land a head kick, got %s" % str(h)
-	sim = make_sim(1250)
+	sim = make_sim(1100)
 	var st0: int = sim.fighter(1).stamina
 	ev = run(sim, 60, {1: FightInput.KICK_REAR | FightInput.MOD_BODY}, {})
 	h = find(ev, "hit")
@@ -243,12 +243,12 @@ static func test_head_and_body_kicks() -> String:
 
 
 static func test_head_kick_blocked_by_high_guard_body_kick_by_low() -> String:
-	var sim: FightSim = make_sim(1250)
+	var sim: FightSim = make_sim(1100)
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.KICK_REAR | FightInput.MOD_HOOK}, {},
 		0, FightInput.BLOCK)
 	if find(ev, "blocked").is_empty():
 		return "high guard should block the head kick"
-	sim = make_sim(1250)
+	sim = make_sim(1100)
 	ev = run(sim, 60, {1: FightInput.KICK_REAR | FightInput.MOD_BODY}, {},
 		0, FightInput.BLOCK | FightInput.MOD_BODY)
 	if find(ev, "blocked").is_empty():
@@ -422,7 +422,7 @@ static func test_lead_kicks_land() -> String:
 	var zones: Dictionary = {FightInput.KICK_LEAD: "hp_legs", FightInput.KICK_LEAD | FightInput.MOD_BODY: "hp_body",
 		FightInput.KICK_LEAD | FightInput.MOD_HOOK: "hp_head"}
 	for b: int in zones:
-		var sim: FightSim = make_sim(1250)
+		var sim: FightSim = make_sim(1100)
 		var d: FighterState = sim.fighter(1)
 		var before: int = int(d.get(zones[b]))
 		var ev: Array[Dictionary] = run(sim, 60, {1: b}, {})
@@ -622,8 +622,8 @@ static func _teep_push(walk_frames: int, start: int) -> int:
 
 
 static func test_teep_push_grows_with_momentum() -> String:
-	var standing: int = _teep_push(0, 1300)
-	var stepping: int = _teep_push(14, 1750)
+	var standing: int = _teep_push(0, 1100)
+	var stepping: int = _teep_push(14, 1450)
 	if stepping <= standing * 1200 / 1000:
 		return "a stepping teep should push clearly further (%d mm vs %d mm standing)" % [stepping, standing]
 	return ""
@@ -643,6 +643,64 @@ static func test_planted_feet_hit_harder() -> String:
 	var drifting: int = _jab_damage(FightInput.MOVE_RIGHT)
 	if planted <= drifting:
 		return "jab off planted feet (%d) should beat one thrown while drifting (%d)" % [planted, drifting]
+	return ""
+
+
+static func test_blocking_costs_stamina() -> String:
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	var before: int = d.stamina
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+	if find(ev, "blocked").is_empty():
+		return "setup: the cross should be blocked"
+	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"]) * Cfg.BLOCK_STAMINA_PERMILLE / 1000
+	if before - d.stamina < cost:
+		return "absorbing a blocked cross should cost about %d stamina (cost %d)" % [cost, before - d.stamina]
+	return ""
+
+
+static func test_fatigue_slows_strikes_and_weakens_blocks() -> String:
+	# Windup: a tired fighter's cross lands later than a fresh one's.
+	var at: Array[int] = []
+	for tired: bool in [false, true]:
+		var sim: FightSim = make_sim(850)
+		if tired:
+			sim.fighter(0).stamina = sim.fighter(0).max_stamina / 20 # 5%: tired, not empty
+		var hit_at: int = -1
+		for k: int in range(1, 40):
+			for e: Dictionary in sim.step(FightInput.REAR if k == 1 else 0, 0):
+				if e["type"] == "hit" and hit_at < 0:
+					hit_at = k
+		at.append(hit_at)
+	if at[0] < 0 or at[1] <= at[0]:
+		return "a tired cross should land later (fresh frame %d, tired frame %d)" % [at[0], at[1]]
+	# Blocks: a tired blocker takes more chip and loses more guard.
+	var chip: Array[int] = []
+	var guard_left: Array[int] = []
+	for tired2: bool in [false, true]:
+		var sim2: FightSim = make_sim(850)
+		if tired2:
+			sim2.fighter(1).stamina = sim2.fighter(1).max_stamina / 20
+		var ev: Array[Dictionary] = run(sim2, 20, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+		chip.append(int(find(ev, "blocked").get("damage", -1)))
+		guard_left.append(sim2.fighter(1).guard)
+	if chip[1] <= chip[0] or guard_left[1] >= guard_left[0]:
+		return "a tired block should let more through (chip %s, guard %s)" % [str(chip), str(guard_left)]
+	return ""
+
+
+static func test_moving_slows_stamina_recovery() -> String:
+	var still: FightSim = make_sim(3000)
+	var moving: FightSim = make_sim(3000)
+	still.fighter(0).stamina = 2000
+	moving.fighter(0).stamina = 2000
+	run(still, 60, {}, {})
+	var presses: Dictionary = {}
+	for k: int in range(1, 61):
+		presses[k] = FightInput.MOVE_LEFT
+	run(moving, 60, presses, {})
+	if moving.fighter(0).stamina >= still.fighter(0).stamina:
+		return "footwork should recover stamina slower than standing still"
 	return ""
 
 
@@ -893,12 +951,15 @@ static func test_ai_is_varied() -> String:
 		return "AI only used %d different strikes" % (r["moves"] as Dictionary).size()
 	# Head movement is chosen by chance, so look across a few fights rather than one seed.
 	var evades: Dictionary = (r["evades"] as Dictionary).duplicate()
+	var blocks: int = int(r["blocks"])
 	for sd: int in [4, 5]:
-		evades.merge(_ai_fight(sd, 5400, p1)["evades"])
+		var r2: Dictionary = _ai_fight(sd, 5400, p1)
+		evades.merge(r2["evades"])
+		blocks += int(r2["blocks"])
 	if evades.size() < 2:
 		return "AI should use more than one kind of head movement"
-	if int(r["blocks"]) < 3:
-		return "AI should block some strikes"
+	if blocks < 9:
+		return "AI should block some strikes (%d over 3 fights)" % blocks
 	return ""
 
 
@@ -1422,7 +1483,7 @@ static func test_knocked_into_cage_bounces() -> String:
 	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
 	# Put P2 with his back to the fence and teep him into it.
 	sim.fighter(1).pos_y = -(limit - 60)
-	sim.fighter(0).pos_y = -(limit - 60) + 1200
+	sim.fighter(0).pos_y = -(limit - 60) + 1050
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.TEEP_CHORD}, {})
 	if find(ev, "hit").is_empty():
 		return "teep should land"

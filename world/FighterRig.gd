@@ -58,6 +58,13 @@ const AIM_END: float = 2.5          # ...and let go of it during the recovery
 const HEAD_RADIUS: float = 0.105
 const RIBS_RADIUS: float = 0.13
 const GLOVE_RADIUS: float = 0.085
+const THIGH_RADIUS: float = 0.08
+const SHIN_RADIUS: float = 0.062
+const KICK_AIM_START: float = 0.45
+const KICK_AIM_FULL: float = 0.9
+const KICK_AIM_OVERLAP: float = 0.05 # a kick sinks in a little further than a punch
+const KICK_OMEGA: float = 48.0      # how tightly the kicking foot follows its path (was 34: landed late)
+const SHIN_CONTACT_FROM_FOOT: float = 0.14 # round kicks land with the lower shin, this far up from the foot
 const AIM_OVERLAP: float = 0.02     # sink in a touch on contact
 const AIM_CROSS_MAX: float = 0.5    # how far past the centre line an aimed punch may finish
 const POLE_OMEGA: float = 28.0       # how fast elbows / knees turn to a new direction
@@ -82,6 +89,7 @@ var reduced_motion: bool = false
 ## punch that visibly touches (set by the arena).
 var opponent: Node3D = null
 var _aim_w: Dictionary = {}
+var _kick_hip_w: float = 0.0
 
 var weight_class: int = 1
 const WEIGHT_SCALE: Array[Vector3] = [Vector3(0.94, 0.97, 0.94), Vector3.ONE, Vector3(1.13, 1.03, 1.13)]
@@ -487,6 +495,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var lead_knee: Vector3 = Vector3(-0.3, 0, -1)
 	var rear_knee: Vector3 = Vector3(0.3, 0, -1)
 	var kick_foot: Dictionary = {} # side -> body-space foot override while kicking
+	_kick_hip_w = 0.0
 	var rot: Vector3 = Vector3.ZERO
 	var off: Vector3 = Vector3.ZERO
 	var striking: bool = false
@@ -515,6 +524,18 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			var keys: Array = StrikePoses.track(id, side + "_foot")
 			if not keys.is_empty():
 				kick_foot[side] = StrikePoses.sample(keys, sc, FOOT_LEAD if side == "lead" else FOOT_REAR, reach_z)
+		# Kicks land on the real target too: the shin onto the thigh / ribs / head, the teep's sole
+		# onto the stomach (as far as the leg reaches).
+		if MoveDB.is_kick(id):
+			# The kicking hip rides on the pelvis as it turns over and lifts (that's where a
+			# kick's reach comes from).
+			_kick_hip_w = smoothstep(0.0, 0.6, sc) * (1.0 - smoothstep(2.0, 3.0, sc))
+		if opponent != null and MoveDB.is_kick(id) and id != MoveDB.REAR_KNEE:
+			var side_k: String = "lead" if int(m["limb"]) == MoveDB.LIMB_LEAD_LEG else "rear"
+			if kick_foot.has(side_k):
+				var w_k: float = _aim_weight(sc, true)
+				if w_k > 0.0:
+					kick_foot[side_k] = (kick_foot[side_k] as Vector3).lerp(_kick_aim(id, side_k, m), w_k)
 		rot += StrikePoses.sample(StrikePoses.track(id, "rot"), sb, Vector3.ZERO, reach_z)
 		off += StrikePoses.sample(StrikePoses.track(id, "off"), sb, Vector3.ZERO, reach_z)
 		lead_elbow = StrikePoses.pole(id, "lead_elbow", lead_elbow)
@@ -665,12 +686,17 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_update_feet(delta, kick_foot, down or getting_up)
 	for side: String in ["lead", "rear"]:
 		var hip: Vector3 = (HIP_LEAD if side == "lead" else HIP_REAR) + hip_drop
+		if kick_foot.has(side) and _kick_hip_w > 0.0:
+			var base: Vector3 = HIP_LEAD if side == "lead" else HIP_REAR
+			var on_pelvis: Vector3 = Vector3(0, HIP_Y, 0) + off \
+				+ Basis.from_euler(rot) * (base - Vector3(0, HIP_Y, 0))
+			hip = hip.lerp(on_pelvis, _kick_hip_w)
 		var foot_local: Vector3
 		if kick_foot.has(side):
 			if not _kick.has(side):
 				_kick[side] = _body.to_local(_foot_world(side)) # start from the planted foot
 				_kick_v[side] = Vector3.ZERO
-			_follow(_kick, _kick_v, side, kick_foot[side], 34.0, delta)
+			_follow(_kick, _kick_v, side, kick_foot[side], KICK_OMEGA, delta)
 			foot_local = _kick[side]
 		elif down or getting_up:
 			foot_local = FOOT_LEAD if side == "lead" else FOOT_REAR
@@ -688,6 +714,44 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_place_leg(side, hip, foot_local, lead_knee if side == "lead" else rear_knee, true)
 
 
+## How much a strike is pulled onto its target at strike-clock `sc`: from the end of the wind-up
+## through the active frames, let go during the recovery.
+static func _aim_weight(sc: float, kick: bool = false) -> float:
+	# A leg is heavier and slower to redirect: kicks start homing in earlier so the foot is
+	# there on the first active frame.
+	var start: float = KICK_AIM_START if kick else AIM_START
+	var full: float = KICK_AIM_FULL if kick else 1.0
+	return smoothstep(start, full, sc) * (1.0 - smoothstep(2.0, AIM_END, sc))
+
+
+## The opponent's point a strike to `zone` lands on (world space) and that target's radius.
+func _target_point(zone: int) -> Array:
+	var parts: Dictionary = opponent.get("_parts")
+	if zone == MoveDB.ZONE_HEAD:
+		return [(parts["head"] as Node3D).global_position, HEAD_RADIUS]
+	if zone == MoveDB.ZONE_BODY:
+		var chest: Node3D = parts["chest"]
+		return [chest.global_position - chest.global_transform.basis.y.normalized() * 0.1, RIBS_RADIUS]
+	var thigh: Node3D = parts["lead_thigh"]
+	return [thigh.global_position, THIGH_RADIUS]
+
+
+## Where the kicking foot should be (body space) for the kick to land on its target: round kicks
+## put the lower shin on it (the foot carries on a little past, across the body), the teep puts
+## the sole on it.
+func _kick_aim(id: int, side: String, m: Dictionary) -> Vector3:
+	var tp: Array = _target_point(int(m["zone"]))
+	var t: Vector3 = _body.global_transform.affine_inverse() * (tp[0] as Vector3)
+	var hip: Vector3 = HIP_LEAD if side == "lead" else HIP_REAR
+	var dir: Vector3 = (t - hip).normalized()
+	var contact: Vector3 = t - dir * (float(tp[1]) + SHIN_RADIUS - KICK_AIM_OVERLAP)
+	if id == MoveDB.TEEP:
+		return contact
+	# Round kicks sweep across: rear leg toward the lead side (-x), lead leg the other way.
+	var sweep: Vector3 = Vector3(-1, 0, 0) if side == "rear" else Vector3(1, 0, 0)
+	return contact + sweep * SHIN_CONTACT_FROM_FOOT
+
+
 ## Where the punching glove should be to touch the opponent this frame (pivot space), and how
 ## much to blend toward it. Empty when there's nothing to aim at.
 func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Dictionary:
@@ -700,20 +764,12 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	if f.move_windup_pm != 1000 and f.move_frame < int(m["windup"]):
 		fm = minf(wu, maxf(0.0, float(f.move_ticks) - 1.0 + alpha) * 1000.0 / float(f.move_windup_pm))
 	var sc: float = StrikePoses.clock(fm, wu, float(m["active"]), float(m["recovery"]))
-	var w: float = smoothstep(AIM_START, 1.0, sc) * (1.0 - smoothstep(2.0, AIM_END, sc))
+	var w: float = _aim_weight(sc)
 	if w <= 0.0:
 		return {}
-	var opp: Node3D = opponent
-	var target: Vector3
-	var radius: float
-	if int(m["zone"]) == MoveDB.ZONE_HEAD:
-		var head: Node3D = opp.get("_parts")["head"]
-		target = head.global_position
-		radius = HEAD_RADIUS
-	else:
-		var chest: Node3D = opp.get("_parts")["chest"]
-		target = chest.global_position - chest.global_transform.basis.y.normalized() * 0.1
-		radius = RIBS_RADIUS
+	var tp: Array = _target_point(int(m["zone"]))
+	var target: Vector3 = tp[0]
+	var radius: float = tp[1]
 	# This frame's torso placement (the pivot node itself is only updated further down).
 	var piv: Transform3D = _body.global_transform * Transform3D(Basis.from_euler(rot), Vector3(0, HIP_Y, 0) + off)
 	var t_local: Vector3 = piv.affine_inverse() * target

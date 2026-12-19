@@ -128,6 +128,14 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		_start_move(i, f.buffered_move, events, false)
 
 
+## How tired a fighter is: 0 at or above the fatigue line (30% of his tank), 1000 when empty.
+static func _fatigue_pm(f: FighterState) -> int:
+	var line: int = f.max_stamina * Cfg.FATIGUE_LINE_PERMILLE / 1000
+	if line <= 0 or f.stamina >= line:
+		return 0
+	return (line - f.stamina) * 1000 / line
+
+
 static func _punch_into_kick(prev: int, next: int) -> bool:
 	return prev != MoveDB.NONE and not MoveDB.is_kick(prev) and MoveDB.is_kick(next)
 
@@ -154,6 +162,9 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 		f.move_windup_pm = Cfg.PUNCH_KICK_WINDUP_PERMILLE[f.move_flow]
 	if was_gassed:
 		f.move_windup_pm = f.move_windup_pm * Cfg.GASSED_WINDUP_PERMILLE / 1000
+	else:
+		# Tired (not yet empty): strikes come out a little slower the lower the tank.
+		f.move_windup_pm = f.move_windup_pm * (1000 + _fatigue_pm(f) * Cfg.FATIGUE_WINDUP_PERMILLE / 1000) / 1000
 	if chained:
 		f.chain_len += 1
 	else:
@@ -549,7 +560,10 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	_push(a, d, push)
 
 	if kind == "blocked":
-		var chip: int = dmg * Cfg.BLOCK_CHIP_PERMILLE / 1000
+		# A tired blocker lets more through, and absorbing the shot costs him stamina.
+		var tired_pm: int = _fatigue_pm(d)
+		var chip: int = dmg * (Cfg.BLOCK_CHIP_PERMILLE + tired_pm * Cfg.FATIGUE_BLOCK_CHIP_PERMILLE / 1000) / 1000
+		_spend_stamina(d, int(m["stamina_cost"]) * Cfg.BLOCK_STAMINA_PERMILLE / 1000)
 		_damage_zone(d, zone, chip)
 		if chip > 0:
 			d.regen_delay = maxi(d.regen_delay, Cfg.HP_REGEN_DELAY_FRAMES / 2) # chip heals sooner
@@ -557,7 +571,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		a.damage_dealt += chip
 		state.add_stat(a_idx, Scoring.DAMAGE, chip)
 		state.add_stat(a_idx, Scoring.BLOCKED)
-		d.guard -= int(m["guard_damage"])
+		d.guard -= int(m["guard_damage"]) * (1000 + tired_pm * Cfg.FATIGUE_GUARD_DAMAGE_PERMILLE / 1000) / 1000
 		d.guard_delay = Cfg.GUARD_REGEN_DELAY_FRAMES
 		d.blockstun = int(m["block_stun"])
 		events.append({"type": "blocked", "attacker": a_idx, "defender": d_idx,
@@ -841,7 +855,9 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		if not acting:
 			f.stamina_delay -= 1 # the pause starts once the strike/slip is over
 	elif not acting and f.is_ko == 0:
-		var regen: int = Cfg.STAMINA_REGEN_BLOCKING if f.blocking != 0 else Cfg.STAMINA_REGEN
+		var moving: bool = f.vel_fwd != 0 or f.vel_side != 0
+		var regen: int = Cfg.STAMINA_REGEN_BLOCKING if f.blocking != 0 else (
+			Cfg.STAMINA_REGEN_MOVING if moving else Cfg.STAMINA_REGEN)
 		regen = maxi(1, regen * CombatMath.body_regen_factor(f.hp_body) / 1000)
 		f.stamina = mini(f.max_stamina, f.stamina + regen)
 

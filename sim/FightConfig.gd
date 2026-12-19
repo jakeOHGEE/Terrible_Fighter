@@ -10,7 +10,7 @@ extends RefCounted
 const TICK_RATE: int = 60
 
 # Space (mm). Sim is a flat 2D floor seen from above: sim x = world x, sim y = world z.
-const RING_RADIUS_MM: int = 4600
+const RING_RADIUS_MM: int = 3800  # 25 ft cage (was 4600, a 30 ft one)
 const FIGHTER_RADIUS_MM: int = 350
 const MIN_SEPARATION_MM: int = 650
 const START_DISTANCE_MM: int = 2400
@@ -58,8 +58,16 @@ const MAX_HP_LEGS: int = 1000
 const MAX_STAMINA: int = 10000
 const MIN_MAX_STAMINA: int = 4000 # body work can't drain the tank below this
 const MAX_GUARD: int = 1000
-const STAMINA_REGEN: int = 45         # per frame: empty to full in under 4 s of resting
-const STAMINA_REGEN_BLOCKING: int = 15
+const STAMINA_REGEN: int = 30         # per frame standing still: empty to full in ~5.5 s
+const STAMINA_REGEN_MOVING: int = 22  # footwork costs a little: ~7.5 s while moving
+const STAMINA_REGEN_BLOCKING: int = 12
+# Absorbing a blocked shot costs the blocker this share of the strike's stamina cost.
+const BLOCK_STAMINA_PERMILLE: int = 300
+# Fatigue (below FATIGUE_LINE of the tank, growing to the full amount at empty):
+const FATIGUE_LINE_PERMILLE: int = 300
+const FATIGUE_WINDUP_PERMILLE: int = 200     # strikes wind up up to 20% slower
+const FATIGUE_BLOCK_CHIP_PERMILLE: int = 150 # blocks let up to 15% more damage through
+const FATIGUE_GUARD_DAMAGE_PERMILLE: int = 500 # and the guard meter takes up to 50% more
 const STAMINA_DELAY_AFTER_ACTION: int = 6     # 0.1 s pause in recovery after any strike or slip
 const STAMINA_DELAY_EXHAUSTED: int = 60       # 1 s pause in recovery when the tank hits empty
 const EXHAUSTED_FRAMES: int = 90              # 1.5 s "gassed" after the tank empties

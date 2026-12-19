@@ -144,7 +144,8 @@ const MOVES: Dictionary = {
 		"lead_foot": [
 			{"s": 0.45, "p": Vector3(-0.12, 0.65, -0.35), "ease": "out"},
 			{"s": 1.0, "p": Vector3(-0.08, 0.95, 0.05), "z": 1.0, "ease": "out3"}],
-		"rot": [{"s": 0.45, "p": Vector3(0.22, 0, 0)}, {"s": 1.0, "p": Vector3(0.22, 0, 0)}],
+		"rot": [{"s": 0.45, "p": Vector3(0.22, 0, 0)}, {"s": 1.0, "p": Vector3(0.26, 0, 0)}],
+		"off": [{"s": 1.0, "p": Vector3(0, 0.04, -0.12), "ease": "out3"}], # drive the hips through it
 		"poles": {"lead_knee": Vector3(0, 1, -0.6)},
 	},
 	MoveDB.REAR_LEG_KICK: {
@@ -186,7 +187,7 @@ const MOVES: Dictionary = {
 		"rear_hand": [{"s": 1.0, "p": Vector3(0.55, 0.3, 0.25), "ease": "snap"}],
 		"lead_hand": [{"s": 0.2, "p": Vector3(-0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.45, "p": Vector3(0, 0.15, 0)}, {"s": 1.0, "p": Vector3(0, 0.95, 0.5), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(-0.1, 0.11, 0), "ease": "snap"}],
+		"off": [{"s": 1.0, "p": Vector3(-0.12, 0.2, -0.06), "ease": "snap"}], # up on the toes, hips forward
 		"poles": {"rear_knee": Vector3(0.6, 0.6, -1)},
 	},
 	# ---- lead (left) leg kicks: mirror images of the rear-leg ones, thrown off the front foot.
@@ -227,7 +228,7 @@ const MOVES: Dictionary = {
 		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
 		"rear_hand": [{"s": 0.2, "p": Vector3(0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.45, "p": Vector3(0, -0.12, 0)}, {"s": 1.0, "p": Vector3(0, -0.85, -0.42), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(0.09, 0.1, 0), "ease": "snap"}],
+		"off": [{"s": 1.0, "p": Vector3(0.11, 0.2, -0.06), "ease": "snap"}], # up on the toes, hips forward
 		"poles": {"lead_knee": Vector3(-0.6, 0.6, -1)},
 	},
 	MoveDB.REAR_KNEE: {
