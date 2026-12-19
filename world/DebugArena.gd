@@ -20,6 +20,7 @@ const ButtonGlyph := preload("res://world/ButtonGlyph.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
+const FightAudio := preload("res://world/FightAudio.gd")
 ## Put the cage in the temporary gym (false: the old dark, empty arena around it).
 const USE_GYM: bool = true
 
@@ -28,7 +29,7 @@ const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
 ## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
-const GAME_VERSION: String = "v0.2.14"
+const GAME_VERSION: String = "v0.2.21"
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -66,6 +67,11 @@ var _prev_debug_buttons: int = 0
 var _hud_layer: CanvasLayer
 var _summary: Control
 var _input_dev: InputDevice
+var _audio: FightAudio
+var _fov_kick: float = 0.0 # degrees the camera zooms in on a power shot (decays fast)
+var _prev_mute_key: bool = false
+var _prev_hide_key: bool = false
+var ui_hidden: bool = false # "hide all": every on-screen element except the end-of-fight summary
 # Controller ownership. P1 = every pad that woke up together on the first press (a pad that
 # Windows/Steam lists twice still counts as one player). P2 is the AI until a DIFFERENT pad
 # presses Start, so an extra or virtual device can never switch the AI off by itself.
@@ -83,6 +89,9 @@ func _ready() -> void:
 	add_child(_input_dev)
 	_input_dev.kind = InputDevice.initial_kind()
 	_input_dev.changed.connect(_on_device_changed)
+	_audio = FightAudio.new()
+	_audio.name = "FightAudio"
+	add_child(_audio)
 	_build_environment()
 	_build_physics_world()
 	for i: int in 2:
@@ -237,15 +246,16 @@ func _p1_pad_button(btn: int) -> bool:
 
 func _handle_debug_buttons() -> void:
 	_update_devices()
-	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause
+	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause. Pad: Start pauses, Share / View (the
+	# "Back" button) restarts, D-pad left = dummy mode, D-pad up = hide all UI.
 	var b: int = 0
-	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_START):
+	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_BACK):
 		b |= 1
-	if Input.is_physical_key_pressed(KEY_TAB) or _p1_pad_button(JOY_BUTTON_BACK):
+	if Input.is_physical_key_pressed(KEY_TAB) or _p1_pad_button(JOY_BUTTON_DPAD_LEFT):
 		b |= 2
 	if Input.is_physical_key_pressed(KEY_C) or _p1_pad_button(JOY_BUTTON_RIGHT_STICK):
 		b |= 4
-	if Input.is_physical_key_pressed(KEY_P):
+	if Input.is_physical_key_pressed(KEY_P) or _p1_pad_button(JOY_BUTTON_START):
 		b |= 8
 	if Input.is_physical_key_pressed(KEY_H):
 		b |= 16
@@ -265,6 +275,15 @@ func _handle_debug_buttons() -> void:
 		broadcast_cam = not broadcast_cam
 	if pressed & 16:
 		_set_controls_open(not _controls_open)
+	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or _p1_pad_button(JOY_BUTTON_DPAD_UP)
+	if hide_key and not _prev_hide_key:
+		set_ui_hidden(not ui_hidden)
+	_prev_hide_key = hide_key
+	var mute_key: bool = Input.is_physical_key_pressed(KEY_N)
+	if mute_key and not _prev_mute_key and _audio != null:
+		_audio.set_muted(not _audio.muted)
+		_message("Sound " + ("OFF" if _audio.muted else "ON"), Color.WHITE)
+	_prev_mute_key = mute_key
 	if pressed & 32:
 		reduced_motion = not reduced_motion
 		_message("Reduced motion " + ("ON" if reduced_motion else "OFF"), Color.WHITE)
@@ -274,9 +293,13 @@ func _handle_debug_buttons() -> void:
 	if pressed & 8:
 		paused = not paused
 		_message("PAUSED" if paused else "", Color.WHITE)
+		if ui_hidden:
+			_message_label.visible = paused # pausing always says so, even with the UI hidden
 
 
 func _on_event(e: Dictionary) -> void:
+	if _audio != null:
+		_audio.on_event(e, e.has("move") and int(e["move"]) >= 0 and MoveDB.is_kick(int(e["move"])))
 	match String(e["type"]):
 		"checked":
 			_rigs[int(e["attacker"])].on_hit(MoveDB.ZONE_LEGS, int(e.get("damage", 0)) * 6, int(e["move"]), false, false)
@@ -286,7 +309,17 @@ func _on_event(e: Dictionary) -> void:
 			_message("CAUGHT THE KICK", Color(1, 0.7, 0.2), 50)
 		"kd_recover":
 			if sim.state.winner == -1 and sim.state.break_frames_left == 0:
-				_message("BACK UP  +%d HEALTH" % int(e.get("recovered", 0)), Color(0.6, 1.0, 0.6), 60)
+				_message("BACK UP  +%d HEALTH\nBack to your corners" % int(e.get("recovered", 0)),
+					Color(0.6, 1.0, 0.6), 90)
+		"feint":
+			if int(e["fighter"]) == 0:
+				_message("FEINT", Color(0.8, 0.8, 0.85), 20)
+		"slipped_down":
+			_message("SWEPT OFF HIS FEET\nSlip - not a knockdown", Color(1, 0.8, 0.4), 75)
+			_drop(int(e["fighter"]))
+		"fight_resumed":
+			if sim.state.winner == -1:
+				_message("FIGHT!", Color(1, 0.85, 0.3), 45)
 		"strike_start":
 			if bool(e.get("too_close", false)):
 				_message("TOO CLOSE FOR A HEAD KICK - BODY KICK", Color(0.9, 0.9, 0.9), 50)
@@ -297,7 +330,11 @@ func _on_event(e: Dictionary) -> void:
 			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false)
 			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
 				int(e.get("momentum", 0)))
-			_kick_camera(d, 0.6 + float(e["damage"]) / 90.0 + (0.5 if bool(e["counter"]) else 0.0))
+			# Light shots nudge the camera a little; power shots and counters punch it in.
+			var power: bool = float(e["damage"]) >= 90.0 or bool(e["counter"])
+			_kick_camera(d, (0.45 if power else 0.25) + float(e["damage"]) / 140.0)
+			if power:
+				_fov_kick = maxf(_fov_kick, clampf(float(e["damage"]) / 40.0, 2.0, 4.5) * (0.3 if reduced_motion else 1.0))
 			_last_defender = d
 			if bool(e.get("punish", false)):
 				var into: String = "DUCKED INTO IT" if int(e["evade"]) == FightInput.EVADE_DUCK \
@@ -360,6 +397,11 @@ func _on_event(e: Dictionary) -> void:
 			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
 		"tko":
 			_message("TKO!", Color(1, 0.2, 0.2))
+			# The third knockdown ends it: make sure he falls even if that one was a flash
+			# knockdown (a knee), which doesn't start the ragdoll on its own.
+			if not _rigs[int(e["fighter"])].is_ragdolled():
+				_kick_camera(int(e["fighter"]), 2.2)
+				_drop(int(e["fighter"]))
 		"round_scored":
 			if sim.state.winner == -1:
 				var parts: Array[String] = []
@@ -565,6 +607,9 @@ func _update_camera(delta: float) -> void:
 		_cam_kick += _cam_kick_v * h
 	_camera.look_at(look + _cam_kick * 0.6, Vector3.UP)
 	_camera.position += _cam_kick * 0.4
+	# Camera punch: a quick zoom-in on power shots, gone in ~0.2 s.
+	_fov_kick *= exp(-delta * 11.0)
+	_camera.fov = 55.0 - _fov_kick
 
 
 ## Knock the camera along the hit direction (attacker -> defender), sized by the hit.
@@ -728,6 +773,8 @@ const CONTROLS: Array = [
 		["RT + LT", "Space + E", "Low guard (body, legs)"],
 		["RT + LT (tap)", "Space + E (tap)", "Check a leg kick (tap as it lands)"],
 		["Guard as it lands", "Guard as it lands", "Catch a body kick / teep, then punch"],
+		["RT mid-combo", "Space mid-combo", "Cancel the queued strikes"],
+		["RT early in a strike", "Space early in a strike", "Feint (pull it back)"],
 		["RS flick L / R", "Left / Right", "Slip left / right"],
 		["RS flick down", "Down", "Duck"],
 		["Hold the flick", "Hold the arrow", "Stay slipped (costs stamina)"],
@@ -765,13 +812,16 @@ const CONTROLS: Array = [
 		["Y, Y", "I, I", "Same rear hand: slow"],
 	]],
 	["SYSTEM", [
-		["Start", "R", "Restart"],
-		["Back", "Tab", "Dummy mode"],
+		["Start", "P", "Pause"],
+		["Back", "R", "Restart"],
+		["D-pad left", "Tab", "Dummy mode"],
+		["D-pad up", "U", "Hide all on-screen text (again to show)"],
 		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
 		["RS click", "C", "Camera"],
-		["-", "P / H", "Pause / hide panel"],
+		["-", "H", "Hide this panel"],
 		["-", "1 - 5", "AI level"],
 		["-", "M", "Reduced motion"],
+		["-", "N", "Sound on / off"],
 	]],
 ]
 
@@ -975,7 +1025,7 @@ func _on_device_changed(device_kind: int) -> void:
 
 
 func _rematch_text() -> String:
-	return "R" if _scheme == SCHEME_KEYS else "Start"
+	return "R" if _scheme == SCHEME_KEYS else "Back"
 
 
 const PAD_BUTTON_WORDS: Array[String] = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Start",
@@ -1074,7 +1124,8 @@ func _update_hud() -> void:
 			sim.state.break_frames_left / Cfg.TICK_RATE + 1]
 	else:
 		var secs: int = (sim.state.round_frames_left + Cfg.TICK_RATE - 1) / Cfg.TICK_RATE
-		_clock_label.text = "R%d   %d:%02d" % [sim.state.round, secs / 60, secs % 60]
+		_clock_label.text = "R%d   %d:%02d%s" % [sim.state.round, secs / 60, secs % 60,
+			"   CLOCK STOPPED" if sim.state.kd_reset > 0 and sim.state.winner == -1 else ""]
 	for i: int in 2:
 		var f: FighterState = sim.fighter(i)
 		var bars: Dictionary = _bars[i]
@@ -1121,6 +1172,8 @@ func _state_text(f: FighterState) -> String:
 		return "OUT"
 	if f.kd_timer > 0:
 		return "DOWN (%d)" % (f.kd_timer / Cfg.TICK_RATE + 1)
+	if f.slip_timer > 0:
+		return "SLIPPED"
 	if f.hitstun > 0:
 		return "HURT"
 	if f.kd_protect > 0:
@@ -1180,12 +1233,29 @@ func _make_bar(fill_col: Color, bg_col: Color) -> ProgressBar:
 
 
 ## Floating "-110 LEGS" number over the fighter who got hit.
+## Hide all: every on-screen element (both HUD panels, clock, callouts, damage numbers, controls
+## panel, version) - for a clean view or screenshots. The end-of-fight summary stays, since the
+## rematch prompt is on it. Same button again brings everything back.
+func set_ui_hidden(h: bool) -> void:
+	ui_hidden = h
+	if _hud_layer == null:
+		return
+	for c: Node in _hud_layer.get_children():
+		if c is CanvasItem and c != _summary:
+			(c as CanvasItem).visible = not h
+	for n: Node in get_children():
+		if n is Label3D and n.has_meta("popup"):
+			(n as Label3D).visible = not h
+
+
 func _damage_popup(fighter_idx: int, amount: int, zone: int, blocked: bool, counter: bool,
 		momentum: int = 0) -> void:
 	var f: FighterState = sim.fighter(fighter_idx)
 	var heights: Array[float] = [1.9, 1.35, 0.6]
 	var names: Array[String] = ["HEAD", "BODY", "LEGS"]
 	var lab: Label3D = Label3D.new()
+	lab.set_meta("popup", true)
+	lab.visible = not ui_hidden
 	lab.text = ("BLOCKED -%d" % amount) if blocked else ("-%d %s" % [amount, names[zone]])
 	if not blocked and absi(momentum) >= 50:
 		lab.text += "  %s%d%% momentum" % ["+" if momentum > 0 else "", momentum / 10]

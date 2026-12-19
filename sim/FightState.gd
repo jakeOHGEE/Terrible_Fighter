@@ -21,6 +21,8 @@ var round: int = 1
 var round_frames_left: int = Cfg.ROUND_FRAMES
 var break_frames_left: int = 0  # > 0 while fighters are in their corners between rounds
 var hitstop: int = 0            # frames left of impact freeze
+var kd_reset: int = 0           # > 0 after a knockdown until both are back in their corners (clock stopped)
+var kd_reset_ready: int = 0     # frames both have stood at their corner marks
 var rng_state: int = 1
 var winner: int = -1        # -1 fighting, 0 = P1, 1 = P2, 2 = draw
 var result: int = RESULT_NONE
@@ -37,6 +39,8 @@ func setup(seed_value: int) -> void:
 	round_frames_left = Cfg.ROUND_FRAMES
 	break_frames_left = 0
 	hitstop = 0
+	kd_reset = 0
+	kd_reset_ready = 0
 	rng_state = SimRng.next(seed_value)
 	winner = -1
 	result = RESULT_NONE
@@ -60,6 +64,11 @@ func place_fighters() -> void:
 	fighters[1].pos_y = -half
 
 
+## Where fighter i stands for a reset after a knockdown (its own side of the cage).
+static func corner_mark(i: int) -> Array[int]:
+	return [0, Cfg.CORNER_RESET_MM if i == 0 else -Cfg.CORNER_RESET_MM]
+
+
 func duplicate_state() -> Object:
 	var c: Object = get_script().new()
 	c.copy_from(self)
@@ -72,6 +81,8 @@ func copy_from(o: Object) -> void:
 	round_frames_left = o.round_frames_left
 	break_frames_left = o.break_frames_left
 	hitstop = o.hitstop
+	kd_reset = o.kd_reset
+	kd_reset_ready = o.kd_reset_ready
 	rng_state = o.rng_state
 	winner = o.winner
 	result = o.result
@@ -92,7 +103,8 @@ func roll_permille() -> int:
 ## 32-bit checksum of everything. Two machines with equal checksums have identical fights.
 func checksum() -> int:
 	var h: int = 2166136261
-	for v: int in [frame, round, round_frames_left, break_frames_left, hitstop, rng_state, winner, result]:
+	for v: int in [frame, round, round_frames_left, break_frames_left, hitstop, rng_state, winner, result,
+			kd_reset, kd_reset_ready]:
 		h = SimRng.hash_int(h, v)
 	for f: Object in fighters:
 		for v: int in f.to_ints():

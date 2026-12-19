@@ -211,6 +211,7 @@ static func is_kick(id: int) -> bool:
 ##   opposite hands                     -> natural   (jab-cross, cross-hook, hook-cross)
 ##   hand -> leg on the other side      -> natural   (hook/jab -> rear leg kick, cross -> teep)
 ##   jab -> lead hook / lead uppercut    -> natural   (the classic double-up)
+##   jab <-> body jab                   -> natural   (level change)
 ##   lead hand again                    -> ok        (double jab, hook-jab)
 ##   hand -> leg on the same side       -> ok
 ##   leg -> anything but a leg          -> ok        (the kicking leg has to land first)
@@ -227,6 +228,9 @@ static func flow(prev: int, next: int) -> int:
 	if a == b:
 		# The jab sets up the lead hook / lead uppercut: the classic double-up flows.
 		if prev == JAB and (next == LEAD_HOOK or next == LEAD_UPPERCUT):
+			return FLOW_NATURAL
+		# Level change with the lead hand: jab to the body, jab to the head (and back).
+		if (prev == JAB and next == BODY_JAB) or (prev == BODY_JAB and next == JAB):
 			return FLOW_NATURAL
 		return FLOW_OK if a == LIMB_LEAD_HAND else FLOW_AWKWARD
 	if b_leg:

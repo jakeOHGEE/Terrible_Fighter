@@ -68,6 +68,8 @@ const FATIGUE_LINE_PERMILLE: int = 300
 const FATIGUE_WINDUP_PERMILLE: int = 200     # strikes wind up up to 20% slower
 const FATIGUE_BLOCK_CHIP_PERMILLE: int = 150 # blocks let up to 15% more damage through
 const FATIGUE_GUARD_DAMAGE_PERMILLE: int = 500 # and the guard meter takes up to 50% more
+const FATIGUE_EVADE_FRAMES: int = 3      # an empty-tank slip / duck clears punches 3 frames less (of 10)
+const FATIGUE_MOVE_PERMILLE: int = 120   # an empty tank walks up to 12% slower (before the gassed cut)
 const STAMINA_DELAY_AFTER_ACTION: int = 6     # 0.1 s pause in recovery after any strike or slip
 const STAMINA_DELAY_EXHAUSTED: int = 60       # 1 s pause in recovery when the tank hits empty
 const EXHAUSTED_FRAMES: int = 90              # 1.5 s "gassed" after the tank empties
@@ -128,6 +130,14 @@ const CHAIN_CANCEL_ON_CONNECT: Array[int] = [2, 6, -1]  # recovery frames before
 const CHAIN_CANCEL_ON_WHIFF: Array[int] = [8, -1, -1]   # whiffs: only natural follow-ups, and later
 const CHAIN_KICK_EXTRA_FRAMES: int = 3      # after a kick the leg has to land before cutting in
 const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
+# Feints: pressing the guard early in a strike's wind-up pulls it back (and the guard always
+# clears the strike queue). Not a free escape: the hands/leg need time to come back.
+const FEINT_WINDOW_PERMILLE: int = 650      # only in the first 65% of the wind-up
+const FEINT_GUARD_FRAMES: int = 6           # no guard for this long after pulling it back
+const FEINT_LOCK_HAND_FRAMES: int = 10      # no new strike for this long after a punch feint
+const FEINT_LOCK_KICK_FRAMES: int = 16      # ...or a kick feint (the leg has to come down)
+const FEINT_REFUND_PERMILLE: int = 400      # gets this share of the strike's stamina back...
+const FEINT_SPAM_FRAMES: int = 60           # ...unless he already feinted in the last second
 # Punch -> kick: [natural, ok, awkward(unused)]. Rolls in sooner and winds up quicker than other
 # chains, because the punch has already started the hips turning.
 const PUNCH_KICK_CANCEL_ON_CONNECT: Array[int] = [0, 3, -1]
@@ -210,6 +220,20 @@ const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count tha
 # Neutral corner: during the count the standing fighter walks away to the far side.
 const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
 const NEUTRAL_WALK_MM: int = 30          # per frame
+# After a knockdown the clock stops; once the downed fighter is up both walk back to their own
+# corners (no strikes), stand there a moment, and the round goes on from there.
+# Leg-kick slips: a leg kick can sweep a fighter who is on one leg or moving. A slip is not a
+# knockdown (no count, no clock stop, no knockdown rules): down briefly, then straight back up.
+const SLIP_FRAMES: int = 150                # on the canvas + getting up (2.5 s)
+const SLIP_ONE_LEG_PERMILLE: int = 250      # chance when caught on one leg (kicking, checking, held)
+const SLIP_MOVING_PERMILLE: int = 40        # chance when just moving...
+const SLIP_MOMENTUM_PERMILLE: int = 200     # ...plus up to this much at full walking speed
+const SLIP_LEG_DAMAGE_PERMILLE: int = 300   # plus up to this much as the legs are chopped down
+const SLIP_MAX_PERMILLE: int = 650
+const CORNER_RESET_MM: int = 2000        # each corner mark is this far from the centre
+const CORNER_ARRIVE_MM: int = 60         # close enough to the mark
+const CORNER_READY_FRAMES: int = 45      # both standing at their marks this long -> fight on
+const CORNER_RESET_MAX_FRAMES: int = 600 # safety: never stall the fight more than 10 s
 # Between rounds the corner patches up some of the lasting damage.
 const BREAK_CAP_RECOVER_PERMILLE: int = 400       # of the permanently lost health
 const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina

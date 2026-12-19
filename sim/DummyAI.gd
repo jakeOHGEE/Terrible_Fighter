@@ -24,6 +24,8 @@ const CombatMath := preload("res://sim/CombatMath.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 
 const MODE_IDLE: int = 0   # stands still: free target practice
+const STRIKE_BITS: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD | FightInput.KICK_REAR
+	| FightInput.MOD_HOOK | FightInput.MOD_BODY | FightInput.MOD_CLOSE)
 const MODE_BLOCK: int = 1  # holds the guard: test guard breaks and stamina
 const MODE_SPAR: int = 2   # fights back and adapts to you
 const MODE_COUNT: int = 3
@@ -44,17 +46,18 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # guard: how often it keeps a high guard when tired, hurt or backing off (per mille of the time)
 # shell: how often it covers up between your strikes when you're throwing a lot
 # check: % of leg kicks it sees in time and checks; catch: % of body kicks / teeps it tries to catch
+# feint: per mille of combos it opens with a feint (pulls the first strike back, then throws it)
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 7, "defense": 400, "wrong": 50, "punish": 350, "whiff": 15,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0},
 	{"react": 9, "react_rand": 6, "defense": 600, "wrong": 44, "punish": 445, "whiff": 21,
-		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 100, "check": 12, "catch": 5},
+		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 100, "check": 12, "catch": 5, "feint": 0},
 	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 600, "whiff": 30,
-		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10},
+		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30},
 	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 750, "whiff": 40,
-		"counter": 55, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14},
+		"counter": 55, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60},
 	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 75,
-		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20},
+		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90},
 ]
 
 # Button shorthands for combos
@@ -129,6 +132,9 @@ var _strafe: int = 0
 var _strafe_timer: int = 0
 var _pref_range: int = 1100
 var _scheduled: Array = []       # [frame, buttons, hold_frames]
+var _feint_frame: int = -1       # frame to tap the guard and pull the opening strike back
+var _feinting_now: bool = false
+var _plan_fresh: bool = false    # the current combo hasn't thrown its first strike yet
 var _prev_out: int = 0
 
 # ---- opponent model
@@ -185,7 +191,14 @@ func think(st: Object, me: int, mode: int) -> int:
 		return 0
 	if mode == MODE_BLOCK:
 		return FightInput.BLOCK
+	_feinting_now = false
 	var out: int = _spar(st, me)
+	# The guard button pulls back a strike that's still winding up (a feint): never tap it
+	# by accident while throwing, only when the CPU means to feint.
+	var f: Object = st.fighters[me]
+	if (f.move_id != MoveDB.NONE and f.move_hit_done == 0 and not _feinting_now
+			and (_prev_out & FightInput.BLOCK) == 0):
+		out &= ~FightInput.BLOCK
 	# Strikes and evades trigger on press: release for a frame between repeated presses.
 	var edge_bits: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD
 		| FightInput.KICK_REAR | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK)
@@ -317,7 +330,7 @@ func _spar(st: Object, me: int) -> int:
 	var f: Object = st.fighters[me]
 	var o: Object = st.fighters[1 - me]
 	var frame: int = st.frame
-	if f.kd_timer > 0 or f.is_ko == 1 or st.break_frames_left > 0:
+	if f.kd_timer > 0 or f.is_ko == 1 or f.slip_timer > 0 or st.break_frames_left > 0 or st.kd_reset > 0:
 		_plan.clear()
 		_scheduled.clear()
 		return 0
@@ -325,7 +338,9 @@ func _spar(st: Object, me: int) -> int:
 	var tired: bool = f.stamina * 100 < f.max_stamina * 30 or f.is_gassed()
 	var hurt: bool = f.hp_head * 100 < Cfg.MAX_HP_HEAD * 35
 	var opp_weak: bool = (o.hp_head * 100 < Cfg.MAX_HP_HEAD * 40 or o.is_gassed()
-		or o.guard_broken > 0 or o.kd_timer > 0)
+		or o.guard_broken > 0 or o.kd_timer > 0
+		# Smarter fighters see the hands dropping and go after a tired opponent.
+		or (o.fatigue_pm() >= 500 and _lv("reads") >= 600))
 	_track_damage(f, o)
 	# Mood from how the exchanges are going (with a little hysteresis so it doesn't flicker).
 	var edge: int = _dmg_dealt - _dmg_taken
@@ -435,12 +450,25 @@ func _spar(st: Object, me: int) -> int:
 			# Out of reach (or the last shot knocked them back): step in before throwing, rather
 			# than punching air.
 			return out | FightInput.MOVE_FWD | (_strafe if _roll(3) == 0 else 0)
+		elif _feint_frame == frame and f.move_id != MoveDB.NONE:
+			# The feint: tap the guard early in the wind-up (the same strike is next in the plan).
+			_feint_frame = -1
+			_feinting_now = true
+			return (out & ~STRIKE_BITS) | FightInput.BLOCK
+		elif f.feint_lock > 0:
+			return out & ~(STRIKE_BITS | FightInput.BLOCK) # let go, then throw it for real
 		elif f.move_id == MoveDB.NONE or not MoveDB.is_committed(f.move_id, f.move_frame):
 			# Throwing: drop any scheduled guard first, or a held low guard's body modifier would
 			# turn a planned jab into a body jab.
 			out = (out & ~(FightInput.BLOCK | FightInput.MOD_BODY)) | _plan[0]
 			if f.move_id == MoveDB.NONE or f.move_connected == 1:
+				var thrown: int = _plan[0]
 				_plan.remove_at(0)
+				if _plan_fresh and f.move_id == MoveDB.NONE and _roll(1000) < _lv("feint"):
+					_plan.insert(0, thrown)
+					_feint_frame = frame + 2 + _roll(2)
+					_plan_timeout += 30
+				_plan_fresh = false
 				_plan_started = true
 				if not _plan.is_empty() and _roll(100) < _lv("drop"):
 					_plan.clear() # loses the thread of the combo
@@ -509,6 +537,7 @@ func _start_plan(buttons: Array, timeout: int) -> void:
 		_plan.append(b)
 	_plan_started = true
 	_plan_timeout = timeout
+	_plan_fresh = true
 
 
 func _react_to(move_id: int, frame: int, d: int, defensive: bool) -> void:

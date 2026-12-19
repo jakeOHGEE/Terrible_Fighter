@@ -68,6 +68,9 @@ var head_regen_delay: int = 0  # head health starts recovering when this reaches
 var guard_age: int = 999       # frames since the guard was last tapped up (checks / catches)
 var check_cd: int = 0          # frames until the next leg check can happen
 var caught_leg: int = 0        # frames left with the kicking leg held by the opponent
+var feint_lock: int = 0        # frames after a feint before he can strike again
+var since_feint: int = 999     # frames since the last feint (refund only for occasional ones)
+var slip_timer: int = 0        # frames left on the canvas after a leg kick swept him (not a knockdown)
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -97,7 +100,8 @@ func copy_from(o: Object) -> void:
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
-	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg
+	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; slip_timer = o.slip_timer
+	feint_lock = o.feint_lock; since_feint = o.since_feint
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
@@ -116,14 +120,14 @@ func to_ints() -> PackedInt64Array:
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
-		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg,
+		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint,
 	])
 
 
 ## Can act freely (walk, block, start strikes or head movement).
 func is_free() -> bool:
 	return (move_id == MoveDB.NONE and hitstun == 0 and blockstun == 0
-		and evade_type == 0 and kd_timer == 0 and is_ko == 0)
+		and evade_type == 0 and kd_timer == 0 and is_ko == 0 and slip_timer == 0)
 
 
 func weight() -> int:
@@ -135,6 +139,15 @@ func is_gassed() -> bool:
 	return exhausted > 0 or stamina == 0
 
 
+## How tired, 0 at FATIGUE_LINE_PERMILLE of the tank and above -> 1000 when empty.
+func fatigue_pm() -> int:
+	var line: int = max_stamina * Cfg.FATIGUE_LINE_PERMILLE / 1000
+	if line <= 0 or stamina >= line:
+		return 0
+	return (line - stamina) * 1000 / line
+
+
+## A tired slip / duck clears the punch for fewer frames (heavy head, late on the way out).
 func is_evading_now() -> bool:
 	return (evade_type != 0 and evade_frame >= Cfg.EVADE_ACTIVE_START
-		and evade_frame <= Cfg.EVADE_ACTIVE_END)
+		and evade_frame <= Cfg.EVADE_ACTIVE_END - fatigue_pm() * Cfg.FATIGUE_EVADE_FRAMES / 1000)

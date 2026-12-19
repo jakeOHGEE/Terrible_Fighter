@@ -811,6 +811,125 @@ static func test_moving_slows_stamina_recovery() -> String:
 	return ""
 
 
+static func test_tired_legs_and_slips() -> String:
+	# Footwork: the same 40 frames of walking cover less ground on a near-empty tank.
+	var fresh: FightSim = make_sim(3000)
+	var tired: FightSim = make_sim(3000)
+	var presses: Dictionary = {}
+	for k: int in range(1, 41):
+		presses[k] = FightInput.MOVE_LEFT
+	tired.fighter(0).stamina = tired.fighter(0).max_stamina / 20
+	var x0: int = fresh.fighter(0).pos_x
+	run(fresh, 40, presses, {})
+	run(tired, 40, presses, {})
+	var d_fresh: int = absi(fresh.fighter(0).pos_x - x0)
+	var d_tired: int = absi(tired.fighter(0).pos_x - x0)
+	if d_tired >= d_fresh or d_tired < d_fresh * 7 / 10:
+		return "tired footwork should be a bit slower, not crippled (%d vs %d mm)" % [d_tired, d_fresh]
+	# Head movement: a tired slip clears punches for fewer frames.
+	var f: FighterState = fresh.fighter(0)
+	f.evade_type = FightInput.EVADE_SLIP_LEFT
+	f.evade_frame = Cfg.EVADE_ACTIVE_END
+	if not f.is_evading_now():
+		return "a fresh slip should still be clear on its last active frame"
+	f.stamina = 0
+	if f.is_evading_now():
+		return "an empty-tank slip should leave its last active frames open"
+	f.evade_frame = Cfg.EVADE_ACTIVE_START + 2
+	if not f.is_evading_now():
+		return "an empty-tank slip should still clear the middle of the move"
+	return ""
+
+
+static func test_guard_cancels_the_queue() -> String:
+	# Jab, cross, hook queued fast; the guard while the jab is already out calls off the rest.
+	var sim: FightSim = make_sim(850)
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.LEAD, 3: FightInput.REAR,
+		5: FightInput.LEAD | FightInput.MOD_HOOK, 9: FightInput.BLOCK}, {})
+	var starts: int = 0
+	for e: Dictionary in ev:
+		if e["type"] == "strike_start":
+			starts += 1
+	if starts != 1:
+		return "only the jab should come out (%d strikes)" % starts
+	if find(ev, "feint").size() > 0:
+		return "a jab already past its feint window can't be pulled back"
+	# Without the guard all three come out.
+	var free: FightSim = make_sim(850)
+	ev = run(free, 80, {1: FightInput.LEAD, 3: FightInput.REAR, 5: FightInput.LEAD | FightInput.MOD_HOOK}, {})
+	starts = 0
+	for e: Dictionary in ev:
+		if e["type"] == "strike_start":
+			starts += 1
+	if starts != 3:
+		return "setup: the combo should normally come out whole (%d)" % starts
+	return ""
+
+
+static func test_feint_pulls_the_strike_back() -> String:
+	var sim: FightSim = make_sim(850)
+	var f: FighterState = sim.fighter(0)
+	var full: int = f.stamina
+	var ev: Array[Dictionary] = run(sim, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
+	if find(ev, "feint").is_empty() or f.move_id != MoveDB.NONE:
+		return "the guard early in the cross's wind-up should pull it back"
+	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
+	if full - f.stamina >= cost or full - f.stamina < cost / 2:
+		return "a feint should cost most of the strike's stamina, not all (%d of %d)" % [full - f.stamina, cost]
+	# Not a free escape: no guard straight away, no strike until the hands are back.
+	if f.blocking != 0:
+		return "no guard on the frame of the feint"
+	ev = run(sim, Cfg.FEINT_LOCK_HAND_FRAMES + 12, {2: FightInput.LEAD}, {})
+	if find(ev, "strike_start").is_empty():
+		return "a strike pressed during the feint recovery should come out once it ends"
+	if find(ev, "hit").is_empty():
+		return "the real jab after the feint should land"
+	if sim.state.stats[Scoring.stat_index(0, 1, Scoring.THROWN)] != 1:
+		return "a feint isn't a thrown strike (stats say %d)" % sim.state.stats[Scoring.stat_index(0, 1, Scoring.THROWN)]
+	return ""
+
+
+static func test_feint_limits() -> String:
+	# Late in the wind-up it's too late to pull it back: the cross still comes out.
+	var late: FightSim = make_sim(850)
+	var w: int = int(MoveDB.get_move(MoveDB.CROSS)["windup"])
+	var ev: Array[Dictionary] = run(late, 20, {1: FightInput.REAR, w: FightInput.BLOCK}, {})
+	if not find(ev, "feint").is_empty() or find(ev, "hit").is_empty():
+		return "a cross about to land can't be feinted"
+	# The guard comes back only after FEINT_GUARD_FRAMES.
+	var g: FightSim = make_sim(850)
+	run(g, 3, {1: FightInput.REAR}, {})
+	run(g, 2, {}, {}, FightInput.BLOCK)
+	if g.fighter(0).blocking != 0:
+		return "no guard right after a feint"
+	run(g, Cfg.FEINT_GUARD_FRAMES + 1, {}, {}, FightInput.BLOCK)
+	if g.fighter(0).blocking == 0:
+		return "the guard should come up a moment after the feint"
+	# Feint spam: the second feint inside a second gets no stamina back.
+	var sp: FightSim = make_sim(850)
+	var f: FighterState = sp.fighter(0)
+	run(sp, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
+	var s1: int = f.stamina
+	run(sp, Cfg.FEINT_LOCK_HAND_FRAMES + 2, {}, {})
+	var s2: int = f.stamina
+	run(sp, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
+	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
+	if s2 - f.stamina < cost - 5:
+		return "a second feint inside a second should cost the full strike (%d of %d)" % [s2 - f.stamina, cost]
+	if s2 < s1:
+		return "setup: stamina should recover between the feints"
+	return ""
+
+
+static func test_level_change_jab_flows() -> String:
+	if MoveDB.flow(MoveDB.JAB, MoveDB.BODY_JAB) != MoveDB.FLOW_NATURAL \
+			or MoveDB.flow(MoveDB.BODY_JAB, MoveDB.JAB) != MoveDB.FLOW_NATURAL:
+		return "jab <-> body jab is a natural level change"
+	if MoveDB.flow(MoveDB.CROSS, MoveDB.CROSS) != MoveDB.FLOW_AWKWARD:
+		return "double cross stays awkward"
+	return ""
+
+
 static func test_missing_costs_more_stamina() -> String:
 	var landed: FightSim = make_sim(850)
 	var whiffed: FightSim = make_sim(2200)
@@ -1059,14 +1178,14 @@ static func test_ai_is_varied() -> String:
 	# Head movement is chosen by chance, so look across a few fights rather than one seed.
 	var evades: Dictionary = (r["evades"] as Dictionary).duplicate()
 	var blocks: int = int(r["blocks"])
-	for sd: int in [4, 5]:
+	for sd: int in [4, 5, 6, 7, 8]:
 		var r2: Dictionary = _ai_fight(sd, 5400, p1)
 		evades.merge(r2["evades"])
 		blocks += int(r2["blocks"])
 	if evades.size() < 2:
 		return "AI should use more than one kind of head movement"
-	if blocks < 9:
-		return "AI should block some strikes (%d over 3 fights)" % blocks
+	if blocks < 18: # ~3 a fight (it presses instead once this player gasses)
+		return "AI should block some strikes (%d over 6 fights)" % blocks
 	return ""
 
 
@@ -1342,6 +1461,11 @@ static func _kd_and_rise(beating: int, earlier_kds: int = 0) -> FightSim:
 	d.hp_head = 30
 	run(sim, 20, {1: FightInput.LEAD}, {})
 	run(sim, Cfg.KNOCKDOWN_FRAMES + 2, {}, {})
+	# Then both walk back to their corners and the referee restarts it.
+	var guard: int = 0
+	while sim.state.kd_reset > 0 and guard < Cfg.CORNER_RESET_MAX_FRAMES + 10:
+		sim.step(0, 0)
+		guard += 1
 	return sim
 
 
@@ -1418,6 +1542,92 @@ static func test_three_knockdowns_is_tko() -> String:
 		return "third knockdown in a round should be a TKO"
 	if sim.state.winner != 0 or sim.state.result != FightState.RESULT_TKO:
 		return "P1 should win by TKO"
+	return ""
+
+
+static func test_knockdown_stops_clock_and_resets_to_corners() -> String:
+	var sim: FightSim = make_sim(850)
+	sim.fighter(1).hp_head = 30
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {})
+	if find(ev, "knockdown").is_empty() or sim.state.kd_reset == 0:
+		return "setup: should be a knockdown with the clock stopped"
+	var clock: int = sim.state.round_frames_left
+	# During the count and the walk back: no clock, and the standing fighter can't attack.
+	var presses: Dictionary = {}
+	for k: int in range(1, 400, 9):
+		presses[k] = FightInput.REAR
+	var resumed: bool = false
+	var hits: int = 0
+	var frames: int = 0
+	while frames < Cfg.KNOCKDOWN_FRAMES + Cfg.CORNER_RESET_MAX_FRAMES:
+		var b: int = int(presses.get(frames % 400, 0))
+		for e: Dictionary in sim.step(b, 0):
+			if e["type"] == "fight_resumed":
+				resumed = true
+			if e["type"] == "hit" or e["type"] == "strike_start":
+				hits += 1
+		frames += 1
+		if resumed:
+			break
+	if not resumed:
+		return "the fight should resume after the reset"
+	if hits > 0:
+		return "no strikes while the clock is stopped (%d)" % hits
+	if sim.state.round_frames_left != clock:
+		return "the clock must stay stopped (%d -> %d)" % [clock, sim.state.round_frames_left]
+	for i: int in 2:
+		var mark: Array[int] = FightState.corner_mark(i)
+		var f: FighterState = sim.fighter(i)
+		if absi(f.pos_x - mark[0]) + absi(f.pos_y - mark[1]) > Cfg.CORNER_ARRIVE_MM * 2:
+			return "fighter %d should be at his corner (%d, %d)" % [i, f.pos_x, f.pos_y]
+	# Then the clock runs and strikes work again.
+	run(sim, 30, {}, {})
+	if sim.state.round_frames_left >= clock:
+		return "the clock should run again"
+	ev = run(sim, 10, {1: FightInput.REAR}, {})
+	if find(ev, "strike_start").is_empty():
+		return "strikes should work again after the restart"
+	return ""
+
+
+static func test_leg_kick_slip_is_not_a_knockdown() -> String:
+	# A fighter walking in on chopped-up legs: leg kicks should sweep him some of the time.
+	var slips: int = 0
+	for sd: int in 40:
+		var sim: FightSim = FightSim.new(sd)
+		sim.state.fighters[0].pos_y = 650
+		sim.state.fighters[1].pos_y = -650
+		var d: FighterState = sim.fighter(1)
+		d.hp_legs = 150
+		d.cap_legs = 150
+		var p2: Dictionary = {}
+		for k: int in range(1, 40):
+			p2[k] = FightInput.MOVE_FWD
+		var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD)
+		if not find(ev, "slipped_down").is_empty():
+			slips += 1
+			if d.round_knockdowns != 0 or d.knockdowns != 0 or d.kd_timer != 0:
+				return "a slip must not count as a knockdown"
+			if sim.state.kd_reset != 0:
+				return "a slip must not stop the clock"
+			if d.slip_timer <= 0:
+				return "he should be down for a moment"
+			# Can't be hit while down; back up after SLIP_FRAMES.
+			var ev2: Array[Dictionary] = run(sim, 20, {1: FightInput.REAR}, {})
+			if not find(ev2, "hit").is_empty():
+				return "no hits on a fighter who slipped"
+			ev2 = run(sim, Cfg.SLIP_FRAMES, {}, {})
+			if find(ev2, "slip_up").is_empty() or d.slip_timer != 0:
+				return "he should get up after the slip"
+	if slips < 5 or slips > 35:
+		return "a leg kick on a moving, damaged fighter should sweep him sometimes (%d of 40)" % slips
+	# Planted and healthy: never.
+	for sd2: int in 20:
+		var calm: FightSim = FightSim.new(sd2)
+		calm.state.fighters[0].pos_y = 650
+		calm.state.fighters[1].pos_y = -650
+		if not find(run(calm, 30, {1: FightInput.KICK_REAR}, {}), "slipped_down").is_empty():
+			return "a planted fighter with healthy legs shouldn't be swept"
 	return ""
 
 

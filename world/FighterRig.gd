@@ -13,6 +13,12 @@ extends Node3D
 const Cfg := preload("res://sim/FightConfig.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
+const HumanBody := preload("res://world/HumanBody.gd")
+const MotionClips := preload("res://world/MotionClips.gd")
+const CLIP_BLEND_PER_S: float = 4.0 # clip weights ease in over ~0.25 s...
+const CLIP_FADE_PER_S: float = 10.0 # ...and out over ~0.1 s
+## Animation step 2: draw the fighter as one skinned humanoid body (false = the old capsules).
+const USE_HUMAN_BODY: bool = true
 const FightInput := preload("res://sim/FightInput.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 
@@ -38,21 +44,25 @@ const BLOCK_LOW_REAR: Vector3 = Vector3(0.13, 0.31, -0.17)
 const HIP_LEAD: Vector3 = Vector3(-0.11, HIP_Y, 0.0)
 const HIP_REAR: Vector3 = Vector3(0.11, HIP_Y, 0.0)
 const FOOT_LEAD: Vector3 = Vector3(-0.17, 0.07, -0.26)
-const CHECK_LIFT_FRAMES: int = 20 # how long the shin stays up after a low-guard tap
+const CHECK_LIFT_FRAMES: int = 20
+# Tired guard: hands sink to the chest, elbows flare, the high block slips a little too.
+const TIRED_GUARD_DROP: Vector3 = Vector3(0.0, -0.19, 0.06)
+const TIRED_BLOCK_DROP: Vector3 = Vector3(0.0, -0.06, 0.02)
+const TIRED_BLEND_PER_S: float = 0.9 # how fast the look follows the stamina (no snapping) # how long the shin stays up after a low-guard tap
 const FOOT_REAR: Vector3 = Vector3(0.19, 0.07, 0.26)
 
 # Shuffle footwork
-const STEP_TRIGGER: float = 0.07     # foot steps once it's this far from where it should be
+const STEP_TRIGGER: float = 0.12     # foot steps once it's this far from where it should be (was 0.07: stutter)
 const STEP_FORCE_BOTH: float = 0.45  # beyond this both feet may move at once (lunges, pushback)
 const STEP_TIME: float = 0.11
 const STEP_LIFT: float = 0.03        # low: feet skim the canvas
 const STEP_LEAD_AHEAD: float = 0.12  # step ahead of the body so one foot at a time keeps up
-const GAIT_STRIDE_PER_SPEED: float = 0.1 # half a stride per m/s of speed
-const GAIT_STRIDE_MAX: float = 0.14   # longest half-stride (keeps the feet within reach)
-const GAIT_STEP_MIN: float = 0.11
-const GAIT_STEP_MAX: float = 0.2
+const GAIT_STRIDE_PER_SPEED: float = 0.15 # half a stride per m/s of speed
+const GAIT_STRIDE_MAX: float = 0.2    # longest half-stride (keeps the feet within reach)
+const GAIT_STEP_MIN: float = 0.15
+const GAIT_STEP_MAX: float = 0.26
 const GAIT_OVERLAP: float = 0.6      # the other foot may lift once this one is 60% through
-const GAIT_REACH: float = 0.32       # a planted foot this far behind steps no matter what
+const GAIT_REACH: float = 0.4        # a planted foot this far behind steps no matter what
 const MAX_FRAME_DELTA: float = 1.0 / 20.0
 const AIM_START: float = 0.6        # strike clock: start pulling the glove onto the target...
 const AIM_END: float = 2.5          # ...and let go of it during the recovery
@@ -91,6 +101,13 @@ var reduced_motion: bool = false
 var opponent: Node3D = null
 var _aim_w: Dictionary = {}
 var _kick_hip_w: float = 0.0
+var _human: HumanBody = null     # skinned body (built from the first standing pose)
+var _human_wait: int = 0
+var _rag_mesh: Dictionary = {}    # part -> its ragdoll piece (the skin follows these when down)
+var _bounce_t: float = -1.0       # guard-bounce clip clock (0..1), -1 = not started
+var _clip_w: Dictionary = {"bounce": 0.0, "walk": 0.0}
+var _shorts_mat: StandardMaterial3D
+var _tired: float = 0.0          # smoothed fatigue 0..1 (guard sag, hunch, heavy breathing)
 
 var weight_class: int = 1
 const WEIGHT_SCALE: Array[Vector3] = [Vector3(0.94, 0.97, 0.94), Vector3.ONE, Vector3(1.13, 1.03, 1.13)]
@@ -190,6 +207,7 @@ func _build() -> void:
 	_head_mat = _mat(SKIN)
 	var glove_mat: StandardMaterial3D = _mat(color)
 	var shorts_mat: StandardMaterial3D = _mat(color.darkened(0.15))
+	_shorts_mat = shorts_mat
 
 	_body = Node3D.new()
 	add_child(_body)
@@ -293,12 +311,14 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 	_step_springs(delta, f)
 
 	var knee_kd: bool = f.kd_timer > 0 and f.kd_kind == 1 and f.is_ko == 0
-	var down: bool = (f.kd_timer > 0 and not knee_kd) or f.is_ko == 1
-	var getting_up: bool = f.kd_timer > 0 and f.kd_timer <= GETUP_FRAMES and f.is_ko == 0 and not knee_kd
+	# A leg-kick slip goes down and gets up like a knockdown, just quicker (it isn't one).
+	var down_t: int = f.kd_timer if f.kd_timer > 0 else f.slip_timer
+	var down: bool = (down_t > 0 and not knee_kd) or f.is_ko == 1
+	var getting_up: bool = down_t > 0 and down_t <= GETUP_FRAMES and f.is_ko == 0 and not knee_kd
 
 	# Ragdoll lifecycle: lying -> active-ragdoll get-up -> short hand-over to the animated rig
 	if getting_up:
-		_getup_g = clampf(1.0 - (float(f.kd_timer) - alpha) / float(GETUP_FRAMES), 0.0, 1.0)
+		_getup_g = clampf(1.0 - (float(down_t) - alpha) / float(GETUP_FRAMES), 0.0, 1.0)
 	if _ragdoll != null and _rag_blend < 0.0:
 		if getting_up and not _getup_active:
 			_begin_getup()
@@ -317,6 +337,15 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 			clear_ragdoll()
 
 	_body.visible = _ragdoll == null
+	if USE_HUMAN_BODY:
+		if _human != null:
+			_human.sync(_rag_mesh if _ragdoll != null else {})
+		elif _ragdoll == null and not down and not getting_up:
+			# Bind the skin to a real standing pose (the parts are placed from the 2nd frame on).
+			_human_wait += 1
+			if _human_wait >= 3:
+				_human = HumanBody.new()
+				_human.build(self, _parts, [_skin_mat, _shorts_mat, _leg_mat])
 	_colour(f, flash)
 
 
@@ -491,8 +520,18 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	elif f.blocking == 2:
 		lead_hand = BLOCK_LOW_LEAD
 		rear_hand = BLOCK_LOW_REAR
-	var lead_elbow: Vector3 = Vector3(-0.5, -1, 0.3)
-	var rear_elbow: Vector3 = Vector3(0.5, -1, 0.3)
+	# ---- fatigue: blends in below 30% of the tank, all the way when gassed
+	var tired_target: float = 1.0 if f.is_gassed() else float(f.fatigue_pm()) / 1000.0
+	_tired = move_toward(_tired, tired_target, TIRED_BLEND_PER_S * delta)
+	var tw: float = smoothstep(0.0, 1.0, _tired)
+	if f.blocking == 0:
+		lead_hand += TIRED_GUARD_DROP * tw + Vector3(-0.03, 0, 0) * tw
+		rear_hand += TIRED_GUARD_DROP * tw * 0.85 + Vector3(0.03, 0, 0) * tw
+	elif f.blocking == 1:
+		lead_hand += TIRED_BLOCK_DROP * tw
+		rear_hand += TIRED_BLOCK_DROP * tw
+	var lead_elbow: Vector3 = Vector3(-0.5 - 0.4 * tw, -1, 0.3)
+	var rear_elbow: Vector3 = Vector3(0.5 + 0.4 * tw, -1, 0.3)
 	var lead_knee: Vector3 = Vector3(-0.3, 0, -1)
 	var rear_knee: Vector3 = Vector3(0.3, 0, -1)
 	var kick_foot: Dictionary = {} # side -> body-space foot override while kicking
@@ -500,6 +539,49 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var rot: Vector3 = Vector3.ZERO
 	var off: Vector3 = Vector3.ZERO
 	var striking: bool = false
+	if tw > 0.0:
+		# Shoulders roll forward, knees soften, and the chest heaves (faster the emptier).
+		var breath: float = sin(_time * lerpf(4.0, 7.5, tw))
+		rot.x -= 0.1 * tw + 0.025 * tw * breath
+		off.y += -0.025 * tw + 0.012 * tw * breath
+		off.z += 0.02 * tw
+
+	# ---- motion clips (animation step 3): guard bounce between exchanges, walk overlay
+	var speed_now: float = Vector2(_velocity.x, _velocity.z).length()
+	var busy: bool = f.move_id != MoveDB.NONE or f.hitstun > 0 or f.blockstun > 0 or f.evade_type != 0 \
+		or f.caught_leg > 0 or f.guard_broken > 0
+	var bounce_target: float = 0.0
+	if not busy:
+		bounce_target = (1.0 - clampf(speed_now / 0.4, 0.0, 1.0)) * (0.45 if f.blocking != 0 else 1.0) \
+			* (1.0 - 0.8 * tw)
+	var walk_target: float = 0.0 if busy else clampf(speed_now / 0.5, 0.0, 1.0)
+	# In over ~0.25 s, out over ~0.1 s (a strike or a block must not wait for the clip).
+	for ck: String in ["bounce", "walk"]:
+		var tgt: float = bounce_target if ck == "bounce" else walk_target
+		var cur: float = _clip_w[ck]
+		_clip_w[ck] = move_toward(cur, tgt, (CLIP_BLEND_PER_S if tgt > cur else CLIP_FADE_PER_S) * delta)
+	if _bounce_t < 0.0:
+		_bounce_t = fposmod(color.h * 3.7, 1.0) # the two fighters bounce out of step
+	_bounce_t = fposmod(_bounce_t + delta / MotionClips.length("guard_bounce") * (1.0 - 0.35 * tw), 1.0)
+	var wb: float = float(_clip_w["bounce"])
+	if wb > 0.001:
+		var cb: Dictionary = MotionClips.sample("guard_bounce", _bounce_t)
+		off += (cb["off"] as Vector3) * wb
+		rot += (cb["rot"] as Vector3) * wb
+		lead_hand += (cb["lead_hand"] as Vector3) * wb
+		rear_hand += (cb["rear_hand"] as Vector3) * wb
+	var ww: float = float(_clip_w["walk"])
+	if ww > 0.001:
+		for side: String in ["lead", "rear"]:
+			var st: float = float((_feet[side] as Dictionary)["t"])
+			if st < 0.0:
+				continue
+			var cw: Dictionary = MotionClips.sample("walk", st)
+			var mir: float = 1.0 if side == "lead" else -1.0 # the other foot: the mirror image
+			off += (cw["off"] as Vector3) * ww
+			rot += Vector3((cw["rot"] as Vector3).x, (cw["rot"] as Vector3).y * mir, (cw["rot"] as Vector3).z * mir) * ww
+			lead_hand += (cw["lead_hand"] as Vector3) * mir * ww
+			rear_hand += (cw["rear_hand"] as Vector3) * mir * ww
 
 	# ---- strikes, evaluated at a fractional frame so 144 Hz screens stay smooth
 	if f.move_id != MoveDB.NONE:
@@ -654,7 +736,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_body.rotation = lie_rot
 		_body.position = lie_pos
 	elif getting_up:
-		var g: float = 1.0 - float(f.kd_timer) / float(GETUP_FRAMES)
+		var g: float = 1.0 - float(f.kd_timer if f.kd_timer > 0 else f.slip_timer) / float(GETUP_FRAMES)
 		g = g * g * (3.0 - 2.0 * g)
 		_body.rotation = lie_rot * (1.0 - g)
 		_body.position = lie_pos * (1.0 - g)
@@ -1205,6 +1287,7 @@ func clear_ragdoll() -> void:
 	_rag_from.clear()
 	_pending_pairs.clear()
 	_hinges.clear()
+	_rag_mesh.clear()
 	_rag_blend = -1.0
 	_getup_active = false
 	if _body != null:
@@ -1248,6 +1331,8 @@ func _make_rag_body(part: String, mass: float) -> RigidBody3D:
 	mesh.material_override = src.material_override
 	mesh.transform = Transform3D(Basis.from_scale(scl), Vector3.ZERO)
 	rb.add_child(mesh)
+	_rag_mesh[part] = mesh
+	mesh.visible = not (_human != null and HumanBody.SURFACE.has(part)) # the skin draws it
 
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var shape: CapsuleShape3D = CapsuleShape3D.new()
@@ -1269,6 +1354,8 @@ func _attach_mesh(part: String, onto: String) -> void:
 	mesh.material_override = src.material_override
 	rb.add_child(mesh)
 	mesh.global_transform = src.global_transform
+	_rag_mesh[part] = mesh
+	mesh.visible = not (_human != null and HumanBody.SURFACE.has(part))
 
 
 func _cone(a: String, b: String, at: Vector3, swing: float, twist: float) -> void:

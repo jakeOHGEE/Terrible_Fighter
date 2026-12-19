@@ -54,7 +54,7 @@ func set_hint(button: Control) -> void:
 	for c: Node in _hint_row.get_children():
 		c.queue_free()
 	if button == null:
-		_hint_row.add_child(_label("Start / R: rematch", 14, DIM, true))
+		_hint_row.add_child(_label("Share / R: rematch", 14, DIM, true))
 		return
 	_hint_row.add_child(button)
 	_hint_row.add_child(_label("rematch", 14, DIM, false))
