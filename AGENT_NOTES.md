@@ -275,6 +275,18 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Not done: kicks themselves are unchanged (support knee stays fairly straight mid-kick; lowering the hips mid-kick costs reach, see phase 2). No base hip blade (the body is still square to the opponent; the turned-out rear foot gives the bladed look). The owner hasn't seen it in the game.
 
 
+- **Stumble-down knockdowns (active ragdoll, same branch, presentation only):** a hard hit no longer drops the fighter on the spot. For the first `_stumble_dur` seconds of the ragdoll its muscles fight for balance, using techniques from the active-ragdoll toolkit the contributor supplied (no new node or system: it runs inside `FighterRig._ragdoll_muscles`):
+  - `_drive_posture`: each jointed pair pulled toward his standing guard (`_remember_stand_pose`, recorded while he stands normally), PD with a per-kg torque cap; arms relax first, legs (`legs`) give way late.
+  - Upright torque on pelvis and chest that fades first (strength squared), a side-to-side sway (the wobble), and a topple torque toward the hit's direction as the strength goes (without it he sank straight down and sat).
+  - Pelvis support: carries 80% of his weight plus a spring to his standing height, capped at 1.15x his weight, only while upright and with a foot under him.
+  - Catch steps: the foot furthest behind the fall steps under him (`_foot_point`, lifted swing, ~0.28 s each); no more steps after 0.6 m of stumbling.
+  - Duration: knockdown 0.65-1.25 s (shorter for bigger shots), KO 0.3-0.6 s, sweeps and leg-zone falls 0 (straight down as before: their get-up starts after 0.67 s). Seeded per knockdown (`_stumble_rng`), so it varies without touching the sim RNG. Reduced motion shortens it.
+  - The hit's shove is halved while the muscles hold (`STUMBLE_IMPULSE_SHARE`); the flinch's downward speed isn't carried in.
+  - Once down: the legs keep a little tone (`RAG_REST_TONE`), so he lies stretched out instead of balling up; trunk and arms let go over 0.5 s.
+  - Every number is a `STUMBLE_*` constant at the top of `FighterRig.gd`. `stumble_knockdowns = false` gives the old drop.
+  - Measured (8 knockdowns, old -> new): to the canvas 0.49 -> ~1.1 s, catch steps 0 -> 2.8, head-to-feet on the canvas 0.93 -> 1.2 m, still no bounce or launch, down by 1.17 s at the latest (get-up starts 2.17 s).
+  - `test/check_ragdoll_weight.gd` limits changed on purpose (it asserted the old 0.3-0.7 s dead drop): to the canvas in 0.7-1.6 s and every knockdown down 0.3 s before the get-up, lies still by the get-up, at least one catch step, head to feet >= 1.1 m. A knockdown that never lands now fails the check instead of being averaged in as -1.
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
