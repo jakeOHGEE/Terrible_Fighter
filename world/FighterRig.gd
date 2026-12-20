@@ -73,7 +73,7 @@ const GAIT_STRIDE_PER_SPEED: float = 0.18 # half a stride per m/s of speed (phas
 const GAIT_STRIDE_MAX: float = 0.24   # longest half-stride (phase 2: was 0.2; the pelvis sinks to keep feet in reach)
 const GAIT_STEP_MIN: float = 0.15
 const GAIT_STEP_MAX: float = 0.26
-const GAIT_OVERLAP: float = 0.6      # the other foot may lift once this one is 60% through
+const GAIT_OVERLAP: float = 0.35     # the other foot may lift once this one is 35% through (footwork pass: was 0.6, the stance stretched into a lunge before the drag)
 const STANCE_MIN_LEN: float = 0.3     # lead foot at least this far in front of the rear foot
 const STANCE_MAX_LEN: float = 0.9     # ... and at most this far (no splits)
 const STANCE_MIN_WIDTH: float = 0.18  # feet stay this far apart sideways (never cross)
@@ -81,6 +81,20 @@ const STANCE_MAX_WIDTH: float = 0.75  # ... and no further (circling doesn't spr
 const STEP_REACH_DROP: float = 0.08  # a step may only land where the leg reaches with the hips this low
 const PAIR_LEADER_REACH: float = 1.6   # first foot of a step lands this many half-steps ahead
 const PAIR_FOLLOWER_REACH: float = 1.0 # the following foot this many
+const HIP_OVER_FEET: float = 0.6      # footwork pass: hips follow this share of the feet's travel off their spots
+const HIP_OVER_FEET_MAX: float = 0.1  # ... at most this far (m)
+const STEP_HIP_TRAVEL: float = 1.0   # a step may reach where the hips will be when it lands (this share of the way)
+const REAR_HEEL_STANCE: float = 0.03  # rear heel off the canvas in stance (on the ball of the foot)
+const REAR_HEEL_PUSH: float = 0.02   # ... and this much more while advancing (it pushes off)
+const LEAD_HEEL_PUSH: float = 0.015  # lead heel lift while backing off
+const REAR_TOE_OUT: float = -0.5     # rad: rear foot turned out ~29 deg (toes toward the rear side)
+const LEAD_TOE_IN: float = -0.08     # rad: lead toes a touch in, toward the centre line
+const FOOT_PIVOT_MAX: float = 1.2    # strike pivots on top of the stance angle stop here
+const HIP_TRAVEL_YAW: float = 0.09   # rad per m/s sideways: hips turn toward the way he is stepping
+const HIP_TRAVEL_MAX: float = 0.13
+const TRAVEL_HIP_OMEGA: float = 14.0 # the hips turn first...
+const TRAVEL_SHOULDER_OMEGA: float = 7.0 # ...the shoulders follow a beat later
+const STANCE_SINK: float = 0.0      # hips sit this much lower in stance (knees never straight)
 const STEP_FOLLOW: float = 0.08      # the trailing foot follows (instead of the same foot again) past this
 const GAIT_REACH: float = 0.4        # a planted foot this far behind steps no matter what
 # Shoved (knockback still sliding out in the sim, e.g. a momentum teep): the feet shuffle back at
@@ -265,6 +279,8 @@ var _hip_counter: float = 0.0      # extra hip yaw from the walk (hips swing aga
 var _hip_drop: float = 0.0         # how far the pelvis sinks so long steps stay in reach of both feet
 var _prev_local_v: Vector3 = Vector3.ZERO
 var _lean: Vector3 = Vector3.ZERO
+var _travel: Dictionary = {"hip": Vector3.ZERO, "sh": Vector3.ZERO} # footwork pass: hip / shoulder turn into travel
+var _travel_v: Dictionary = {"hip": Vector3.ZERO, "sh": Vector3.ZERO}
 var _last_step_side: String = ""
 var _pair_follow: String = ""   # the foot that must follow the step just taken ("" = none)
 var _limit_side: Dictionary = {}  # joint -> which edge of its limit it was last held at
@@ -740,6 +756,17 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			lead_hand += (cw["lead_hand"] as Vector3) * mir * ww
 			rear_hand += (cw["rear_hand"] as Vector3) * mir * ww
 
+	# ---- stance feet (footwork pass, from the reference video): the rear foot is turned out and
+	# up on its ball, the lead toes point a touch in. Advancing, the rear heel comes up further (it
+	# pushes); backing off, the lead heel does. Tired fighters go flat-footed.
+	var lv0: Vector3 = global_transform.basis.inverse() * _velocity
+	var adv: float = clampf(-lv0.z / 1.2, 0.0, 1.0)
+	var ret: float = clampf(lv0.z / 1.0, 0.0, 1.0)
+	var heel_k: float = 1.0 - 0.6 * tw
+	foot_mod_target["rear"] = Vector3((REAR_HEEL_STANCE + REAR_HEEL_PUSH * adv) * heel_k, REAR_TOE_OUT, 0.0)
+	foot_mod_target["lead"] = Vector3(LEAD_HEEL_PUSH * ret * heel_k, LEAD_TOE_IN, 0.0)
+	var base_foot: Dictionary = foot_mod_target.duplicate()
+
 	# ---- strikes, evaluated at a fractional frame so 144 Hz screens stay smooth
 	if f.move_id != MoveDB.NONE:
 		striking = true
@@ -861,6 +888,9 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			_punish_follow = 0.0
 		for side_p: String in ["lead", "rear"]:
 			if kick_foot.has(side_p):
+				# The kicking leg is animated: no stance heel / turn-out on it (its knee follows
+				# the kick's own pole, not a turned-out foot).
+				foot_mod_target[side_p] = Vector3.ZERO
 				continue
 			# On the move the gait owns the feet: no heel lift / pivot / step-in on top of it.
 			var feet_k: float = 1.0 - _punch_move
@@ -870,7 +900,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			if side_p == "lead" and int(m["limb"]) != MoveDB.LIMB_LEAD_LEG:
 				step_in = STEP_IN_MAX * far * feet_k
 			var heel: float = pv.x + (0.02 * far if side_p == "rear" else 0.0)
-			foot_mod_target[side_p] = Vector3(heel, pv.y, step_in)
+			# On top of the stance: the heel goes up at least as far as the stance has it, and the
+			# pivot turns from the stance angle (a cross turns the rear foot from out to forward).
+			var bf: Vector3 = base_foot[side_p]
+			foot_mod_target[side_p] = Vector3(maxf(heel, bf.x), clampf(bf.y + pv.y, -FOOT_PIVOT_MAX, FOOT_PIVOT_MAX), step_in)
 		lead_elbow = StrikePoses.pole(id, "lead_elbow", lead_elbow)
 		rear_elbow = StrikePoses.pole(id, "rear_elbow", rear_elbow)
 		lead_knee = StrikePoses.pole(id, "lead_knee", lead_knee)
@@ -955,14 +988,20 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		-local_v.x * 0.01 - local_a.x * 0.0015), clampf(delta * 8.0, 0.0, 1.0))
 	if not down:
 		rot += _lean.limit_length(0.1)
-		_follow(_act, _act_v, "ws", _weight_shift(local_v), WEIGHT_OMEGA, delta)
+		# Mid-strike the key poses own the hips (moving them off the feet would cost reach).
+		_follow(_act, _act_v, "ws", _weight_shift(local_v, 0.0 if striking else 1.0), WEIGHT_OMEGA, delta)
 		off += _act["ws"]
+	# Hips turn toward the way he is stepping (circling, sliding sideways) and the shoulders follow
+	# a beat later; a quick change of direction swings them back the same way (footwork pass).
+	var ty: float = 0.0 if down else clampf(-local_v.x * HIP_TRAVEL_YAW, -HIP_TRAVEL_MAX, HIP_TRAVEL_MAX)
+	_follow(_travel, _travel_v, "hip", Vector3(ty, 0, 0), TRAVEL_HIP_OMEGA, delta)
+	_follow(_travel, _travel_v, "sh", _travel["hip"], TRAVEL_SHOULDER_OMEGA, delta)
 
 	# ---- springs on top (physical hit reactions)
 	rot += _spr_rot
 	off += _spr_off
 	if not down:
-		off.y -= _hip_drop
+		off.y -= _hip_drop + STANCE_SINK
 	off.y -= _buckle * 0.12
 	rot.z += _buckle * 0.18
 
@@ -1028,9 +1067,9 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3, 0, rocked * sin(_time * 2.7) * 0.15)
 	# ---- hips vs shoulders: the pelvis keeps only its share of the torso's turn (+ the walk swing)
 	_hip_counter = walk_hip_y
-	var pelvis_yaw: float = rot.y * HIP_YAW_SHARE + _hip_counter
+	var pelvis_yaw: float = rot.y * HIP_YAW_SHARE + _hip_counter + float((_travel["hip"] as Vector3).x)
 	(_parts["pelvis"] as Node3D).rotation = Vector3(0, pelvis_yaw - rot.y, 0)
-	_shoulder_yaw = rot.y * SHOULDER_EXTRA_YAW
+	_shoulder_yaw = rot.y * SHOULDER_EXTRA_YAW + float((_travel["sh"] as Vector3).x)
 	(_parts["chest"] as Node3D).rotation = Vector3(0, _shoulder_yaw, 0)
 
 	# ---- elbows and knees turn to a move's direction over a few frames instead of snapping
@@ -1368,7 +1407,7 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 
 ## Weight transfer while walking: the hips ride over the planted foot while the other one
 ## steps, with a small bob, and lead slightly in the direction of travel.
-func _weight_shift(local_v: Vector3) -> Vector3:
+func _weight_shift(local_v: Vector3, feet_share: float = 1.0) -> Vector3:
 	var w: Vector3 = Vector3(clampf(local_v.x * 0.02, -0.04, 0.04), 0, 0)
 	for side: String in ["lead", "rear"]:
 		var ft: Dictionary = _feet[side]
@@ -1380,6 +1419,13 @@ func _weight_shift(local_v: Vector3) -> Vector3:
 		var k: float = sin(PI * clampf(t, 0.0, 1.0))
 		w.x += clampf(planted_local.x * 0.3, -0.05, 0.05) * k
 		w.y -= 0.012 * k
+	# Footwork pass: the hips ride over the feet. When the lead foot steps out (advancing) the hips
+	# follow it forward onto that foot; stepping back they settle over the rear foot first. Keeps
+	# the legs bent under him instead of the pelvis sinking into a lunge.
+	var mid: Vector3 = (_body.to_local(_foot_world("lead")) + _body.to_local(_foot_world("rear"))) * 0.5
+	var home_mid: Vector3 = (FOOT_LEAD + FOOT_REAR) * 0.5
+	w.z += clampf((mid.z - home_mid.z) * HIP_OVER_FEET, -HIP_OVER_FEET_MAX, HIP_OVER_FEET_MAX) * feet_share
+	w.x += clampf((mid.x - home_mid.x) * HIP_OVER_FEET * 0.5, -0.03, 0.03) * feet_share
 	return w
 
 
@@ -1552,7 +1598,11 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 		to += dir * ahead * PAIR_FOLLOWER_REACH
 	to.y = 0.07
 	ft["from"] = ft["planted"]
-	ft["to"] = _keep_stance(side, to, _foot_world(other))
+	var oft: Dictionary = _feet[other]
+	# Shape the stance against where the other foot is going, not where it is mid-step.
+	var other_at: Vector3 = oft["to"] if float(oft["t"]) >= 0.0 else _foot_world(other)
+	# The hips keep travelling while the foot is in the air: it only has to reach where they will be.
+	ft["to"] = _keep_stance(side, to, other_at, _velocity * step_time * STEP_HIP_TRAVEL)
 	ft["t"] = 0.0
 	ft["dur"] = step_time
 	ft["lift"] = 1.0 + STAG_STEP_LIFT * _stag_s if _stag_t > 0.0 else 1.0
@@ -1562,7 +1612,8 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 ## Where a foot may land so the stance keeps its shape relative to the other foot (body axes):
 ## lead foot in front of the rear one by STANCE_MIN_LEN..STANCE_MAX_LEN and at least
 ## STANCE_MIN_WIDTH to its side, so the feet never cross, bunch up or splay out.
-func _keep_stance(side: String, to_world: Vector3, other_world: Vector3) -> Vector3:
+func _keep_stance(side: String, to_world: Vector3, other_world: Vector3,
+		hip_travel: Vector3 = Vector3.ZERO) -> Vector3:
 	var t: Vector3 = _body.to_local(to_world)
 	var o: Vector3 = _body.to_local(other_world)
 	if side == "lead":
@@ -1574,7 +1625,8 @@ func _keep_stance(side: String, to_world: Vector3, other_world: Vector3) -> Vect
 	# ... and within reach of its hip with the knees bent (the pelvis can only sink so far), so
 	# a long step never ends with the leg too short for the floor.
 	var hip: Vector3 = (HIP_LEAD if side == "lead" else HIP_REAR) \
-		+ Vector3(_pivot.position.x, -STEP_REACH_DROP, _pivot.position.z)
+		+ Vector3(_pivot.position.x, -STEP_REACH_DROP, _pivot.position.z) \
+		+ _body.global_transform.basis.inverse() * Vector3(hip_travel.x, 0.0, hip_travel.z)
 	t.y = 0.07
 	t = _pull_into_reach(hip, t)
 	var w: Vector3 = _body.to_global(t)
