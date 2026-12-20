@@ -275,7 +275,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Not done: kicks themselves are unchanged (support knee stays fairly straight mid-kick; lowering the hips mid-kick costs reach, see phase 2). No base hip blade (the body is still square to the opponent; the turned-out rear foot gives the bladed look). The owner hasn't seen it in the game.
 
 
-- **Stumble-down knockdowns (active ragdoll, same branch, presentation only):** a hard hit no longer drops the fighter on the spot. For the first `_stumble_dur` seconds of the ragdoll its muscles fight for balance, using techniques from the active-ragdoll toolkit the contributor supplied (no new node or system: it runs inside `FighterRig._ragdoll_muscles`):
+- **Stumble-down knockdowns (active ragdoll, contributor branch `feature/stumble-knockdowns`, presentation only):** a hard hit no longer drops the fighter on the spot. For the first `_stumble_dur` seconds of the ragdoll its muscles fight for balance, using techniques from the active-ragdoll toolkit the contributor supplied (no new node or system: it runs inside `FighterRig._ragdoll_muscles`):
   - `_drive_posture`: each jointed pair pulled toward his standing guard (`_remember_stand_pose`, recorded while he stands normally), PD with a per-kg torque cap; arms relax first, legs (`legs`) give way late.
   - Upright torque on pelvis and chest that fades first (strength squared), a side-to-side sway (the wobble), and a topple torque toward the hit's direction as the strength goes (without it he sank straight down and sat).
   - Pelvis support: carries 80% of his weight plus a spring to his standing height, capped at 1.15x his weight, only while upright and with a foot under him.

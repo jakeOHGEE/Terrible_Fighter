@@ -486,7 +486,7 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 			_begin_ragdoll_blend() # saved by the bell / restart: get up quickly
 
 	_pose(f, alpha, delta, down, getting_up)
-	if _ragdoll == null and not down and not getting_up and Reaction.of(f) == Reaction.State.NORMAL \
+	if _ragdoll == null and not down and not getting_up and f.hitstun == 0 and f.stumble == 0 and f.slip_timer == 0 \
 			and f.move_id == MoveDB.NONE and f.evade_type == 0 and f.blocking == 0 and _velocity.length() < 0.6:
 		_remember_stand_pose()
 	if _ragdoll == null and delta > 0.0:
