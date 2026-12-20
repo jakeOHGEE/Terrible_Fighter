@@ -6,7 +6,7 @@ A 3D stand-up striking game (Fight Night / UFC style: punches, kicks, knees, no 
 gym. Player vs CPU (5 difficulty levels), CPU vs CPU, or two players. Windows exe.
 
 - Repo: https://github.com/jakeOHGEE/Terrible_Fighter (public). The owner commits with GitHub Desktop.
-- Current version: see `updater/BuildInfo.gd` (`VERSION`, ~v0.2.26).
+- Current version: see `updater/BuildInfo.gd` (`VERSION`, v0.2.32 after phase 5 + the punching rework).
 - Detailed per-version change log and design notes: `AGENT_NOTES.md` (read this first).
 - Release / update steps: `README.md`.
 
@@ -20,7 +20,7 @@ depth first; features second. The controls "feel really good right now" - don't 
    Every field in `FighterState` / `FightState` must be in `copy_from()` and `to_ints()` (checksum).
    - `FightSim.gd` - the fight: controls, movement, strikes, hit checks, damage, knockdowns, rounds.
    - `FightConfig.gd` - every tuning number, commented.
-   - `MoveDB.gd` - the 16 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
+   - `MoveDB.gd` - the 17 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
    - `FightInput.gd` - button bit layout and how buttons map to strikes.
    - `DummyAI.gd` - the CPU (5 levels in `LEVELS`; every number must only get better with level).
    - `Scoring.gd` - stats and judges.
@@ -40,10 +40,10 @@ depth first; features second. The controls "feel really good right now" - don't 
 ## Controls (pad / keyboard)
 Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
-RB / Shift = close (uppercut, knee). Teep LB+RB+A / Q+Shift+K. Guard RT / Space (with LT/E = low
+RB / Shift = close (uppercut, knee). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Slips: right stick / arrows. Start / P pause, Share-View / R restart,
-D-pad up / U hide all UI. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
+D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
 
 ## What's done (handoff 3, all 12 priorities)
 Kick contact + CPU spacing, CPU defense + stamina, leg checks / kick catches / inside range, visible
@@ -54,10 +54,10 @@ Latest tuning: a punch that lands clean makes a follow-up kick wind up 15% faste
 CPU punishes missed strikes more so button-mashing no longer beats every level.
 
 ## Handoff 4: where we are
-Phases 1-4 done (1 rigging / hips / shoulders, 2 footwork / ragdoll weight, 3 dynamic striking,
-4 stamina - see AGENT_NOTES "Handoff 4, phase 3" / "phase 4"). Work is on branch `phase3-fixes`
-(the owner's commit `0.0.7.1` holds phase 3 plus part of phase 4; the rest of phase 4 is
-uncommitted). Each phase: run every test in `test\` before and after; report changes, files,
+Phases 1-5 done (1 rigging / hips / shoulders, 2 footwork / ragdoll weight, 3 dynamic striking,
+4 stamina, 5 teeps - see AGENT_NOTES "Handoff 4, phase 3" / "phase 4" / "phase 5"). Work is on
+branch `phase3-fixes` (the owner's commit `0.0.7.1` holds phase 3 plus part of phase 4; the rest of
+phase 4, the camera rework and phase 5 are uncommitted). Each phase: run every test in `test\` before and after; report changes, files,
 tests, bugs, unfinished work, a recommendation and how to test it in the game.
 - Phase 4 (done): lasting stamina loss ~2.4x, strikes pay in full when they start (no feint
   refund), punches on the move cost up to +40% and hit up to 25% softer, staggers cost 200-1200
@@ -68,14 +68,21 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   the old behind-P1 view); the left stick / WASD move a fighter where they point ON SCREEN (owner
   chose "pure screen" when asked). Presentation only - the sim still gets the same MOVE bits. See
   AGENT_NOTES "camera rework". Not yet played by the owner.
+- Phase 5 (done, v0.2.31): rear teep on LB + RB + B / Q + Shift + L (slower, pushes harder; the
+  knee stays on RB + B). Any teep thrown walking forward (not planted) is a momentum teep: steps
+  in 12 cm, pushes up to 2x a standing teep (~1 m; owner first picked 2.5x, then asked for less), +20% stamina, stumbles if it
+  misses. The CPU uses both. A shoved fighter now shuffles / skids back with feet under him
+  (knockback slides at most 3 m/s). CPU vs CPU switch: V / D-pad right / HUD button.
+- Punching rework (done, v0.2.32, owner's brief): punches no longer stop the feet. With the stick
+  held a punch keeps walking at ~60% speed (backing away half that again), with less hip / shoulder
+  turn; standing still is a planted punch with a little more hip. Walking off a planted punch loses
+  its bonus. Kicks still plant. No new buttons. Not yet played by the owner. See AGENT_NOTES.
 Remaining phases, in order:
-- **Phase 5, teeps:** add a rear (right-leg) teep. A momentum teep when moving forward and not
-  planted, with pushback scaling with momentum.
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (124 sim tests) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (131 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`

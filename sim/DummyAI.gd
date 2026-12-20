@@ -70,6 +70,7 @@ const RU: int = FightInput.REAR | FightInput.MOD_CLOSE
 const BJ: int = FightInput.LEAD | FightInput.MOD_BODY
 const BC: int = FightInput.REAR | FightInput.MOD_BODY
 const TEEP: int = FightInput.TEEP_CHORD
+const RTEEP: int = FightInput.REAR_TEEP_CHORD
 const LLK: int = FightInput.KICK_LEAD
 const LBK: int = FightInput.KICK_LEAD | FightInput.MOD_BODY
 const LHK: int = FightInput.KICK_LEAD | FightInput.MOD_HOOK
@@ -92,6 +93,8 @@ const COMBOS: Array = [
 	[[LEGK], 7],
 	[[J, LEGK], 5],
 	[[TEEP], 2],
+	[[RTEEP], 1],
+	[[J, RTEEP], 2],
 	[[LU, C], 4],
 	[[J, RU, LH], 4],
 	[[RH], 4],
@@ -258,7 +261,7 @@ func _uppers() -> int:
 func _kicks() -> int:
 	return (_strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK] + _strikes[MoveDB.HEAD_KICK]
 		+ _strikes[MoveDB.BODY_KICK] + _strikes[MoveDB.LEAD_LEG_KICK] + _strikes[MoveDB.LEAD_BODY_KICK]
-		+ _strikes[MoveDB.LEAD_HEAD_KICK])
+		+ _strikes[MoveDB.LEAD_HEAD_KICK] + _strikes[MoveDB.REAR_TEEP])
 
 
 ## How much of their offence goes to the body and legs (vs the head), from what it has seen.
@@ -374,7 +377,7 @@ func _spar(st: Object, me: int) -> int:
 	var in_teep_range: bool = d >= PUNCH_RANGE_MM and d <= _reach(TEEP) + 50
 	if (in_teep_range and not _was_in_teep_range and o.vel_fwd >= Cfg.PRESSURE_VEL and f.is_free()
 			and _plan.is_empty() and _roll(100) < _lv("counter") / 2):
-		_start_plan([TEEP], 20)
+		_start_plan([TEEP if _roll(3) < 2 else RTEEP], 20) # rear teep a third of the time
 	_was_in_teep_range = in_teep_range
 
 	# ---- caught their kick: hit them while they hop (straight right or a hook, maybe two)
@@ -687,7 +690,7 @@ func _weight(c: Array, d: int) -> int:
 	var has_rh: bool = buttons.has(RH)
 	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE)
 	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK) \
-		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK)
+		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK) or buttons.has(RTEEP)
 	# Set traps for their favourite head movement.
 	if has_lh:
 		w += w * mini(3000, _evades[FightInput.EVADE_SLIP_LEFT]) / 1000
@@ -699,7 +702,7 @@ func _weight(c: Array, d: int) -> int:
 	if _turtle() and (has_lh or has_rh or has_up):
 		w *= 3
 	# Pressure fighter: teeps and single jabs to keep them off.
-	if _pressure() and (buttons == [TEEP] or buttons == [J]):
+	if _pressure() and (buttons == [TEEP] or buttons == [RTEEP] or buttons == [J]):
 		w *= 3
 	# Runner: chop the legs.
 	if _runner() and (buttons.has(LEGK) or buttons.has(LLK)):

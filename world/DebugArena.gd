@@ -51,6 +51,9 @@ var stick_override: Array = [null, null] # a Vector2 replaces that player's stic
 var paused: bool = false
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
+var p1_cpu: bool = false  # CPU vs CPU: P1 is played by its own DummyAI (V / D-pad right / HUD button)
+var _ai1: DummyAI          # P1's CPU when p1_cpu
+var _cpu_btn: Button
 var pads_override: Array[int] = [] # non-empty replaces the connected-controller list (tests)
 
 var _rigs: Array[FighterRig] = []
@@ -165,6 +168,8 @@ func _restart() -> void:
 	sim = FightSim.new(seed_value)
 	_ai = DummyAI.new(seed_value ^ 0x5EED)
 	_ai.level = ai_level
+	_ai1 = DummyAI.new(seed_value ^ 0xC0DE)
+	_ai1.level = ai_level
 	for i: int in 2:
 		sim.fighter(i).weight_class = weight_classes[i]
 	_snap_fighters()
@@ -209,6 +214,10 @@ func _physics_process(_delta: float) -> void:
 	# Movement is camera-relative: the stick's screen direction becomes the sim's
 	# toward / away / circle bits here, so the sim never sees the camera.
 	var human: Array[bool] = [true, _p2_pad >= 0 or stick_override[1] != null]
+	if p1_cpu and stick_override[0] == null:
+		# CPU vs CPU: P1's own AI plays (same level); the pads / keyboard only drive the menus.
+		p1 = _ai1.think(sim.state, 0, DummyAI.MODE_SPAR)
+		human[0] = false
 	for i: int in 2:
 		if stick_override[i] != null:
 			sticks[i] = stick_override[i]
@@ -339,6 +348,10 @@ func _handle_debug_buttons() -> void:
 		b |= 16
 	if Input.is_physical_key_pressed(KEY_M):
 		b |= 32
+	if Input.is_physical_key_pressed(KEY_V) or _p1_pad_button(JOY_BUTTON_DPAD_RIGHT):
+		b |= 64 << 8 # after the level keys 1-5
+	if (b & ~_prev_debug_buttons) & (64 << 8):
+		set_cpu_vs_cpu(not p1_cpu)
 	for k: int in DummyAI.LEVEL_NAMES.size():
 		if Input.is_physical_key_pressed(KEY_1 + k):
 			b |= 64 << k
@@ -441,6 +454,8 @@ func _on_event(e: Dictionary) -> void:
 				_message("SMOTHERED", Color(0.75, 0.75, 0.75), 30)
 			elif int(e.get("chain_hits", 0)) >= 3:
 				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
+			elif bool(e.get("surge", false)):
+				_message("MOMENTUM TEEP", Color(0.9, 0.9, 0.9), 30)
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -942,6 +957,11 @@ func _build_hud() -> void:
 		box.add_child(status)
 		box.add_child(_build_weight_picker(i))
 		if i == 0:
+			_cpu_btn = _toggle_button("CPU vs CPU (V)", null, 3)
+			_cpu_btn.tooltip_text = "P1 is played by the CPU too (V / D-pad right)"
+			_cpu_btn.button_pressed = p1_cpu
+			_cpu_btn.pressed.connect(func() -> void: set_cpu_vs_cpu(_cpu_btn.button_pressed))
+			box.add_child(_cpu_btn)
 			box.add_child(_build_controls_panel())
 		else:
 			box.add_child(_build_level_picker())
@@ -1062,6 +1082,8 @@ const CONTROLS: Array = [
 		["LB + B", "Q + L", "Rear head kick"],
 		["RB + A / B", "Shift + K / L", "Knee"],
 		["LB + RB + A", "Q + Shift + K", "Teep (push kick)"],
+		["LB + RB + B", "Q + Shift + L", "Rear teep (harder push)"],
+		["Teep walking in", "Teep walking in", "Momentum teep: big shove"],
 	]],
 	["COUNTERS", [
 		["They slip left", "They slip left", "Left hook (x2)"],
@@ -1082,6 +1104,7 @@ const CONTROLS: Array = [
 		["Start", "P", "Pause"],
 		["Back", "R", "Restart"],
 		["D-pad left", "Tab", "Dummy mode"],
+		["D-pad right", "V", "CPU vs CPU on / off"],
 		["D-pad up", "U", "Hide all on-screen text (again to show)"],
 		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
 		["RS click", "C", "Camera"],
@@ -1228,10 +1251,22 @@ func _build_level_picker() -> Control:
 	return row
 
 
+## CPU vs CPU on / off: P1 is handed to its own CPU (same level as P2's) or back to you.
+func set_cpu_vs_cpu(on: bool) -> void:
+	p1_cpu = on
+	if on:
+		ai_mode = DummyAI.MODE_SPAR # an idle / blocking P2 would just get beaten up
+	if _cpu_btn != null:
+		_cpu_btn.set_pressed_no_signal(on)
+	_message("CPU vs CPU" if on else "P1: you", Color.WHITE)
+
+
 func _set_ai_level(k: int) -> void:
 	ai_level = k
 	if _ai != null:
 		_ai.level = k
+	if _ai1 != null:
+		_ai1.level = k
 	for i: int in _level_buttons.size():
 		_level_buttons[i].set_pressed_no_signal(i == k)
 	_message("AI: " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
@@ -1424,6 +1459,8 @@ func _update_hud() -> void:
 			inj.append("BODY: stamina recovers %d%% slower" % (body / 10))
 		if not inj.is_empty():
 			s += "\n" + "   ".join(inj)
+		if i == 0 and p1_cpu:
+			s += "\nP1: CPU  " + DummyAI.LEVEL_NAMES[ai_level] + "   V = take over"
 		if i == 1 and _p2_pad >= 0:
 			s += "\nP2: PLAYER (controller)   Back on that pad = hand back to the AI"
 		elif i == 1:

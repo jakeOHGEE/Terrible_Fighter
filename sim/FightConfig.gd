@@ -48,6 +48,10 @@ const PLANTED_BONUS: int = 120          # +12% damage (stacks with combos; not w
 # from PLANT_SPEED (nothing) to full walking speed (all of it). Kicks and the knee are unaffected.
 const MOVING_PUNCH_COST_PERMILLE: int = 400        # up to +40% stamina
 const MOVING_PUNCH_DAMAGE_LOSS_PERMILLE: int = 250 # up to 25% less damage
+# Punching rework: the feet keep moving under a punch (kicks and the knee still plant). Owner's
+# picks: about 60% of walking speed while a punch is out, half that again backing away.
+const PUNCH_WALK_PERMILLE: int = 600
+const PUNCH_RETREAT_PERMILLE: int = 500
 # Phase 4: a stagger takes stamina, more the worse it is (flinch line -> just short of a fall);
 # a hit that knocks him off his feet takes the most, a leg stumble a little.
 const STAGGER_STAMINA_MIN: int = 200
@@ -58,6 +62,18 @@ const STUMBLE_STAMINA: int = 250
 const TEEP_PUSH_PER_MM: int = 30        # +2% push per mm/frame of forward speed
 const TEEP_PUSH_MIN: int = 500
 const TEEP_PUSH_MAX: int = 1800
+# Momentum teep (handoff 4 phase 5): any teep thrown walking forward (>= PRESSURE_VEL, feet not
+# planted) steps through: pushback grows faster with speed (owner first chose up to 2.5x a standing
+# teep, then "a little less": now 2x), it steps in a little, costs more and overruns if it misses.
+const MOMENTUM_TEEP_PUSH_PER_MM: int = 45      # +4.5% push per mm/frame of forward speed
+const MOMENTUM_TEEP_PUSH_MAX: int = 2000
+const MOMENTUM_TEEP_PUSH_CAP_MM: int = 900     # 2x the lead teep's push: the rear teep tops out here too
+# Knockback slides out at most this fast (mm per frame, 50 = 3 m/s): a big shove is a quick
+# backward shuffle the feet can keep up with, not a 7 m/s glide. Small pushes are unaffected.
+const PUSH_SLIDE_MAX_MM: int = 50
+const MOMENTUM_TEEP_LUNGE_MM: int = 120        # extra step-in during the wind-up
+const MOMENTUM_TEEP_COST_PERMILLE: int = 200   # +20% stamina
+const MOMENTUM_TEEP_WHIFF_STUMBLE: int = 14    # frames of stumble (no moving / striking) after a miss
 # Missing costs more than landing or being blocked.
 const WHIFF_EXTRA_STAMINA: int = 400    # +40% of the strike's cost on a miss or an evaded shot
 

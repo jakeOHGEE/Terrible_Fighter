@@ -22,6 +22,8 @@ const SLIP_RIGHT: int = 1 << 13  # right stick right
 const DUCK: int = 1 << 14        # right stick down
 ## Teep: hold both bumpers and press A (LB + RB + A / Q + Shift + K).
 const TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_LEAD
+## Rear teep: both bumpers and B (LB + RB + B / Q + Shift + L). RB + B alone is still the knee.
+const REAR_TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_REAR
 
 const EVADE_NONE: int = MoveDB.EVADE_NONE
 const EVADE_SLIP_LEFT: int = MoveDB.EVADE_SLIP_LEFT
@@ -58,6 +60,8 @@ static func strike_from(pressed: int, held: int) -> int:
 			return MoveDB.LEAD_BODY_KICK
 		return MoveDB.LEAD_LEG_KICK
 	if pressed & KICK_REAR:
+		if (held & (MOD_HOOK | MOD_CLOSE)) == (MOD_HOOK | MOD_CLOSE):
+			return MoveDB.REAR_TEEP
 		if held & MOD_CLOSE:
 			return MoveDB.REAR_KNEE
 		if held & MOD_HOOK:

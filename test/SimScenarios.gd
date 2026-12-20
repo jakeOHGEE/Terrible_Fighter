@@ -717,16 +717,119 @@ static func test_teep_stops_pressure() -> String:
 	return "teep never landed"
 
 
-static func _teep_push(walk_frames: int, start: int) -> int:
+static func _teep_push(walk_frames: int, start: int, chord: int = FightInput.TEEP_CHORD) -> int:
 	var sim: FightSim = make_sim(start)
 	var y0: int = 0
 	for k: int in range(1, walk_frames + 60):
 		var b1: int = FightInput.MOVE_FWD if k <= walk_frames else 0
 		if k == walk_frames + 1:
-			b1 = FightInput.TEEP_CHORD
+			b1 = chord
 			y0 = sim.fighter(1).pos_y
 		sim.step(b1, 0)
 	return absi(sim.fighter(1).pos_y - y0)
+
+
+## Walks in for `walk_frames`, then throws `chord`; returns [events, sim].
+static func _walk_then(walk_frames: int, start: int, chord: int, frames_after: int = 60) -> Array:
+	var sim: FightSim = make_sim(start)
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, walk_frames + frames_after):
+		var b1: int = FightInput.MOVE_FWD if k <= walk_frames else 0
+		if k == walk_frames + 1:
+			b1 = chord
+		ev.append_array(sim.step(b1, 0))
+	return [ev, sim]
+
+
+static func test_rear_teep_controls() -> String:
+	var sim: FightSim = make_sim(1300)
+	run(sim, 2, {1: FightInput.REAR_TEEP_CHORD}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
+		return "LB + RB + B should throw the rear teep, got %d" % sim.fighter(0).move_id
+	# RB + B alone is still the knee.
+	sim = make_sim(1300)
+	run(sim, 2, {1: FightInput.KICK_REAR | FightInput.MOD_CLOSE}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_KNEE:
+		return "RB + B should still be the knee"
+	# Holding both bumpers first, then pressing B, also rear-teeps.
+	var both: int = FightInput.MOD_HOOK | FightInput.MOD_CLOSE
+	sim = make_sim(1300)
+	run(sim, 4, {1: both, 2: both, 3: FightInput.REAR_TEEP_CHORD}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
+		return "holding LB + RB then pressing B should rear-teep"
+	if MoveDB.flow(MoveDB.JAB, MoveDB.REAR_TEEP) != MoveDB.FLOW_NATURAL:
+		return "jab -> rear teep should be a natural pair (hand into the other-side leg)"
+	return ""
+
+
+static func test_rear_teep_pushes_harder_but_slower() -> String:
+	var sim: FightSim = make_sim(1100)
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.REAR_TEEP_CHORD}, {})
+	if find(ev, "hit").is_empty() or sim.fighter(1).hp_body >= Cfg.MAX_HP_BODY:
+		return "a standing rear teep at 1.1 m should land on the body"
+	var lead: int = _teep_push(0, 1100)
+	var rear: int = _teep_push(0, 1100, FightInput.REAR_TEEP_CHORD)
+	if rear <= lead:
+		return "the rear teep should push further than the lead teep (%d vs %d mm)" % [rear, lead]
+	if int(MoveDB.get_move(MoveDB.REAR_TEEP)["windup"]) <= int(MoveDB.get_move(MoveDB.TEEP)["windup"]):
+		return "the rear teep should be slower to come out than the lead teep"
+	if not MoveDB.is_catchable(MoveDB.REAR_TEEP):
+		return "the rear teep should be catchable like the lead teep"
+	return ""
+
+
+static func test_momentum_teep() -> String:
+	# Standing: a normal teep. Walking in: a momentum teep that shoves much further.
+	var stand: Array = _walk_then(0, 1100, FightInput.TEEP_CHORD)
+	var h0: Dictionary = find(stand[0], "hit")
+	if h0.is_empty() or bool(h0["surge"]):
+		return "a standing teep should land and not be a momentum teep"
+	var walk: Array = _walk_then(14, 1450, FightInput.TEEP_CHORD)
+	var h1: Dictionary = find(walk[0], "hit")
+	if h1.is_empty() or not bool(h1["surge"]):
+		return "a teep thrown walking in should land as a momentum teep"
+	var standing: int = _teep_push(0, 1100)
+	var surging: int = _teep_push(14, 1450)
+	if surging < standing * 3 / 2:
+		return "a momentum teep should push at least 1.5x a standing one (%d vs %d mm)" % [surging, standing]
+	if surging > standing * 23 / 10:
+		return "a momentum teep should stay under 2.3x a standing one (%d vs %d mm)" % [surging, standing]
+	# Same top shove off either leg (the cap), and it works off the rear leg too.
+	var rear_surge: Array = _walk_then(14, 1500, FightInput.REAR_TEEP_CHORD)
+	var h2: Dictionary = find(rear_surge[0], "hit")
+	if h2.is_empty() or not bool(h2["surge"]):
+		return "a rear teep thrown walking in should also be a momentum teep"
+	var rear_push: int = _teep_push(14, 1500, FightInput.REAR_TEEP_CHORD)
+	if rear_push > surging * 1150 / 1000:
+		return "the rear momentum teep should top out near the lead one (%d vs %d mm)" % [rear_push, surging]
+	return ""
+
+
+static func test_momentum_teep_costs_and_overruns() -> String:
+	# Costs more stamina than a standing teep.
+	var a: FightSim = make_sim(3000)
+	var s0: int = a.fighter(0).stamina
+	run(a, 2, {1: FightInput.TEEP_CHORD}, {})
+	var stand_cost: int = s0 - a.fighter(0).stamina
+	var bsim: FightSim = make_sim(3000)
+	run(bsim, 14, {}, {}, FightInput.MOVE_FWD)
+	var s1: int = bsim.fighter(0).stamina
+	bsim.step(FightInput.TEEP_CHORD, 0)
+	if bsim.fighter(0).move_surge != 1:
+		return "setup: walking teep should be a momentum teep"
+	var walk_cost: int = s1 - bsim.fighter(0).stamina
+	if walk_cost <= stand_cost:
+		return "a momentum teep should cost more stamina (%d vs %d)" % [walk_cost, stand_cost]
+	# Missing it with the body behind it: a short stumble once the leg lands.
+	var miss: Array = _walk_then(14, 3000, FightInput.TEEP_CHORD, 60)
+	if find(miss[0], "whiff").is_empty():
+		return "setup: the teep from 3 m should whiff"
+	if find(miss[0], "stumble").is_empty():
+		return "a missed momentum teep should stumble"
+	var still_miss: Array = _walk_then(0, 3000, FightInput.TEEP_CHORD, 60)
+	if not find(still_miss[0], "stumble").is_empty():
+		return "a missed standing teep shouldn't stumble"
+	return ""
 
 
 static func test_teep_push_grows_with_momentum() -> String:
@@ -751,6 +854,95 @@ static func test_planted_feet_hit_harder() -> String:
 	var drifting: int = _jab_damage(FightInput.MOVE_RIGHT)
 	if planted <= drifting:
 		return "jab off planted feet (%d) should beat one thrown while drifting (%d)" % [planted, drifting]
+	return ""
+
+
+## Holds `hold` for 25 frames, then presses `strike` (still holding `hold2` from then on) and
+## returns how far P1 travelled (mm along y, + = toward P2) over the strike's next 20 frames.
+static func _travel_during(strike: int, hold: int, hold2: int) -> int:
+	var sim: FightSim = make_sim(3000)
+	for k: int in 25:
+		sim.step(hold, 0)
+	sim.step(strike | hold2, 0)
+	var y0: int = sim.fighter(0).pos_y
+	for k: int in 20:
+		sim.step(hold2, 0)
+	return y0 - sim.fighter(0).pos_y
+
+
+static func test_punches_keep_the_feet_moving() -> String:
+	var fwd: int = FightInput.MOVE_FWD
+	var walking: int = _travel_during(FightInput.REAR, fwd, fwd)
+	var plain: int = _travel_during(0, fwd, fwd) # just walking, for scale
+	if walking < plain * 45 / 100 or walking > plain * 75 / 100:
+		return "walking through a cross should go ~60%% of walking speed (%d vs %d mm)" % [walking, plain]
+	var still: int = _travel_during(FightInput.REAR, 0, 0)
+	if absi(still - int(MoveDB.get_move(MoveDB.CROSS)["lunge_mm"])) > 5: # only the keyed step-in
+		return "a cross from a standstill shouldn't move the feet (%d mm)" % still
+	var stops: int = _travel_during(FightInput.REAR, fwd, 0)
+	if stops >= walking / 2:
+		return "letting go of the stick during a punch should plant the feet (%d vs %d mm)" % [stops, walking]
+	var kick: int = _travel_during(FightInput.KICK_REAR, fwd, fwd)
+	if kick >= walking / 2:
+		return "kicks should still plant (%d mm vs %d punching)" % [kick, walking]
+	# Change direction mid-punch: the stick steers.
+	var sim: FightSim = make_sim(3000)
+	for k: int in 20:
+		sim.step(FightInput.MOVE_LEFT, 0)
+	sim.step(FightInput.REAR | FightInput.MOVE_RIGHT, 0)
+	var x0: int = sim.fighter(0).pos_x
+	for k: int in 20:
+		sim.step(FightInput.MOVE_RIGHT, 0)
+	var x1: int = sim.fighter(0).pos_x
+	var sim2: FightSim = make_sim(3000)
+	for k: int in 20:
+		sim2.step(FightInput.MOVE_LEFT, 0)
+	sim2.step(FightInput.REAR | FightInput.MOVE_LEFT, 0)
+	var x2: int = sim2.fighter(0).pos_x
+	for k: int in 20:
+		sim2.step(FightInput.MOVE_LEFT, 0)
+	if signi(x1 - x0) == signi(sim2.fighter(0).pos_x - x2) or x1 == x0:
+		return "turning the stick during a punch should change direction (%d vs %d)" % [x1 - x0, sim2.fighter(0).pos_x - x2]
+	return ""
+
+
+static func test_punching_backing_away_is_slower() -> String:
+	var back: int = -_travel_during(FightInput.REAR, FightInput.MOVE_BACK, FightInput.MOVE_BACK)
+	var fwd: int = _travel_during(FightInput.REAR, FightInput.MOVE_FWD, FightInput.MOVE_FWD)
+	var plain_back: int = -_travel_during(0, FightInput.MOVE_BACK, FightInput.MOVE_BACK)
+	if back <= 0:
+		return "you can still back off while punching (%d mm)" % back
+	if back > plain_back * 40 / 100:
+		return "backing off while punching should be ~30%% of backing-off speed (%d vs %d mm)" % [back, plain_back]
+	if back * 1000 / maxi(1, plain_back) >= fwd * 1000 / maxi(1, _travel_during(0, FightInput.MOVE_FWD, FightInput.MOVE_FWD)):
+		return "punching while backing off should lose more speed than punching forward"
+	return ""
+
+
+## Damage of a cross thrown after 30 frames standing still, holding `during` from the press on.
+static func _cross_damage(during: int) -> int:
+	var sim: FightSim = make_sim(900)
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, 60):
+		var b: int = FightInput.REAR if k == 30 else 0
+		if k >= 30:
+			b |= during
+		ev.append_array(sim.step(b, 0))
+	return int(find(ev, "hit").get("damage", 0))
+
+
+static func test_walking_off_a_planted_punch_loses_power() -> String:
+	var planted: int = _cross_damage(0)
+	var walked_off: int = _cross_damage(FightInput.MOVE_RIGHT)
+	var backed_off: int = _cross_damage(FightInput.MOVE_BACK)
+	if planted == 0 or walked_off == 0 or backed_off == 0:
+		return "setup: all three crosses should land (%d / %d / %d)" % [planted, walked_off, backed_off]
+	if walked_off >= planted:
+		return "stepping off during a planted cross should lose the planted power (%d vs %d)" % [walked_off, planted]
+	if backed_off >= planted:
+		return "backing off during a planted cross should lose power (%d vs %d)" % [backed_off, planted]
+	if planted * 1000 / walked_off > 1500:
+		return "planted shouldn't be overwhelmingly stronger than moving (%d vs %d)" % [planted, walked_off]
 	return ""
 
 

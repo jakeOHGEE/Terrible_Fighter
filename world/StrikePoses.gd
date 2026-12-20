@@ -148,6 +148,17 @@ const MOVES: Dictionary = {
 		"off": [{"s": 1.0, "p": Vector3(0, 0.04, -0.12), "ease": "out3"}], # drive the hips through it
 		"poles": {"lead_knee": Vector3(0, 1, -0.6)},
 	},
+	MoveDB.REAR_TEEP: {
+		# Back knee comes up through the middle, the hips square up to the opponent and the sole
+		# drives straight out along the centre line. The rear hand drops back to counterbalance.
+		"rear_foot": [
+			{"s": 0.45, "p": Vector3(0.08, 0.65, -0.3), "ease": "out"},
+			{"s": 1.0, "p": Vector3(0.02, 0.95, 0.05), "z": 1.0, "ease": "out3"}],
+		"rear_hand": [{"s": 1.0, "p": Vector3(0.4, 0.4, 0.15), "mix": 0.6, "ease": "snap"}],
+		"rot": [{"s": 0.45, "p": Vector3(0.2, 0.25, 0)}, {"s": 1.0, "p": Vector3(0.26, 0.45, 0), "ease": "out3"}],
+		"off": [{"s": 1.0, "p": Vector3(-0.03, 0.04, -0.16), "ease": "out3"}], # whole hip behind it
+		"poles": {"rear_knee": Vector3(0, 1, -0.6)},
+	},
 	MoveDB.REAR_LEG_KICK: {
 		# Roundhouse: knee chambers out to the side, the shin sweeps across into the thigh.
 		"rear_foot": [
@@ -264,6 +275,7 @@ const PIVOTS: Dictionary = {
 	MoveDB.LEAD_HOOK: {"lead": Vector2(0.025, -0.6), "rear": Vector2(0.0, -0.1)},
 	MoveDB.LEAD_UPPERCUT: {"lead": Vector2(0.02, -0.3)},
 	MoveDB.TEEP: {"rear": Vector2(0.03, 0.0)},
+	MoveDB.REAR_TEEP: {"lead": Vector2(0.04, 0.35)},
 	MoveDB.REAR_KNEE: {"lead": Vector2(0.05, 0.3)},
 	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.03, 1.0)},
 	MoveDB.BODY_KICK: {"lead": Vector2(0.04, 1.1)},

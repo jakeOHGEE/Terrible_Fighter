@@ -252,16 +252,19 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_slow = 1 if was_gassed else 0
 	f.move_momentum = f.vel_fwd
 	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES + f.leg_damage_pm() * Cfg.LEG_PLANT_EXTRA_FRAMES / 1000 else 0
+	# Momentum teep: a teep thrown while walking forward (feet not planted) steps through.
+	f.move_surge = 1 if (MoveDB.is_teep(move_id) and f.move_planted == 0
+		and f.vel_fwd >= Cfg.PRESSURE_VEL) else 0
 	f.blocking = 0
 	# Stamina is paid here, when the strike really starts (a queued press costs nothing until it
 	# comes out) and never given back (feints, interruptions). Punches on the move cost more.
 	f.move_moving_pm = 0
 	if MoveDB.is_punch(move_id):
-		var spd: int = absi(f.vel_fwd) + absi(f.vel_side)
-		f.move_moving_pm = clampi((spd - Cfg.PLANT_SPEED) * 1000
-			/ (Cfg.WALK_FWD_MM * Cfg.VEL_SCALE - Cfg.PLANT_SPEED), 0, 1000)
+		f.move_moving_pm = _moving_pm(f)
 	var cost: int = int(m["stamina_cost"])
 	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * f.move_moving_pm / 1000
+	if f.move_surge != 0:
+		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
 	_spend_stamina(f, cost)
 	if f.is_gassed() and not was_gassed:
 		events.append({"type": "gassed", "fighter": i})
@@ -300,6 +303,21 @@ func _phase_hitstop(inputs: Array[int]) -> void:
 
 func _add_hitstop(frames: int) -> void:
 	state.hitstop = maxi(state.hitstop, frames)
+
+
+## How fast he's moving, 0 (planted) .. 1000 (full walking speed): moving punches cost more and
+## hit softer by this much.
+func _moving_pm(f: FighterState) -> int:
+	var spd: int = absi(f.vel_fwd) + absi(f.vel_side)
+	return clampi((spd - Cfg.PLANT_SPEED) * 1000
+		/ (Cfg.WALK_FWD_MM * Cfg.VEL_SCALE - Cfg.PLANT_SPEED), 0, 1000)
+
+
+## A punch is out and nothing else holds him (stun, slip, knockdown...): he may keep walking.
+func _can_punch_walk(f: FighterState) -> bool:
+	return (f.move_id != MoveDB.NONE and MoveDB.is_punch(f.move_id) and f.hitstun == 0
+		and f.blockstun == 0 and f.evade_type == 0 and f.kd_timer == 0 and f.is_ko == 0
+		and f.slip_timer == 0 and f.stumble == 0 and f.caught_leg == 0)
 
 
 ## Missing (whiffing, or getting slipped) costs extra stamina on top of the strike's cost.
@@ -356,7 +374,10 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 		var want_f: int = 0
 		var want_s: int = 0
 		var brake: int = Cfg.BRAKE
-		if f.is_free():
+		# Punching keeps the footwork going (punching rework): the stick still steers while a punch
+		# is out, slower, and slower again backing away. Kicks and the knee still plant.
+		var punch_walk: bool = _can_punch_walk(f)
+		if f.is_free() or punch_walk:
 			var b: int = inputs[i]
 			if b & FightInput.MOVE_FWD:
 				want_f = Cfg.WALK_FWD_MM
@@ -375,8 +396,14 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 				speed_pm = speed_pm * Cfg.GASSED_MOVE_PERMILLE / 1000
 			if want_f != 0 and want_s != 0:
 				speed_pm = speed_pm * Cfg.DIAGONAL_PERMILLE / 1000
+			if punch_walk:
+				speed_pm = speed_pm * Cfg.PUNCH_WALK_PERMILLE / 1000
+				if want_f == 0 and want_s == 0:
+					brake = Cfg.STRIKE_BRAKE # stick let go: the feet plant under the punch
 			want_f = want_f * speed_pm / 1000
 			want_s = want_s * speed_pm / 1000
+			if punch_walk and want_f < 0:
+				want_f = want_f * Cfg.PUNCH_RETREAT_PERMILLE / 1000 # no running away while punching
 		elif f.move_id != MoveDB.NONE:
 			brake = Cfg.STRIKE_BRAKE
 		elif f.hitstun > 0 or f.blockstun > 0:
@@ -410,6 +437,8 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 			var mv: Dictionary = MoveDB.get_move(f.move_id)
 			var lunge: int = mv["lunge_mm"]
 			var w: int = mv["windup"]
+			if f.move_surge != 0:
+				lunge += Cfg.MOMENTUM_TEEP_LUNGE_MM # steps through the momentum teep
 			if lunge > 0 and f.move_frame < w and dist > Cfg.MIN_SEPARATION_MM:
 				var lunge_frames: int = maxi(1, w * f.move_windup_pm / 1000)
 				fwd += lunge / lunge_frames
@@ -437,6 +466,10 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 				stepx = f.push_x
 			if stepy == 0:
 				stepy = f.push_y
+			var slide: int = CombatMath.isqrt(stepx * stepx + stepy * stepy)
+			if slide > Cfg.PUSH_SLIDE_MAX_MM:
+				stepx = stepx * Cfg.PUSH_SLIDE_MAX_MM / slide
+				stepy = stepy * Cfg.PUSH_SLIDE_MAX_MM / slide
 			px += stepx
 			py += stepy
 			f.push_x -= stepx
@@ -587,7 +620,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var caught: bool = d.move_id != MoveDB.NONE and MoveDB.is_committed(d.move_id, d.move_frame)
 	var one_leg: bool = (caught and MoveDB.is_kick(d.move_id)) or d.caught_leg > 0 \
 		or (d.blocking == 2 and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES) # shin up for a check
-	var stopped: bool = a.move_id == MoveDB.TEEP and d.vel_fwd >= Cfg.PRESSURE_VEL
+	var stopped: bool = MoveDB.is_teep(a.move_id) and d.vel_fwd >= Cfg.PRESSURE_VEL
 	var counter_kind: String = ""
 	var mult: int = 1000
 	if punish:
@@ -610,15 +643,23 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var dmg: int = int(m["damage"]) * mult / 1000
 	# Momentum: walking into the shot adds power, moving away takes it off. The attacker's own
 	# step counts half: planting your feet (below) is the other way to put weight behind it.
-	var closing: int = (a.move_momentum * Cfg.ATTACKER_MOMENTUM_PERMILLE / 1000 + d.vel_fwd) / Cfg.VEL_SCALE
+	# Punches can be thrown on the move now, so the feet at impact count too: started planted but
+	# walked off = no planted bonus; backing off during it = weaker.
+	var a_momentum: int = a.move_momentum
+	var moving_pm: int = a.move_moving_pm
+	if MoveDB.is_punch(a.move_id):
+		moving_pm = maxi(moving_pm, _moving_pm(a))
+		if a.vel_fwd < 0:
+			a_momentum = mini(a_momentum, a.vel_fwd)
+	var closing: int = (a_momentum * Cfg.ATTACKER_MOMENTUM_PERMILLE / 1000 + d.vel_fwd) / Cfg.VEL_SCALE
 	var momentum_pm: int = clampi(closing * Cfg.MOMENTUM_DAMAGE_PER_MM,
 		Cfg.MOMENTUM_BONUS_MIN, Cfg.MOMENTUM_BONUS_MAX)
-	var planted: bool = a.move_planted == 1 and a.move_momentum >= 0
+	var planted: bool = a.move_planted == 1 and a_momentum >= 0 and moving_pm == 0
 	if not blocked:
 		var plant_bonus: int = Cfg.PLANTED_BONUS * (1000 - a.leg_damage_pm() * Cfg.LEG_PLANT_BONUS_LOSS_PERMILLE / 1000) / 1000
 		dmg = dmg * (1000 + momentum_pm + (plant_bonus if planted else 0)) / 1000
 		# Punching on the move: no base under it (phase 4).
-		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * a.move_moving_pm / 1000) / 1000
+		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * moving_pm / 1000) / 1000
 		if a.chain_len >= 2:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
 		if d.kd_protect > 0:
@@ -710,10 +751,18 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	# Weight: heavier attackers move you further, heavier victims move less.
 	var share: int = 2000 * a.weight() / (a.weight() + d.weight())  # 1000 when equal
 	var push: int = int(m["push_mm"]) / (2 if kind == "blocked" else 1) * share / 1000
-	if move_id == MoveDB.TEEP:
+	if MoveDB.is_teep(move_id):
 		# Stepping into a teep sends them further; teeping while backing off barely moves them.
-		push = push * clampi(1000 + a.move_momentum / Cfg.VEL_SCALE * Cfg.TEEP_PUSH_PER_MM,
-			Cfg.TEEP_PUSH_MIN, Cfg.TEEP_PUSH_MAX) / 1000
+		var fwd_mm: int = a.move_momentum / Cfg.VEL_SCALE
+		if a.move_surge != 0:
+			# Momentum teep: thrown walking in, the whole body goes through it - up to 2.5x,
+			# capped so the rear teep (bigger base push) tops out at the same shove.
+			push = mini(push * clampi(1000 + fwd_mm * Cfg.MOMENTUM_TEEP_PUSH_PER_MM, 1000,
+				Cfg.MOMENTUM_TEEP_PUSH_MAX) / 1000, Cfg.MOMENTUM_TEEP_PUSH_CAP_MM * share / 1000
+				/ (2 if kind == "blocked" else 1))
+		else:
+			push = push * clampi(1000 + fwd_mm * Cfg.TEEP_PUSH_PER_MM,
+				Cfg.TEEP_PUSH_MIN, Cfg.TEEP_PUSH_MAX) / 1000
 		if bool(r.get("stopped", false)):
 			d.vel_fwd = 0 # the teep kills their forward momentum, blocked or not
 	_push(a, d, push)
@@ -740,7 +789,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			_damage_zone(a, MoveDB.ZONE_LEGS, kicker_dmg)
 			a.regen_delay = maxi(a.regen_delay, Cfg.HP_REGEN_DELAY_FRAMES / 2)
 		events.append({"type": "blocked", "attacker": a_idx, "defender": d_idx,
-			"move": move_id, "damage": chip, "kicker_damage": kicker_dmg})
+			"move": move_id, "damage": chip, "kicker_damage": kicker_dmg, "surge": a.move_surge != 0})
 		_add_hitstop(Cfg.HITSTOP_BLOCK)
 		if d.guard <= 0:
 			d.guard = 0
@@ -791,7 +840,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	_add_hitstop(stop)
 	events.append({"type": "hit", "attacker": a_idx, "defender": d_idx, "move": move_id,
 		"damage": dmg, "zone": zone, "counter": mult > 1000, "mult": mult,
-		"chain_hits": a.chain_hits, "planted": bool(r.get("planted", false)),
+		"chain_hits": a.chain_hits, "planted": bool(r.get("planted", false)), "surge": a.move_surge != 0,
 		"counter_kind": String(r.get("counter_kind", "")),
 		"punish": bool(r.get("punish", false)), "evade": int(r.get("evade", 0)),
 		"momentum": int(r.get("momentum", 0)), "range_pm": int(r.get("range_pm", 1000))})
@@ -1025,7 +1074,13 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 					f.max_stamina - Cfg.WHIFF_KICK_MAX_STAMINA_DRAIN)
 				f.stamina = mini(f.stamina, f.max_stamina)
 			events.append({"type": "whiff", "fighter": i, "move": f.move_id})
+			if f.move_surge != 0:
+				f.move_surge = 2 # missed with the body behind it: overruns when the leg lands
 		if f.move_frame >= MoveDB.total_frames(f.move_id):
+			if f.move_surge == 2:
+				f.stumble = Cfg.MOMENTUM_TEEP_WHIFF_STUMBLE
+				events.append({"type": "stumble", "fighter": i})
+			f.move_surge = 0
 			f.move_id = MoveDB.NONE
 			f.move_frame = 0
 	elif f.since_move < 1000:

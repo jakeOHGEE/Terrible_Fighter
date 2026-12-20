@@ -44,6 +44,7 @@ var move_ticks: int = 0        # sim frames since the move started (move_frame l
 var move_momentum: int = 0     # forward momentum when the strike was thrown (1/16 mm per frame)
 var still_frames: int = 0      # frames standing (nearly) still, for the planted-feet bonus
 var move_planted: int = 0      # 1 if this strike was thrown off planted feet
+var move_surge: int = 0        # 1 = momentum teep: a teep thrown walking forward, not planted (steps through it)
 var move_moving_pm: int = 0    # how fast he was moving when he threw this punch (0..1000; 0 for kicks)
 var move_windup_pm: int = 1000 # wind-up length (per mille): combo flow x gassed
 var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if thrown fresh
@@ -107,7 +108,7 @@ func copy_from(o: Object) -> void:
 	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
 	landed_last = o.landed_last
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
-	move_moving_pm = o.move_moving_pm
+	move_moving_pm = o.move_moving_pm; move_surge = o.move_surge
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
@@ -126,7 +127,7 @@ func to_ints() -> PackedInt64Array:
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
-		move_moving_pm,
+		move_moving_pm, move_surge,
 	])
 
 
