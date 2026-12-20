@@ -225,6 +225,9 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_windup_pm = Cfg.CHAIN_WINDUP_PERMILLE[f.move_flow] if chained else 1000
 	if chained and _punch_into_kick(prev, move_id) and f.move_flow != MoveDB.FLOW_AWKWARD:
 		f.move_windup_pm = Cfg.PUNCH_KICK_WINDUP_PERMILLE[f.move_flow]
+		if f.landed_last == 1:
+			f.move_windup_pm = f.move_windup_pm * Cfg.LANDED_PUNCH_KICK_WINDUP_PERMILLE / 1000
+	f.landed_last = 0
 	if was_gassed:
 		f.move_windup_pm = f.move_windup_pm * Cfg.GASSED_WINDUP_PERMILLE / 1000
 	else:
@@ -761,7 +764,9 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	d.last_move = MoveDB.NONE # getting hit breaks your combination
 	d.chain_len = 0
 	d.chain_hits = 0
+	d.landed_last = 0
 	a.chain_hits += 1
+	a.landed_last = 1
 	d.evade_type = 0
 	d.blocking = 0
 	d.stamina = maxi(0, d.stamina - int(m["stamina_drain"]))

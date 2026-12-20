@@ -15,6 +15,13 @@ const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
 const HumanBody := preload("res://world/HumanBody.gd")
 const MotionClips := preload("res://world/MotionClips.gd")
+# Hips and shoulders (handoff 4 phase 1 part B). The torso turn of a strike or step is shared: the
+# hips take HIP_YAW_SHARE of it and the shoulders the rest on top, so a punch drives from the hips
+# with the shoulders turning further (the "separation" real strikers have), and the legs hang off
+# the turning pelvis instead of off a fixed point. Gloves are unaffected (reach / hits unchanged).
+const HIP_YAW_SHARE: float = 0.55
+const SHOULDER_EXTRA_YAW: float = 0.2 # shoulders turn this much further than the torso pose
+const WALK_HIP_COUNTER: float = 1.6  # hips swing this much against the walk clip's shoulder turn
 const CLIP_BLEND_PER_S: float = 4.0 # clip weights ease in over ~0.25 s...
 const CLIP_FADE_PER_S: float = 10.0 # ...and out over ~0.1 s
 ## Animation step 2: draw the fighter as one skinned humanoid body (false = the old capsules).
@@ -160,6 +167,8 @@ var _act_v: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector
 var _feet: Dictionary = {}      # side -> {planted, from, to, t}
 var _prev_render_pos: Vector3 = Vector3.ZERO
 var _velocity: Vector3 = Vector3.ZERO
+var _shoulder_yaw: float = 0.0     # shoulders' extra turn on top of the torso pose (pivot space)
+var _hip_counter: float = 0.0      # extra hip yaw from the walk (hips swing against the shoulders)
 var _prev_local_v: Vector3 = Vector3.ZERO
 var _lean: Vector3 = Vector3.ZERO
 var _last_step_side: String = ""
@@ -578,6 +587,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		rot += (cb["rot"] as Vector3) * wb
 		lead_hand += (cb["lead_hand"] as Vector3) * wb
 		rear_hand += (cb["rear_hand"] as Vector3) * wb
+	var walk_hip_y: float = 0.0
 	var ww: float = float(_clip_w["walk"])
 	if ww > 0.001:
 		for side: String in ["lead", "rear"]:
@@ -588,6 +598,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			var mir: float = 1.0 if side == "lead" else -1.0 # the other foot: the mirror image
 			off += (cw["off"] as Vector3) * ww
 			rot += Vector3((cw["rot"] as Vector3).x, (cw["rot"] as Vector3).y * mir, (cw["rot"] as Vector3).z * mir) * ww
+			walk_hip_y -= (cw["rot"] as Vector3).y * mir * ww * WALK_HIP_COUNTER
 			lead_hand += (cw["lead_hand"] as Vector3) * mir * ww
 			rear_hand += (cw["rear_hand"] as Vector3) * mir * ww
 
@@ -756,6 +767,12 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_pivot.rotation = rot
 	_pivot.position = Vector3(0, HIP_Y, 0) + off
 	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3, 0, rocked * sin(_time * 2.7) * 0.15)
+	# ---- hips vs shoulders: the pelvis keeps only its share of the torso's turn (+ the walk swing)
+	_hip_counter = walk_hip_y
+	var pelvis_yaw: float = rot.y * HIP_YAW_SHARE + _hip_counter
+	(_parts["pelvis"] as Node3D).rotation = Vector3(0, pelvis_yaw - rot.y, 0)
+	_shoulder_yaw = rot.y * SHOULDER_EXTRA_YAW
+	(_parts["chest"] as Node3D).rotation = Vector3(0, _shoulder_yaw, 0)
 
 	# ---- elbows and knees turn to a move's direction over a few frames instead of snapping
 	var pole_targets: Dictionary = {"lead_elbow": lead_elbow, "rear_elbow": rear_elbow,
@@ -773,7 +790,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 
 	# ---- arms
 	for side: String in ["lead", "rear"]:
-		var sh: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+		var sh: Vector3 = Basis(Vector3.UP, _shoulder_yaw) * (SHOULDER_LEAD if side == "lead" else SHOULDER_REAR)
 		# A hook finishing on the chin crosses the centre line; that's allowed only while aimed.
 		var cross_max: float = lerpf(HAND_CROSS_MAX, AIM_CROSS_MAX, float(_aim_w.get(side, 0.0)))
 		var limited_hand: Vector3 = _limit_hand(side, sh, (_hand[side] as Vector3) + hands_jolt, cross_max)
@@ -784,10 +801,14 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_place_arm(side, sh, limited_hand, lead_elbow if side == "lead" else rear_elbow, true)
 
 	# ---- legs: planted shuffle feet unless kicking / down
-	var hip_drop: Vector3 = Vector3(off.x * 0.5, minf(0.0, off.y), 0)
+	var pelvis_xf: Transform3D = Transform3D(
+		(_pivot.transform.basis * (_parts["pelvis"] as Node3D).basis).orthonormalized(), _pivot.position)
 	_update_feet(delta, kick_foot, down or getting_up)
 	for side: String in ["lead", "rear"]:
-		var hip: Vector3 = (HIP_LEAD if side == "lead" else HIP_REAR) + hip_drop
+		var hip_base: Vector3 = HIP_LEAD if side == "lead" else HIP_REAR
+		# Hip joints sit on the pelvis and go wherever it goes (turn, tilt, sway, hit reactions);
+		# the planted feet are IK targets, so the legs bend to keep them where they are.
+		var hip: Vector3 = pelvis_xf * (hip_base - Vector3(0, HIP_Y, 0))
 		if kick_foot.has(side) and _kick_hip_w > 0.0:
 			var base: Vector3 = HIP_LEAD if side == "lead" else HIP_REAR
 			var on_pelvis: Vector3 = Vector3(0, HIP_Y, 0) + off \
@@ -1557,8 +1578,10 @@ func _place_arm(side: String, shoulder: Vector3, hand: Vector3, pole: Vector3, l
 		var allowed: Vector3 = (outward + Vector3(0, -0.6, 0.4)).normalized()
 		pts[0] = _limit_bend(shoulder, pts[0], pts[1], UPPER_ARM, allowed, ELBOW_MIN_DOT, _limit_side, side + "_elbow")
 	ik_debug[side + "_arm"] = [shoulder, pts[0], pts[1]]
-	_seg(_parts[side + "_upper"], shoulder, pts[0])
-	_seg(_parts[side + "_fore"], pts[0], pts[1])
+	# Twist-free frames: the upper arm takes its twist from the chest, the forearm from the
+	# upper arm, so the skin between them only ever bends (never wrings - see _seg_framed).
+	var up_b: Basis = _seg_framed(_parts[side + "_upper"], shoulder, pts[0], (_parts["chest"] as Node3D).basis.orthonormalized(), Vector3.DOWN)
+	_seg_framed(_parts[side + "_fore"], pts[0], pts[1], up_b, Vector3.UP)
 	(_parts[side + "_glove"] as Node3D).position = pts[1]
 	_joint_world[side + "_elbow"] = _pivot.to_global(pts[0])
 	_joint_world[side + "_elbow_pole"] = _pivot.global_transform.basis * pole
@@ -1584,9 +1607,11 @@ func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, limite
 			pts[0] = hip + r * (pts[0] - hip)
 			pts[1] = hip + r * (pts[1] - hip)
 	ik_debug[side + "_leg"] = [hip, pts[0], pts[1]]
-	_seg(_parts[side + "_thigh"], hip, pts[0])
-	_seg(_parts[side + "_shin"], pts[0], pts[1])
-	_seg(_parts[side + "_foot"], pts[1] + Vector3(0, -0.03, 0.04), pts[1] + Vector3(0, -0.05, -0.14))
+	var pelvis_b: Basis = (_pivot.transform.basis * (_parts["pelvis"] as Node3D).basis).orthonormalized()
+	var th_b: Basis = _seg_framed(_parts[side + "_thigh"], hip, pts[0], pelvis_b, Vector3.DOWN)
+	var sh_b: Basis = _seg_framed(_parts[side + "_shin"], pts[0], pts[1], th_b, Vector3.UP)
+	_seg_framed(_parts[side + "_foot"], pts[1] + Vector3(0, -0.03, 0.04), pts[1] + Vector3(0, -0.05, -0.14), sh_b,
+		Vector3(0, 0, 1))
 	_joint_world[side + "_knee"] = _body.to_global(pts[0])
 	_joint_world[side + "_knee_pole"] = _body.global_transform.basis * pole
 
@@ -1654,6 +1679,46 @@ static func _ik(a: Vector3, target: Vector3, l1: float, l2: float, pole: Vector3
 		bend = dir.cross(Vector3.RIGHT)
 	bend = bend.normalized()
 	return [a + dir * x + bend * h, end]
+
+
+## Like _seg, but the capsule's twist about its own axis follows a parent frame instead of being
+## whatever the shortest turn from "up" gives. `parent` is the parent part's rotation (same space
+## as a and b), `rest_dir` the direction (in the parent's frame) this part points with no bend.
+## The part's frame = the parent's frame, swung (no twist) from rest_dir to the actual direction.
+## The swing is only undefined when the part points exactly opposite its rest direction (an arm
+## or thigh straight up), which joint limits keep it well away from.
+## Why: the shortest-turn-from-up frame flips its twist by up to 180 degrees in one frame for
+## limbs pointing down (measured), and the skinned body's joints then wring into a thin
+## "candy wrapper" and pop back - the joints growing and shrinking.
+## Returns the part's frame (no scale), for its children.
+static func _seg_framed(mi: MeshInstance3D, a: Vector3, b: Vector3, parent: Basis, rest_dir: Vector3) -> Basis:
+	var d: Vector3 = b - a
+	var length: float = d.length()
+	mi.position = (a + b) * 0.5
+	var rest: Basis = parent.orthonormalized() * _rest_basis(rest_dir)
+	if length < 0.0001:
+		return rest
+	var dir: Vector3 = d / length
+	var ry: Vector3 = rest.y.normalized()
+	var q: Quaternion
+	if ry.dot(dir) < -0.9999:
+		q = Quaternion(rest.x.normalized(), PI)
+	else:
+		q = Quaternion(ry, dir)
+	var frame: Basis = (Basis(q) * rest).orthonormalized()
+	var nominal: float = (mi.mesh as CapsuleMesh).height
+	mi.basis = frame * Basis.from_scale(Vector3(1, maxf(0.3, length / nominal + 0.15), 1))
+	return frame
+
+
+## A frame whose Y axis points along `rest_dir` (unit, one of the main axes), turned the fixed way
+## (so every frame derived from it has the same twist every time).
+static func _rest_basis(rest_dir: Vector3) -> Basis:
+	if rest_dir.is_equal_approx(Vector3.UP):
+		return Basis.IDENTITY
+	if rest_dir.is_equal_approx(Vector3.DOWN):
+		return Basis(Vector3.RIGHT, PI)
+	return Basis(Quaternion(Vector3.UP, rest_dir.normalized()))
 
 
 ## Stretches a Y-axis capsule between two points.

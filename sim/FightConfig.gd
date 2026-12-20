@@ -143,6 +143,9 @@ const FEINT_SPAM_FRAMES: int = 60           # ...unless he already feinted in th
 const PUNCH_KICK_CANCEL_ON_CONNECT: Array[int] = [0, 3, -1]
 const PUNCH_KICK_CANCEL_ON_WHIFF: Array[int] = [4, 8, -1]
 const PUNCH_KICK_WINDUP_PERMILLE: Array[int] = [650, 800, 1150]
+# ...and a little faster again when that punch landed clean (not guaranteed: it can still be
+# blocked, checked, caught or evaded, the window is just shorter).
+const LANDED_PUNCH_KICK_WINDUP_PERMILLE: int = 850
 # ---- The three distances (handoff 3, priority 3)
 # Leg check: tap the low guard just before a leg kick lands - the shin comes up and the kicker
 # eats it. Standing on one leg for those frames: a punch then lands as a one-leg counter.

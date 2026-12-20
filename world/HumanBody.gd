@@ -54,6 +54,7 @@ const SECTION: Dictionary = {
 var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
 var _bones: Dictionary = {}  # part -> bone index
+var _joints: Dictionary = {} # child part -> helper bone index at the joint with its parent
 var _root: Node3D            # the rig's body node (the skeleton's space)
 var _parts: Dictionary       # part -> MeshInstance3D carrier
 
@@ -73,9 +74,20 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 		var xf: Transform3D = _part_xform(part)
 		rest[part] = xf
 		skeleton.set_bone_rest(idx, xf)
+	# Joint helper bones: one at each joint, turned halfway between the two parts. The skin around
+	# a joint follows it, so a bent elbow / knee keeps its thickness instead of pinching thin (the
+	# classic linear-blend-skinning collapse).
+	for part: String in PARENT.keys():
+		var jdx: int = skeleton.add_bone(part + "_joint")
+		_joints[part] = jdx
+		var jxf: Transform3D = _joint_xform(part, {})
+		rest[part + "_joint"] = jxf
+		skeleton.set_bone_rest(jdx, jxf)
 	var skin: Skin = Skin.new()
 	for part: String in SURFACE.keys():
 		skin.add_bind(_bones[part], (rest[part] as Transform3D).affine_inverse())
+	for part: String in PARENT.keys():
+		skin.add_bind(_joints[part], (rest[part + "_joint"] as Transform3D).affine_inverse())
 
 	var mesh: ArrayMesh = ArrayMesh.new()
 	for surf: int in 3:
@@ -119,6 +131,31 @@ func sync(override: Dictionary = {}) -> void:
 		skeleton.set_bone_pose_position(idx, xf.origin)
 		skeleton.set_bone_pose_rotation(idx, xf.basis.get_rotation_quaternion())
 		skeleton.set_bone_pose_scale(idx, xf.basis.get_scale())
+	for part: String in _joints.keys():
+		var jxf: Transform3D = _joint_xform(part, override)
+		var jdx: int = _joints[part]
+		skeleton.set_bone_pose_position(jdx, jxf.origin)
+		skeleton.set_bone_pose_rotation(jdx, jxf.basis.get_rotation_quaternion())
+		skeleton.set_bone_pose_scale(jdx, Vector3.ONE)
+
+
+## The helper bone between `part` and its parent: at the part's near end, turned halfway between
+## the two parts (skeleton space). `override` as in sync().
+func _joint_xform(part: String, override: Dictionary) -> Transform3D:
+	var inv: Transform3D = _root.global_transform.affine_inverse()
+	var c_src: Node3D = override[part] if override.has(part) else _parts[part]
+	var par: String = PARENT[part]
+	var p_src: Node3D = override[par] if override.has(par) else _parts[par]
+	var cx: Transform3D = inv * c_src.global_transform
+	var px: Transform3D = inv * p_src.global_transform
+	var h: float = ((_parts[part] as MeshInstance3D).mesh as CapsuleMesh).height
+	var cm: CapsuleMesh = (_parts[part] as MeshInstance3D).mesh
+	var near_end: Vector3 = cx.origin - cx.basis.y * (h * 0.5 - cm.radius)
+	var qc: Quaternion = cx.basis.orthonormalized().get_rotation_quaternion()
+	var qp: Quaternion = px.basis.orthonormalized().get_rotation_quaternion()
+	if qp.dot(qc) < 0.0:
+		qp = -qp
+	return Transform3D(Basis(qp.slerp(qc, 0.5)), near_end)
 
 
 func set_visible(v: bool) -> void:
@@ -142,8 +179,9 @@ func _add_limb(part: String, rest: Transform3D, verts: PackedVector3Array, norma
 	var sec: Vector2 = SECTION.get(key, Vector2.ONE)
 	var base: int = verts.size()
 	var self_b: int = _bones[part]
-	var par_b: int = _bones[PARENT[part]] if PARENT.has(part) else -1
-	var child_b: int = _bones[CHILD[part]] if CHILD.has(part) else -1
+	# Near ends blend into the joint helper bones (see build), not straight into the neighbour.
+	var par_b: int = _joints[part] if _joints.has(part) else -1
+	var child_b: int = _joints[CHILD[part]] if CHILD.has(part) and _joints.has(CHILD[part]) else -1
 	# Rings run from tip to tip of the capsule (end rings close to points).
 	for ri: int in RINGS + 1:
 		var u: float = float(ri) / float(RINGS)
@@ -157,9 +195,9 @@ func _add_limb(part: String, rest: Transform3D, verts: PackedVector3Array, norma
 		var w_par: float = 0.0
 		var w_child: float = 0.0
 		if par_b >= 0 and u < BLEND_U:
-			w_par = 0.5 * _smooth(1.0 - u / BLEND_U)
+			w_par = 1.0 * _smooth(1.0 - u / BLEND_U)
 		if child_b >= 0 and u > 1.0 - BLEND_U:
-			w_child = 0.5 * _smooth((u - (1.0 - BLEND_U)) / BLEND_U)
+			w_child = 1.0 * _smooth((u - (1.0 - BLEND_U)) / BLEND_U)
 		var w_self: float = 1.0 - w_par - w_child
 		for si: int in SEGS:
 			var a: float = TAU * float(si) / float(SEGS)

@@ -64,12 +64,16 @@ can push code to players.
    before this step never update.
 
 **Every release**
-1. Bump `VERSION` in `updater/BuildInfo.gd` (e.g. `v0.2.25`), commit, push.
-2. Run `tools\release.bat "C:\path\to\Godot_v4.8-stable_win64.exe"`. It makes
-   `build\release\` with `game.pck`, `latest.json`, `latest.sig` and `StandUpFighter.exe`.
-3. On GitHub: Releases -> Draft a new release -> tag = the version -> drag in all 4 files ->
-   Publish. Players get it the next time they start the game (they press Y / F while paused
-   to download; it's used on the launch after that).
+1. Double-click `tools\release.bat`. It raises the version by one (e.g. v0.2.26 -> v0.2.27),
+   builds and seals the update, and opens `build\release\`. (To rebuild without raising the
+   version: `tools\release.bat "" same`.)
+2. GitHub Desktop: commit `updater/BuildInfo.gd` and push.
+3. On GitHub: Releases -> Draft a new release -> tag = the new version -> drag in every file
+   from `build\release\` (plus the full-game zip for new players) -> keep "Set as the latest
+   release" ticked -> Publish. Players get it the next time they start the game (pause, then
+   Y / F to download; it's used on the next launch).
+
+Download link for players (always the newest): https://github.com/jakeOHGEE/Terrible_Fighter/releases/latest
 
 If a release is broken, publish a newer one. If a new version crashes on start-up, players'
 games go back to the previous one automatically.
