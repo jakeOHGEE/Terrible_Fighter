@@ -22,6 +22,7 @@ const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
 const Blood := preload("res://world/Blood.gd")
+const MainMenu := preload("res://world/MainMenu.gd")
 ## Blood and cuts (priority 12). False = none.
 const ENABLE_BLOOD: bool = true
 const ENABLE_SOUND: bool = false
@@ -49,6 +50,14 @@ const CAM_NAMES: Array[String] = ["Camera: side", "Camera: behind"]
 var cam_mode: int = CAM_SIDE
 var stick_override: Array = [null, null] # a Vector2 replaces that player's stick (tests)
 var paused: bool = false
+## Main menu (world/MainMenu.gd). The game opens on it; the automated tests run without a window
+## and go straight into a fight, as before. Set this false before adding the scene to skip it.
+var start_in_menu: bool = true
+var menu_open: bool = false # the main menu is up: the fight behind it is frozen
+var _menu: MainMenu
+var _menu_mask_pending: bool = false # a menu button just started / resumed the fight
+var _menu_held: int = 0 # fight buttons still held from that press: ignored until let go
+const MENU_CAM_SHIFT: float = -1.05 # slides the picture right while the menu covers the left side
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
 var p1_cpu: bool = false  # CPU vs CPU: P1 is played by its own DummyAI (V / D-pad right / HUD button)
@@ -161,6 +170,59 @@ func _ready() -> void:
 	add_child(_camera)
 	_build_hud()
 	_restart()
+	_menu = MainMenu.new()
+	_menu.name = "MainMenu"
+	add_child(_menu)
+	_menu.setup(self)
+	if DisplayServer.get_name() != "headless":
+		_menu.persist = true
+		_menu.load_settings()
+		_message("", Color.WHITE)
+		if start_in_menu:
+			open_menu()
+
+
+## Main menu up: a fresh fight stands frozen behind it and the fight HUD is put away.
+func open_menu() -> void:
+	menu_open = true
+	paused = false
+	_restart()
+	_message("", Color.WHITE)
+	_hud_layer.visible = false
+	_camera.h_offset = MENU_CAM_SHIFT
+	_menu.open("home")
+
+
+## "Fight" in the menu: close it and start from round 1 with the chosen settings.
+func start_fight() -> void:
+	menu_open = false
+	_hud_layer.visible = true
+	_menu.close()
+	_camera.h_offset = 0.0
+	_prev_debug_buttons = -1 # nothing held on the way out counts as a fresh press
+	_menu_mask_pending = true
+	_restart()
+
+
+func set_paused(p: bool) -> void:
+	paused = p
+	_message("PAUSED" if paused else "", Color.WHITE)
+	if ui_hidden:
+		_message_label.visible = paused # pausing always says so, even with the UI hidden
+	if _menu != null and not menu_open:
+		_hud_layer.visible = not paused # the pause menu covers it (and shows the update line itself)
+		if paused:
+			_menu.open("pause")
+		else:
+			_menu.close()
+
+
+## Resume picked in the pause menu: the button that picked it (A, Space, B ...) is also a
+## fight button, so it is ignored until it is let go.
+func resume_from_menu() -> void:
+	_prev_debug_buttons = -1
+	_menu_mask_pending = true
+	set_paused(false)
 
 
 func _restart() -> void:
@@ -195,14 +257,22 @@ func _snap_fighters() -> void:
 # --------------------------------------------------------------------------- frame loop
 
 func _physics_process(_delta: float) -> void:
+	if menu_open:
+		_update_devices() # pads can still claim P1 / join as P2 while the menu is up
+		return
 	_handle_debug_buttons()
-	if paused:
+	if paused or menu_open:
 		return
 	var p1: int = PadInput.read_keyboard()
 	var sticks: Array[Vector2] = [PadInput.keyboard_stick(), Vector2.ZERO]
 	for d: int in _p1_pads:
 		p1 |= PadInput.read_pad(d)
 		sticks[0] += PadInput.pad_stick(d)
+	if _menu_mask_pending:
+		_menu_mask_pending = false
+		_menu_held = p1
+	_menu_held &= p1
+	p1 &= ~_menu_held
 	var p2: int
 	if _p2_pad >= 0:
 		p2 = PadInput.read_pad(_p2_pad)
@@ -258,7 +328,7 @@ func _process(delta: float) -> void:
 		return
 	# Hold the exact pose during the impact freeze (no interpolation back and forth).
 	var frozen: bool = sim.state.hitstop > 0
-	var alpha: float = 1.0 if paused or frozen else Engine.get_physics_interpolation_fraction()
+	var alpha: float = 1.0 if paused or menu_open or frozen else Engine.get_physics_interpolation_fraction()
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
 	for i: int in 2:
@@ -336,9 +406,11 @@ func _handle_debug_buttons() -> void:
 	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause. Pad: Start pauses, Share / View (the
 	# "Back" button) restarts, D-pad left = dummy mode, D-pad up = hide all UI.
 	var b: int = 0
+	# While the pause menu is up the D-pad moves through it, so its shortcuts are off.
+	var dpad: bool = not (paused and _menu != null and _menu.visible)
 	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_BACK):
 		b |= 1
-	if Input.is_physical_key_pressed(KEY_TAB) or _p1_pad_button(JOY_BUTTON_DPAD_LEFT):
+	if Input.is_physical_key_pressed(KEY_TAB) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_LEFT)):
 		b |= 2
 	if Input.is_physical_key_pressed(KEY_C) or _p1_pad_button(JOY_BUTTON_RIGHT_STICK):
 		b |= 4
@@ -348,7 +420,7 @@ func _handle_debug_buttons() -> void:
 		b |= 16
 	if Input.is_physical_key_pressed(KEY_M):
 		b |= 32
-	if Input.is_physical_key_pressed(KEY_V) or _p1_pad_button(JOY_BUTTON_DPAD_RIGHT):
+	if Input.is_physical_key_pressed(KEY_V) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_RIGHT)):
 		b |= 64 << 8 # after the level keys 1-5
 	if (b & ~_prev_debug_buttons) & (64 << 8):
 		set_cpu_vs_cpu(not p1_cpu)
@@ -366,7 +438,7 @@ func _handle_debug_buttons() -> void:
 		set_camera_mode((cam_mode + 1) % CAM_NAMES.size())
 	if pressed & 16:
 		_set_controls_open(not _controls_open)
-	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or _p1_pad_button(JOY_BUTTON_DPAD_UP)
+	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_UP))
 	if hide_key and not _prev_hide_key:
 		set_ui_hidden(not ui_hidden)
 	_prev_hide_key = hide_key
@@ -387,10 +459,7 @@ func _handle_debug_buttons() -> void:
 		if pressed & (64 << k):
 			_set_ai_level(k)
 	if pressed & 8:
-		paused = not paused
-		_message("PAUSED" if paused else "", Color.WHITE)
-		if ui_hidden:
-			_message_label.visible = paused # pausing always says so, even with the UI hidden
+		set_paused(not paused)
 
 
 func _on_event(e: Dictionary) -> void:
