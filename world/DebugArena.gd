@@ -42,7 +42,12 @@ var ai_mode: int = DummyAI.MODE_SPAR
 var _ai: DummyAI
 var ai_level: int = DummyAI.LEVEL_AMATEUR
 var weight_classes: Array[int] = [1, 1] # Middle / Middle
-var broadcast_cam: bool = false
+## Cameras (C / right-stick click cycles them). Movement always follows the camera on screen.
+const CAM_SIDE: int = 0   # default: side-on broadcast view, both fighters across the screen
+const CAM_BEHIND: int = 1 # over P1's right shoulder, Fight Night style (the old default)
+const CAM_NAMES: Array[String] = ["Camera: side", "Camera: behind"]
+var cam_mode: int = CAM_SIDE
+var stick_override: Array = [null, null] # a Vector2 replaces that player's stick (tests)
 var paused: bool = false
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
@@ -80,6 +85,21 @@ var updater: Updater
 var _update_label: Label
 var _prev_update_key: bool = false
 var _fov_kick: float = 0.0 # degrees the camera zooms in on a power shot (decays fast)
+# Side camera: horizontal direction from the action out to the camera. It turns smoothly to stay
+# side-on and keeps whichever side it is on, so fighters swap screen sides like on TV.
+var _side_dir: Vector3 = Vector3(0, 0, 1)
+var _side_turn_v: float = 0.0 # its turning speed (rad/s)
+var _cam_vel: Vector3 = Vector3.ZERO # camera follow speed (m/s)
+var _side_need: float = 4.6 # how far back the side camera wants to be to frame both fighters
+var _fov_kick_prev: float = 0.0 # last frame's punch-in, taken off before easing to the goal fov
+# Movement sector per player (PadInput.screen_move_sector), for its hysteresis.
+var _move_sector: Array[int] = [-1, -1]
+# On a camera switch a held stick keeps the old camera's directions until it is released.
+var _move_latch: Array[bool] = [false, false]
+var _latched_cam: Transform3D = Transform3D.IDENTITY
+var _latched_fov: float = 34.0
+var _view_xf: Transform3D = Transform3D.IDENTITY # where the camera is settling (see _camera_goal)
+var _view_fov: float = 34.0
 var _prev_mute_key: bool = false
 var _prev_hide_key: bool = false
 var ui_hidden: bool = false # "hide all": every on-screen element except the end-of-fight summary
@@ -174,15 +194,38 @@ func _physics_process(_delta: float) -> void:
 	if paused:
 		return
 	var p1: int = PadInput.read_keyboard()
+	var sticks: Array[Vector2] = [PadInput.keyboard_stick(), Vector2.ZERO]
 	for d: int in _p1_pads:
 		p1 |= PadInput.read_pad(d)
-	if p1_override >= 0:
-		p1 = p1_override
+		sticks[0] += PadInput.pad_stick(d)
 	var p2: int
 	if _p2_pad >= 0:
 		p2 = PadInput.read_pad(_p2_pad)
+		sticks[1] = PadInput.pad_stick(_p2_pad)
+	elif stick_override[1] != null:
+		p2 = 0 # a test drives P2's stick: the AI stays out
 	else:
 		p2 = _ai.think(sim.state, 1, ai_mode)
+	# Movement is camera-relative: the stick's screen direction becomes the sim's
+	# toward / away / circle bits here, so the sim never sees the camera.
+	var human: Array[bool] = [true, _p2_pad >= 0 or stick_override[1] != null]
+	for i: int in 2:
+		if stick_override[i] != null:
+			sticks[i] = stick_override[i]
+		if not human[i]:
+			_move_sector[i] = -1
+			continue
+		if sticks[i].length() < PadInput.STICK_DEADZONE:
+			_move_latch[i] = false # stick back to neutral: follow the camera again
+		var cam_xf: Transform3D = _latched_cam if _move_latch[i] else _view_xf
+		var fov: float = _latched_fov if _move_latch[i] else _view_fov
+		var ref: Vector3 = (_curr_pos[0] + _curr_pos[1]) * 0.5
+		_move_sector[i] = PadInput.screen_move_sector(sticks[i], cam_xf, fov, _curr_pos[i], _curr_pos[1 - i], ref, _move_sector[i])
+	p1 |= PadInput.sector_bits(_move_sector[0])
+	if human[1]:
+		p2 |= PadInput.sector_bits(_move_sector[1])
+	if p1_override >= 0:
+		p1 = p1_override
 	if p2_override >= 0:
 		p2 = p2_override
 	for i: int in 2:
@@ -307,7 +350,7 @@ func _handle_debug_buttons() -> void:
 		ai_mode = (ai_mode + 1) % DummyAI.MODE_COUNT
 		_message("Dummy: " + DummyAI.MODE_NAMES[ai_mode], Color.WHITE)
 	if pressed & 4:
-		broadcast_cam = not broadcast_cam
+		set_camera_mode((cam_mode + 1) % CAM_NAMES.size())
 	if pressed & 16:
 		_set_controls_open(not _controls_open)
 	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or _p1_pad_button(JOY_BUTTON_DPAD_UP)
@@ -438,6 +481,7 @@ func _on_event(e: Dictionary) -> void:
 				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
 		"round_start":
 			_snap_fighters()
+			_snap_camera()
 			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
 		"tko":
 			_message("TKO!", Color(1, 0.2, 0.2))
@@ -616,9 +660,38 @@ func _world_pos(f: FighterState) -> Vector3:
 	return Vector3(float(f.pos_x) * MM_TO_M, 0.0, float(f.pos_y) * MM_TO_M)
 
 
-func _update_camera(delta: float) -> void:
-	var p1: Vector3 = _render_pos[0]
-	var p2: Vector3 = _render_pos[1]
+## Side camera framing (UFC-style broadcast angle).
+const SIDE_FOV: float = 34.0     # long lens from further back, like TV: little perspective warp
+const SIDE_MAX_FOV: float = 70.0   # widest it opens up when a wall pulls it in (wider looks warped)
+const SIDE_MIN_DIST: float = 4.6   # closest it sits to the fighters' midpoint (m)
+const SIDE_MAX_DIST: float = 7.5
+const SIDE_EDGE_M: float = 0.95    # room left beside each fighter for kicks and lean
+const SIDE_HEIGHT: float = 2.0     # lens height; looks down at the fighters so footwork and depth read
+const SIDE_LOOK_Y: float = 1.0
+const SIDE_DEPTH_DEG: float = 4.0  # turned slightly off square, toward the left fighter's back
+const SIDE_TURN_TIME: float = 0.2  # how quickly it swings to stay side-on (s, critically damped)
+const SIDE_SLIDE_DEG: float = 20.0 # how far round it may slide along a wall to keep its distance
+const SIDE_MAX_TURN: float = 1.4  # fastest swing (rad/s, ~80 deg/s): close fighters pivoting can't whip it
+const BEHIND_FOV: float = 55.0
+const CAMERA_STOP_SLACK: float = 0.25 # see the last-resort stop in _update_camera
+const CAMERA_FOLLOW_TIME: float = 0.3 # how quickly the camera catches up with where it wants to be (s)
+
+
+func set_camera_mode(mode: int) -> void:
+	if mode == cam_mode:
+		return
+	# A stick already held keeps moving the way it was going until it is let go.
+	_latched_cam = _view_xf
+	_latched_fov = _view_fov
+	_move_latch = [true, true]
+	cam_mode = mode
+	_message(CAM_NAMES[cam_mode], Color.WHITE, 60)
+	_snap_camera()
+
+
+## Where the camera wants to be: [position, look-at point, fov]. `delta` < 0 snaps the side
+## camera's direction straight to its target (fight start, new round, camera switch).
+func _camera_goal(p1: Vector3, p2: Vector3, delta: float) -> Array:
 	var mid: Vector3 = (p1 + p2) * 0.5
 	var fwd: Vector3 = p2 - p1
 	fwd.y = 0
@@ -626,23 +699,107 @@ func _update_camera(delta: float) -> void:
 		fwd = Vector3(0, 0, -1)
 	fwd = fwd.normalized()
 	var right: Vector3 = fwd.cross(Vector3.UP)
-	var gap: float = p1.distance_to(p2)
+	var gap: float = Vector2(p2.x - p1.x, p2.z - p1.z).length()
 	var desired: Vector3
-	var look: Vector3 = mid + Vector3.UP * 1.2
-	if broadcast_cam:
-		desired = mid - right * (4.6 + gap * 0.7) + Vector3.UP * 2.0
+	var look: Vector3
+	var fov: float = BEHIND_FOV
+	if cam_mode == CAM_SIDE:
+		# Square to the line between the fighters, on whichever side the camera already is, so it
+		# never whips around; when they trade places it lets them swap sides on screen. At the
+		# start of a fight / round P1 is on the left (camera on P1's right-hand side).
+		var perp: Vector3 = right
+		if delta >= 0.0 and perp.dot(_side_dir) < 0.0:
+			perp = -perp
+		var screen_right: Vector3 = (-perp).cross(Vector3.UP)
+		var goal: Vector3 = (perp - screen_right * tan(deg_to_rad(SIDE_DEPTH_DEG))).normalized()
+		look = mid + Vector3.UP * SIDE_LOOK_Y
+		var lens: Vector3 = Vector3(look.x, SIDE_HEIGHT, look.z)
+		# Back off just enough to fit both fighters across the screen.
+		var vp: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16, 9)
+		var aspect: float = vp.x / maxf(vp.y, 1.0)
+		var tan_h: float = tan(deg_to_rad(SIDE_FOV) * 0.5) * aspect
+		var dist: float = clampf((gap * 0.5 + SIDE_EDGE_M) / tan_h, SIDE_MIN_DIST, SIDE_MAX_DIST)
+		# Walls and heavy bags: if the square-on spot is blocked, slide around along the wall to the
+		# nearest angle (up to SIDE_SLIDE_DEG either way) that has the room, like a camera operator
+		# stepping along the barrier. Only if none has, it pulls in and widens the lens (below).
+		if _arena != null and GymArena.camera_room(lens, goal) < dist:
+			var best_dir: Vector3 = goal
+			var best_room: float = GymArena.camera_room(lens, goal)
+			for step: int in range(1, int(SIDE_SLIDE_DEG / 5.0) + 1):
+				var found: bool = false
+				for sgn: float in [1.0, -1.0]:
+					var d: Vector3 = goal.rotated(Vector3.UP, deg_to_rad(5.0 * step) * sgn)
+					var rm: float = GymArena.camera_room(lens, d)
+					if rm > best_room + 0.05:
+						best_room = rm
+						best_dir = d
+					if rm >= dist:
+						found = true
+				if found:
+					break
+			goal = best_dir
+		if delta < 0.0:
+			_side_dir = goal
+			_side_turn_v = 0.0
+		elif delta > 0.0:
+			# Critically damped turn (eases in and out, so neither a new goal nor the wall slide's
+			# steps ever kick it), slower when they stand nearly on one spot (the line between them
+			# is noisy there), and never faster than SIDE_MAX_TURN.
+			var t: float = SIDE_TURN_TIME / maxf(clampf((gap - 0.3) / 0.6, 0.0, 1.0), 0.15)
+			var a: float = atan2(_side_dir.x, _side_dir.z)
+			var change: float = -wrapf(atan2(goal.x, goal.z) - a, -PI, PI)
+			var omega: float = 2.0 / t
+			var x: float = omega * delta
+			var ex: float = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+			var temp: float = (_side_turn_v + omega * change) * delta
+			_side_turn_v = clampf((_side_turn_v - omega * temp) * ex, -SIDE_MAX_TURN, SIDE_MAX_TURN)
+			# goal + (change + temp) * ex, written relative to a so the angle wrap can't bite.
+			var na: float = a - change + (change + temp) * ex
+			if absf(na - a) > SIDE_MAX_TURN * delta:
+				na = a + signf(na - a) * SIDE_MAX_TURN * delta
+			_side_dir = Vector3(sin(na), 0.0, cos(na))
+		var room: float = GymArena.camera_room(lens, _side_dir) if _arena != null else 99.0
+		desired = lens + _side_dir * clampf(room, 1.4, dist)
+		# The lens is set from where the camera really ends up (_update_camera), so a camera
+		# pulled in by a wall widens just enough to keep the same framing.
+		fov = SIDE_FOV
+		_side_need = dist
 	else: # over P1's right shoulder, Fight Night style
 		desired = p1 - fwd * (2.4 + gap * 0.3) + right * 1.05 + Vector3.UP * 2.1
 		look = p1.lerp(p2, 0.62) + Vector3.UP * 1.1
-	# No clamp: the camera may go outside the cage; the fence shader clears the view.
+	# The camera may go outside the cage; the fence shader clears the view.
 	# Aim a little left of the action so the fighters sit right of the controls panel.
 	if _controls_panel != null and _controls_open:
-		var screen_right: Vector3 = (look - desired).cross(Vector3.UP).normalized()
-		look -= screen_right * 0.55
+		var sr: Vector3 = (look - desired).cross(Vector3.UP).normalized()
+		look -= sr * 0.55
 	if _arena != null:
 		desired = GymArena.clamp_camera(desired) # stay inside the gym's walls
+	# The view the camera is settling into (no hit shake). Movement is read through this, not the
+	# camera's eased in-between position: while a fighter circles the camera trails him a little,
+	# and reading the stick through that lag would bend "down" into "back" and spiral him outward.
+	if desired.distance_to(look) > 0.01:
+		_view_xf = Transform3D(Basis(), desired).looking_at(look, Vector3.UP)
+		_view_fov = fov
+		if cam_mode == CAM_SIDE:
+			_view_fov = _side_fov(Vector2(desired.x - mid.x, desired.z - mid.z).length())
+	return [desired, look, fov]
+
+
+func _update_camera(delta: float) -> void:
+	var goal: Array = _camera_goal(_render_pos[0], _render_pos[1], delta)
+	var desired: Vector3 = goal[0]
+	var look: Vector3 = goal[1]
 	var k: float = 1.0 - exp(-6.0 * delta)
-	_camera.position = _camera.position.lerp(desired, k)
+	# Critically damped follow (eases in and out), so a bend in the goal's path, such as a wall
+	# starting to pull it in, never jolts the picture.
+	if delta > 0.0:
+		var omega: float = 2.0 / CAMERA_FOLLOW_TIME
+		var x: float = omega * delta
+		var ex: float = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+		var change: Vector3 = _camera.position - desired
+		var temp: Vector3 = (_cam_vel + change * omega) * delta
+		_cam_vel = (_cam_vel - temp * omega) * ex
+		_camera.position = desired + (change + temp) * ex
 	# Camera kick spring (natural frequency 18 rad/s, damping ratio 0.5), substepped for stability.
 	var steps: int = clampi(int(ceil(delta * 240.0)), 1, 8)
 	var h: float = delta / float(steps)
@@ -651,9 +808,38 @@ func _update_camera(delta: float) -> void:
 		_cam_kick += _cam_kick_v * h
 	_camera.look_at(look + _cam_kick * 0.6, Vector3.UP)
 	_camera.position += _cam_kick * 0.4
+	if _arena != null:
+		_camera.position = GymArena.clamp_camera(_camera.position, CAMERA_STOP_SLACK) # a hit kick can't push it into a wall
+		# Last-resort stop on where the camera really is (not just where it is heading): while it eases
+		# toward its goal it could otherwise trail through a wall or a heavy bag. It allows a little
+		# (CAMERA_STOP_SLACK) into the margins its goal keeps, so it rarely has to shove the camera.
+		var anchor: Vector3 = (_render_pos[0] + _render_pos[1]) * 0.5
+		anchor.y = _camera.position.y
+		var v: Vector3 = _camera.position - anchor
+		var reach: float = v.length()
+		if reach > 0.01:
+			var allowed: float = GymArena.camera_room(anchor, v / reach, CAMERA_STOP_SLACK)
+			if reach > allowed:
+				_camera.position = anchor + v / reach * allowed
+	# Lens: the side camera widens only as far as a wall has pulled it in, so the fighters keep the
+	# same size on screen (it follows the camera's own smooth movement, so no extra easing).
+	var base_fov: float = lerpf(_camera.fov + _fov_kick_prev, float(goal[2]), k)
+	if cam_mode == CAM_SIDE:
+		var mid: Vector3 = (_render_pos[0] + _render_pos[1]) * 0.5
+		var actual: float = Vector2(_camera.position.x - mid.x, _camera.position.z - mid.z).length()
+		base_fov = _side_fov(actual)
 	# Camera punch: a quick zoom-in on power shots, gone in ~0.2 s.
 	_fov_kick *= exp(-delta * 11.0)
-	_camera.fov = 55.0 - _fov_kick
+	_camera.fov = base_fov - _fov_kick
+	_fov_kick_prev = _fov_kick
+
+
+## Side camera lens for a camera `dist` metres from the fighters' midpoint: the normal long lens,
+## opened up (to SIDE_MAX_FOV at most) when a wall holds it closer than it wants to be.
+func _side_fov(dist: float) -> float:
+	if dist >= _side_need or dist < 0.1:
+		return SIDE_FOV
+	return minf(rad_to_deg(2.0 * atan(tan(deg_to_rad(SIDE_FOV) * 0.5) * _side_need / dist)), SIDE_MAX_FOV)
 
 
 ## Knock the camera along the hit direction (attacker -> defender), sized by the hit.
@@ -666,11 +852,15 @@ func _kick_camera(defender: int, power: float) -> void:
 
 
 func _snap_camera() -> void:
-	var p1: Vector3 = _world_pos(sim.fighter(0))
-	var p2: Vector3 = _world_pos(sim.fighter(1))
-	var fwd: Vector3 = (p2 - p1).normalized()
-	_camera.position = p1 - fwd * 3.0 + Vector3.UP * 1.85
-	_camera.look_at((p1 + p2) * 0.5 + Vector3.UP * 1.25, Vector3.UP)
+	var goal: Array = _camera_goal(_world_pos(sim.fighter(0)), _world_pos(sim.fighter(1)), -1.0)
+	_camera.position = goal[0]
+	_camera.look_at(goal[1], Vector3.UP)
+	_camera.fov = goal[2]
+	_fov_kick = 0.0
+	_fov_kick_prev = 0.0
+	_cam_kick = Vector3.ZERO
+	_cam_kick_v = Vector3.ZERO
+	_cam_vel = Vector3.ZERO
 
 
 # --------------------------------------------------------------------------- physics world (ragdolls only)
@@ -843,7 +1033,7 @@ const SECTION_COLOR: Color = Color(0.55, 0.75, 1.0)
 # [section, [[pad input, keyboard input, action], ...]]
 const CONTROLS: Array = [
 	["MOVEMENT", [
-		["Left stick", "W A S D", "Move in / out, circle"],
+		["Left stick", "W A S D", "Move the way you push on screen"],
 	]],
 	["DEFENSE", [
 		["RT (hold)", "Space (hold)", "High guard (head)"],

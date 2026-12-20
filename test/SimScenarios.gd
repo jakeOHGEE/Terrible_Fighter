@@ -960,16 +960,16 @@ static func test_no_stamina_back_on_cancel() -> String:
 	run(sim, 1, {1: FightInput.REAR | FightInput.MOD_HOOK}, {1: FightInput.LEAD})
 	if f.move_id != MoveDB.REAR_HOOK:
 		return "setup: the rear hook should be winding up"
-	var ev: Array[Dictionary] = run(sim, 30, {}, {})
-	var interrupted: bool = false
-	for e: Dictionary in ev:
-		if e["type"] == "hit" and int(e["defender"]) == 0:
-			interrupted = true
-	if not interrupted:
-		return "setup: the jab should interrupt the hook"
-	if f.stamina > Cfg.MAX_STAMINA - hook:
-		return "an interrupted hook keeps its full cost (stamina %d, should be at most %d)" % [f.stamina, Cfg.MAX_STAMINA - hook]
-	return ""
+	for _k: int in 30:
+		for e: Dictionary in sim.step(0, 0):
+			if e["type"] == "hit" and int(e["defender"]) == 0:
+				# Checked on the frame it's interrupted (normal recovery starts again after).
+				if f.move_id != MoveDB.NONE:
+					return "setup: the hook should be interrupted"
+				if f.stamina > Cfg.MAX_STAMINA - hook:
+					return "an interrupted hook keeps its full cost (stamina %d, should be at most %d)" % [f.stamina, Cfg.MAX_STAMINA - hook]
+				return ""
+	return "setup: the jab should interrupt the hook"
 
 
 ## Moving while punching: costs more stamina and lands softer. Kicks aren't affected.
@@ -1427,10 +1427,21 @@ static func test_ai_backs_off_when_hurt() -> String:
 	return ""
 
 
+## Summed over seeds 21-32: one 90 s spar is mostly luck (phase 4 check: even before phase 4 the
+## Champion out-landed the Amateur on only 4 of 6 single seeds), twelve of them show the level.
 static func _level_stats(level: int) -> Dictionary:
+	var total: Dictionary = {"defended": 0, "landed_on_ai": 0, "ai_landed": 0}
+	for s: int in range(21, 33):
+		var one: Dictionary = _level_stats_seed(level, s)
+		for key: String in total.keys():
+			total[key] = int(total[key]) + int(one[key])
+	return total
+
+
+static func _level_stats_seed(level: int, seed_value: int) -> Dictionary:
 	# Same busy player against each level.
-	var sim: FightSim = FightSim.new(21)
-	var ai: DummyAI = DummyAI.new(21)
+	var sim: FightSim = FightSim.new(seed_value)
+	var ai: DummyAI = DummyAI.new(seed_value)
 	ai.level = level
 	var stats: Dictionary = {"defended": 0, "landed_on_ai": 0, "ai_landed": 0}
 	for k: int in 5400:
@@ -1447,7 +1458,7 @@ static func _level_stats(level: int) -> Dictionary:
 			if e["type"] == "hit" and int(e["defender"]) == 0:
 				stats["ai_landed"] = int(stats["ai_landed"]) + 1
 		if sim.state.winner != -1:
-			sim = FightSim.new(21 + k)
+			sim = FightSim.new(seed_value + k)
 	return stats
 
 

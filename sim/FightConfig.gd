@@ -50,9 +50,9 @@ const MOVING_PUNCH_COST_PERMILLE: int = 400        # up to +40% stamina
 const MOVING_PUNCH_DAMAGE_LOSS_PERMILLE: int = 250 # up to 25% less damage
 # Phase 4: a stagger takes stamina, more the worse it is (flinch line -> just short of a fall);
 # a hit that knocks him off his feet takes the most, a leg stumble a little.
-const STAGGER_STAMINA_MIN: int = 300
-const STAGGER_STAMINA_MAX: int = 1400
-const STAGGER_FALL_STAMINA: int = 1800
+const STAGGER_STAMINA_MIN: int = 200
+const STAGGER_STAMINA_MAX: int = 900
+const STAGGER_FALL_STAMINA: int = 1200
 const STUMBLE_STAMINA: int = 250
 # Teep pushback grows with the kicker's forward momentum (stepping teep) and shrinks backing away.
 const TEEP_PUSH_PER_MM: int = 30        # +2% push per mm/frame of forward speed
@@ -263,10 +263,11 @@ const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
 const OVERWORK_LINE_PERMILLE: int = 250  # below 25% of your max...
 const OVERWORK_LOSS_PERMILLE: int = 75   # ...7.5% of whatever you spend comes off max stamina (was 3%)
 const OVERWORK_EMPTY_LOSS: int = 375     # and emptying the tank costs 375 max stamina (3.75%; was 150)
-# Phase 4: every lasting stamina loss (overwork above, body shots, whiffed kicks) is 2.5x what it
-# was, so a hard fight wears the tank down for good. Body shots' max_stamina_drain in MoveDB is
-# scaled by this when they land, instead of editing every move.
-const MAX_STAMINA_DRAIN_PERMILLE: int = 2500
+# Phase 4: lasting stamina loss is about 2.5x what it was, so a hard fight wears the tank down
+# for good (overwork and whiffed kicks 2.5x; body shots' max_stamina_drain in MoveDB is scaled by
+# this when they land, instead of editing every move). Measured CPU vs CPU (12 rounds, levels 1
+# and 3): ~760 max stamina lost per fighter per round before, ~1600-1900 after.
+const MAX_STAMINA_DRAIN_PERMILLE: int = 2300
 # A head kick needs room: thrown closer than this it comes out as a body kick.
 const HEAD_KICK_MIN_RANGE_MM: int = 850 
 const ROUND_BREAK_FRAMES: int = 5 * 60           # short for testing; broadcast rules use 60 s

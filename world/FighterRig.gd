@@ -164,7 +164,33 @@ var _rag_mesh: Dictionary = {}    # part -> its ragdoll piece (the skin follows 
 var _bounce_t: float = -1.0       # guard-bounce clip clock (0..1), -1 = not started
 var _clip_w: Dictionary = {"bounce": 0.0, "walk": 0.0}
 var _shorts_mat: StandardMaterial3D
-var _tired: float = 0.0          # smoothed fatigue 0..1 (guard sag, hunch, heavy breathing)
+var _tired: float = 0.0          # smoothed fatigue 0..1 (guard sag, hunch)
+# Heavy breathing (phase 4)
+const BREATH_CLEAR_SHARE: float = 0.5   # heavy breathing lasts until the tank is back to 50%
+const BREATH_RATE_MIN: float = 3.4      # rad/s of the breath clock: winded, but settling
+const BREATH_RATE_MAX: float = 6.5      # rad/s: just emptied the tank
+const BREATH_RATE_UP: float = 6.0       # rad/s per s the pace can rise (never while recovering)
+const BREATH_RATE_DOWN: float = 0.5     # rad/s per s it settles while he recovers
+const BREATH_ROT: float = 0.03          # chest heave (shoulder roll, rad)
+const BREATH_LIFT: float = 0.014        # chest heave (lift, m)
+const BREATH_FADE_PER_S: float = 1.5
+var _winded: bool = false
+var _breath_phase: float = 0.0
+var _breath_rate: float = BREATH_RATE_MIN
+var _breath_w: float = 0.0
+var _breath_prev_stam: int = -1
+# Stagger stumble (phase 4)
+const STAG_DIP: float = 0.06
+const STAG_BACK: float = 0.06
+const STAG_LEAN: float = 0.16
+const STAG_SWAY: float = 0.05
+const STAG_SWAY_ROT: float = 0.1
+const STAG_STEP_EAGER: float = 0.5   # feet step at up to half the usual distance off their spot
+const STAG_STEP_LIFT: float = 2.0    # and lift up to 3x as high (scrambling, not skimming)
+var _stag_t: float = 0.0          # seconds left of the stumble
+var _stag_dur: float = 0.0
+var _stag_s: float = 0.0          # how bad (0..1)
+var _stag_side: float = 1.0       # which way the first sway goes (alternates)
 
 var weight_class: int = 1
 const WEIGHT_SCALE: Array[Vector3] = [Vector3(0.94, 0.97, 0.94), Vector3.ONE, Vector3(1.13, 1.03, 1.13)]
@@ -326,6 +352,7 @@ func _build() -> void:
 ## Snap everything to the current position (fight start, new round, teleports).
 func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	clear_ragdoll()
+	_stag_t = 0.0
 	position = world_pos
 	_face(facing_target)
 	_prev_render_pos = world_pos
@@ -625,11 +652,31 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var off: Vector3 = Vector3.ZERO
 	var striking: bool = false
 	if tw > 0.0:
-		# Shoulders roll forward, knees soften, and the chest heaves (faster the emptier).
-		var breath: float = sin(_time * lerpf(4.0, 7.5, tw))
-		rot.x -= 0.1 * tw + 0.025 * tw * breath
-		off.y += -0.025 * tw + 0.012 * tw * breath
+		# Shoulders roll forward and knees soften.
+		rot.x -= 0.1 * tw
+		off.y += -0.025 * tw
 		off.z += 0.02 * tw
+	# ---- heavy breathing (phase 4): starts once he's tired (below the fatigue line or gassed) and
+	# lasts until the tank is back to BREATH_CLEAR_SHARE. Its own phase clock, so a change of pace
+	# never jumps; the pace only rises while he's spending, and only slows while he recovers.
+	var breath_w: float = _update_breath(f, delta)
+	if breath_w > 0.001:
+		var breath: float = sin(_breath_phase)
+		rot.x -= BREATH_ROT * breath_w * breath
+		off.y += BREATH_LIFT * breath_w * breath
+
+	# ---- stagger stumble (phase 4): knocked off balance, he lurches back, sways side to side and
+	# the feet scramble (quicker, higher steps in _update_feet) - longer and bigger the worse it was.
+	if _stag_t > 0.0:
+		_stag_t = maxf(0.0, _stag_t - delta)
+		var sp_t: float = 1.0 - _stag_t / maxf(0.001, _stag_dur)
+		var env: float = sin(PI * sp_t)
+		var sway: float = sin(sp_t * PI * 3.0) * (1.0 - sp_t)
+		off.y -= STAG_DIP * _stag_s * env
+		off.z += STAG_BACK * _stag_s * env
+		rot.x += STAG_LEAN * _stag_s * env
+		rot.z += STAG_SWAY_ROT * _stag_s * sway * _stag_side
+		off.x += STAG_SWAY * _stag_s * sway * _stag_side
 
 	# ---- stumble on damaged legs: the knee gives, he dips and lurches forward
 	if f.stumble > 0:
@@ -1319,7 +1366,7 @@ func _foot_world(side: String) -> Vector3:
 		return ft["planted"]
 	var e: float = t * t * (3.0 - 2.0 * t)
 	var p: Vector3 = (ft["from"] as Vector3).lerp(ft["to"], e)
-	p.y += sin(PI * t) * STEP_LIFT
+	p.y += sin(PI * t) * STEP_LIFT * float(ft.get("lift", 1.0))
 	return p
 
 
@@ -1353,6 +1400,9 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 	# has carried the feet a step's worth off their spots.
 	var half: float = clampf(speed * GAIT_STRIDE_PER_SPEED, STEP_TRIGGER, GAIT_STRIDE_MAX)
 	var trigger: float = half
+	if _stag_t > 0.0:
+		# Staggered: the feet scramble to get back under him - they go sooner (phase 4).
+		trigger *= 1.0 - STAG_STEP_EAGER * _stag_s
 	var step_time: float = STEP_TIME * 1.4
 	var lead_in: Vector3 = Vector3.ZERO
 	var dir: Vector3 = Vector3.ZERO
@@ -1433,6 +1483,7 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 	ft["to"] = _keep_stance(side, to, _foot_world(other))
 	ft["t"] = 0.0
 	ft["dur"] = step_time
+	ft["lift"] = 1.0 + STAG_STEP_LIFT * _stag_s if _stag_t > 0.0 else 1.0
 	_last_step_side = side
 
 
@@ -1549,6 +1600,36 @@ func on_stagger(eff: int, save: bool) -> void:
 	_tone = maxf(_tone, clampf(s * 0.8, 0.0, 1.0))
 	if save:
 		_save = 0.65
+	# Stumble: from the flinch line (just staggered) to the fall line (nearly down).
+	var sev: float = clampf(float(eff - Cfg.BALANCE_FLINCH) / float(Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH), 0.15, 1.0)
+	_stag_s = maxf(_stag_s if _stag_t > 0.0 else 0.0, sev * (0.5 if reduced_motion else 1.0))
+	_stag_dur = 0.35 + 0.55 * sev
+	_stag_t = _stag_dur
+	_stag_side = -_stag_side
+
+
+## Heavy breathing weight (0..1) this frame; advances the breath clock.
+func _update_breath(f: FighterState, delta: float) -> float:
+	var share: float = float(f.stamina) / float(maxi(1, f.max_stamina))
+	if f.is_gassed() or f.fatigue_pm() > 0:
+		_winded = true
+	elif share >= BREATH_CLEAR_SHARE:
+		_winded = false
+	# How hard: full at empty / gassed, easing to a lighter (still visible) heave at 50%.
+	var depth: float = 1.0 if f.is_gassed() else clampf((BREATH_CLEAR_SHARE - share) / BREATH_CLEAR_SHARE, 0.0, 1.0)
+	var target_w: float = lerpf(0.55, 1.0, depth) if _winded else 0.0
+	_breath_w = move_toward(_breath_w, target_w, BREATH_FADE_PER_S * delta)
+	var target_rate: float = lerpf(BREATH_RATE_MIN, BREATH_RATE_MAX, depth)
+	var recovering: bool = _breath_prev_stam >= 0 and f.stamina > _breath_prev_stam
+	_breath_prev_stam = f.stamina
+	if target_rate > _breath_rate and not recovering:
+		_breath_rate = move_toward(_breath_rate, target_rate, BREATH_RATE_UP * delta)
+	elif target_rate < _breath_rate:
+		_breath_rate = move_toward(_breath_rate, target_rate, BREATH_RATE_DOWN * delta)
+	if _breath_w <= 0.001:
+		_breath_rate = BREATH_RATE_MIN # next time starts from a calm pace and builds with spending
+	_breath_phase = fmod(_breath_phase + _breath_rate * delta, TAU)
+	return _breath_w
 
 
 ## Slammed into the fence: rattled, and bounced back off it toward the middle.
@@ -1593,6 +1674,7 @@ func _step_springs(delta: float, f: FighterState) -> void:
 ## Swap the animated mannequin for physics bodies and launch them away from the attacker.
 func start_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool) -> void:
 	clear_ragdoll()
+	_stag_t = 0.0 # the stumble is over: he is going down
 	_ragdoll = Node3D.new()
 	_ragdoll.name = "Ragdoll%d" % (index + 1)
 	_ragdoll_parent.add_child(_ragdoll)
