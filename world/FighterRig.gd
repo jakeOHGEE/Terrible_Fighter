@@ -74,8 +74,8 @@ const GAIT_STRIDE_MAX: float = 0.24   # longest half-stride (phase 2: was 0.2; t
 const GAIT_STEP_MIN: float = 0.15
 const GAIT_STEP_MAX: float = 0.26
 const GAIT_OVERLAP: float = 0.35     # the other foot may lift once this one is 35% through (footwork pass: was 0.6, the stance stretched into a lunge before the drag)
-const STANCE_MIN_LEN: float = 0.3     # lead foot at least this far in front of the rear foot
-const STANCE_MAX_LEN: float = 0.9     # ... and at most this far (no splits)
+const STANCE_MIN_LEN: float = 0.34    # lead foot at least this far in front of the rear foot
+const STANCE_MAX_LEN: float = 0.82    # ... and at most this far (footwork pass: was 0.9, read as a lunge)
 const STANCE_MIN_WIDTH: float = 0.18  # feet stay this far apart sideways (never cross)
 const STANCE_MAX_WIDTH: float = 0.75  # ... and no further (circling doesn't spread the legs)
 const STEP_REACH_DROP: float = 0.08  # a step may only land where the leg reaches with the hips this low
@@ -94,7 +94,8 @@ const HIP_TRAVEL_YAW: float = 0.09   # rad per m/s sideways: hips turn toward th
 const HIP_TRAVEL_MAX: float = 0.13
 const TRAVEL_HIP_OMEGA: float = 14.0 # the hips turn first...
 const TRAVEL_SHOULDER_OMEGA: float = 7.0 # ...the shoulders follow a beat later
-const STANCE_SINK: float = 0.0      # hips sit this much lower in stance (knees never straight)
+const STANCE_SINK: float = 0.025     # hips sit this much lower in stance (knees never straight); eased out during strikes
+const STANCE_SINK_RATE: float = 0.35 # m/s the stance sink eases in / out
 const STEP_FOLLOW: float = 0.08      # the trailing foot follows (instead of the same foot again) past this
 const GAIT_REACH: float = 0.4        # a planted foot this far behind steps no matter what
 # Shoved (knockback still sliding out in the sim, e.g. a momentum teep): the feet shuffle back at
@@ -147,6 +148,7 @@ const ADAPT_CLOSE_FROM: float = 0.12 # closer than 12 cm inside its range a stri
 const ADAPT_CLOSE_SPAN: float = 0.2  # ...fully 32 cm inside: arm / leg bent, hips back over the rear leg
 const STEP_IN_MAX: float = 0.1       # long range: the front foot steps in this far (look only)
 const FOOT_MOD_RATE: float = 18.0    # heel / pivot / step-in follow at this rate (no snaps on cancels)
+const KICK_FOOT_MOD_RATE: float = 60.0 # the kicking foot drops its stance heel / turn-out this fast
 const POLE_OMEGA: float = 28.0       # how fast elbows / knees turn to a new direction
 const WEIGHT_OMEGA: float = 16.0     # weight shift follows the steps through a spring (no wobble)
 
@@ -279,6 +281,9 @@ var _hip_counter: float = 0.0      # extra hip yaw from the walk (hips swing aga
 var _hip_drop: float = 0.0         # how far the pelvis sinks so long steps stay in reach of both feet
 var _prev_local_v: Vector3 = Vector3.ZERO
 var _lean: Vector3 = Vector3.ZERO
+var _sink: float = 0.0
+var _sim_spd_last: float = 0.0 # footwork pass: the sim's speed last tick (m/s) ...
+var _braking: bool = false     # ... and whether it is slowing down
 var _travel: Dictionary = {"hip": Vector3.ZERO, "sh": Vector3.ZERO} # footwork pass: hip / shoulder turn into travel
 var _travel_v: Dictionary = {"hip": Vector3.ZERO, "sh": Vector3.ZERO}
 var _last_step_side: String = ""
@@ -912,7 +917,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	# ---- heel lift, foot pivot and step-in follow smoothly (a cancelled strike doesn't snap them)
 	for side_m: String in ["lead", "rear"]:
 		var cur_m: Vector3 = _foot_mod[side_m]
-		_foot_mod[side_m] = cur_m.lerp(foot_mod_target[side_m], clampf(delta * FOOT_MOD_RATE, 0.0, 1.0))
+		# A kicking foot leaves the canvas: its stance turn-out goes quickly so the knee's aim isn't
+		# skewed by it.
+		var rate_m: float = KICK_FOOT_MOD_RATE if kick_foot.has(side_m) else FOOT_MOD_RATE
+		_foot_mod[side_m] = cur_m.lerp(foot_mod_target[side_m], clampf(delta * rate_m, 0.0, 1.0))
 	# A pivoting foot turns its knee with it (the rear knee turns in on a cross).
 	lead_knee = Basis(Vector3.UP, float((_foot_mod["lead"] as Vector3).y) * 0.7) * lead_knee
 	rear_knee = Basis(Vector3.UP, float((_foot_mod["rear"] as Vector3).y) * 0.7) * rear_knee
@@ -988,8 +996,9 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		-local_v.x * 0.01 - local_a.x * 0.0015), clampf(delta * 8.0, 0.0, 1.0))
 	if not down:
 		rot += _lean.limit_length(0.1)
-		# Mid-strike the key poses own the hips (moving them off the feet would cost reach).
-		_follow(_act, _act_v, "ws", _weight_shift(local_v, 0.0 if striking else 1.0), WEIGHT_OMEGA, delta)
+		# Mid-strike the key poses own the hips (moving them off the feet would cost reach), except
+		# on a punch thrown on the move, where the feet keep stepping and the hips ride over them.
+		_follow(_act, _act_v, "ws", _weight_shift(local_v, _punch_move if striking else 1.0), WEIGHT_OMEGA, delta)
 		off += _act["ws"]
 	# Hips turn toward the way he is stepping (circling, sliding sideways) and the shoulders follow
 	# a beat later; a quick change of direction swings them back the same way (footwork pass).
@@ -1001,7 +1010,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	rot += _spr_rot
 	off += _spr_off
 	if not down:
-		off.y -= _hip_drop + STANCE_SINK
+		_sink = move_toward(_sink, STANCE_SINK * (_punch_move if striking else 1.0) * (1.0 - 0.5 * tw), STANCE_SINK_RATE * delta)
+		off.y -= _hip_drop + _sink
 	off.y -= _buckle * 0.12
 	rot.z += _buckle * 0.18
 
@@ -1501,6 +1511,20 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 		step_time = clampf(2.0 * half / speed * 0.4, GAIT_STEP_MIN, GAIT_STEP_MAX)
 		dir = _velocity.normalized()
 		lead_in = _velocity * step_time
+	# Footwork pass: the sim's own speed tells a stop before the smoothed velocity does. Braking,
+	# a step only travels as far as he will still slide (BRAKE), not a full walking step's worth -
+	# or the trailing foot lands past its spot and the feet need extra tidy-up steps.
+	var travel: float = speed * step_time
+	if sim_state != null:
+		var sim_spd: float = Vector2(sim_state.vel_fwd, sim_state.vel_side).length() \
+			/ float(Cfg.VEL_SCALE) * 60.0 * 0.001
+		if absf(sim_spd - _sim_spd_last) > 0.0001:
+			_braking = sim_spd < _sim_spd_last
+			_sim_spd_last = sim_spd
+		if _braking and speed > 0.05:
+			var brake_acc: float = float(Cfg.BRAKE) / float(Cfg.VEL_SCALE) * 3600.0 * 0.001
+			travel = minf(travel, sim_spd * sim_spd / (2.0 * brake_acc))
+			lead_in = dir * travel
 	# Shoved: go by the slide the sim still has to apply (exact, no smoothing lag).
 	var shove: Vector3 = Vector3.ZERO
 	if sim_state != null:
@@ -1585,6 +1609,8 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 	var other: String = "rear" if side == "lead" else "lead"
 	var to: Vector3 = _foot_home(side) + lead_in
 	var ahead: float = half * clampf(speed / 0.6, 0.0, 1.0)
+	if speed > 0.05:
+		ahead *= travel / maxf(speed * step_time, 0.001) # braking: no reaching out ahead
 	if is_follow or stepping > 0:
 		to += dir * ahead * PAIR_FOLLOWER_REACH
 	elif speed <= 0.05:
@@ -1602,7 +1628,7 @@ func _update_feet(delta: float, kick_foot: Dictionary, locked: bool) -> void:
 	# Shape the stance against where the other foot is going, not where it is mid-step.
 	var other_at: Vector3 = oft["to"] if float(oft["t"]) >= 0.0 else _foot_world(other)
 	# The hips keep travelling while the foot is in the air: it only has to reach where they will be.
-	ft["to"] = _keep_stance(side, to, other_at, _velocity * step_time * STEP_HIP_TRAVEL)
+	ft["to"] = _keep_stance(side, to, other_at, dir * travel * STEP_HIP_TRAVEL)
 	ft["t"] = 0.0
 	ft["dur"] = step_time
 	ft["lift"] = 1.0 + STAG_STEP_LIFT * _stag_s if _stag_t > 0.0 else 1.0
