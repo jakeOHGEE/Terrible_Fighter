@@ -88,6 +88,7 @@ Remaining phases, in order:
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
+On the contributor branch `feature/main-menu`: also `check_main_menu.gd` (`--fixed-fps 60`).
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 
@@ -107,5 +108,6 @@ Remaining phases, in order:
     long test and fight output (only the pass/fail lines); never print whole logs.
 
 ## Open ideas (not started)
-Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, main menu,
+Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, main menu (a first version is on the
+contributor branch `feature/main-menu`, see AGENT_NOTES "Main menu"),
 career/tournament mode, more moves (clinch, spinning attacks), fighter customisation.
