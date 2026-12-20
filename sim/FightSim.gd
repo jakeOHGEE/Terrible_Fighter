@@ -96,7 +96,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		return # guard stays up while absorbing a blocked shot
 
 	# The guard button calls off the queued strikes; early in a wind-up it pulls the strike
-	# itself back (a feint), which costs most of its stamina and a moment to recover.
+	# itself back (a feint), which keeps its full stamina cost and takes a moment to recover.
 	if (pressed & FightInput.BLOCK) != 0 and (f.move_id != MoveDB.NONE or f.buffered_move != MoveDB.NONE):
 		f.buffered_move = MoveDB.NONE
 		f.buffered_move2 = MoveDB.NONE
@@ -165,8 +165,7 @@ func _feint(i: int, events: Array[Dictionary]) -> void:
 	var f: FighterState = fighter(i)
 	var move_id: int = f.move_id
 	var m: Dictionary = MoveDB.get_move(move_id)
-	if f.since_feint >= Cfg.FEINT_SPAM_FRAMES:
-		f.stamina = mini(f.max_stamina, f.stamina + int(m["stamina_cost"]) * Cfg.FEINT_REFUND_PERMILLE / 1000)
+	# No stamina back: the strike was paid for in full when it started (phase 4).
 	f.since_feint = 0
 	f.feint_lock = Cfg.FEINT_LOCK_KICK_FRAMES if bool(m["kick"]) else Cfg.FEINT_LOCK_HAND_FRAMES
 	f.move_id = MoveDB.NONE
@@ -254,7 +253,16 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_momentum = f.vel_fwd
 	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES + f.leg_damage_pm() * Cfg.LEG_PLANT_EXTRA_FRAMES / 1000 else 0
 	f.blocking = 0
-	_spend_stamina(f, int(m["stamina_cost"]))
+	# Stamina is paid here, when the strike really starts (a queued press costs nothing until it
+	# comes out) and never given back (feints, interruptions). Punches on the move cost more.
+	f.move_moving_pm = 0
+	if MoveDB.is_punch(move_id):
+		var spd: int = absi(f.vel_fwd) + absi(f.vel_side)
+		f.move_moving_pm = clampi((spd - Cfg.PLANT_SPEED) * 1000
+			/ (Cfg.WALK_FWD_MM * Cfg.VEL_SCALE - Cfg.PLANT_SPEED), 0, 1000)
+	var cost: int = int(m["stamina_cost"])
+	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * f.move_moving_pm / 1000
+	_spend_stamina(f, cost)
 	if f.is_gassed() and not was_gassed:
 		events.append({"type": "gassed", "fighter": i})
 	f.buffered_move = f.buffered_move2 # the next queued strike moves up
@@ -381,6 +389,7 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 				var chance: int = Cfg.STUMBLE_CHANCE_PERMILLE * over / (1000 - Cfg.STUMBLE_FROM_PERMILLE) * (300 + 700 * spd / 1000) / 1000
 				if state.roll_permille() < chance:
 					f.stumble = Cfg.STUMBLE_FRAMES
+					_spend_stamina(f, Cfg.STUMBLE_STAMINA)
 					want_f = 0
 					want_s = 0
 					events.append({"type": "stumble", "fighter": i})
@@ -608,6 +617,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	if not blocked:
 		var plant_bonus: int = Cfg.PLANTED_BONUS * (1000 - a.leg_damage_pm() * Cfg.LEG_PLANT_BONUS_LOSS_PERMILLE / 1000) / 1000
 		dmg = dmg * (1000 + momentum_pm + (plant_bonus if planted else 0)) / 1000
+		# Punching on the move: no base under it (phase 4).
+		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * a.move_moving_pm / 1000) / 1000
 		if a.chain_len >= 2:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
 		if d.kd_protect > 0:
@@ -770,7 +781,8 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	d.evade_type = 0
 	d.blocking = 0
 	d.stamina = maxi(0, d.stamina - int(m["stamina_drain"]))
-	d.max_stamina = maxi(Cfg.MIN_MAX_STAMINA, d.max_stamina - int(m["max_stamina_drain"]))
+	d.max_stamina = maxi(Cfg.MIN_MAX_STAMINA,
+		d.max_stamina - int(m["max_stamina_drain"]) * Cfg.MAX_STAMINA_DRAIN_PERMILLE / 1000)
 	d.stamina = mini(d.stamina, d.max_stamina)
 	var stop: int = clampi(Cfg.HITSTOP_MIN + dmg / Cfg.HITSTOP_DAMAGE_PER_FRAME - 1,
 		Cfg.HITSTOP_MIN, Cfg.HITSTOP_MAX)
@@ -863,6 +875,7 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 	var eff: int = power * 1000 / maxi(1, bal)
 	d.stun = mini(1000, d.stun + power * Cfg.STUN_PER_POWER / 1000)
 	if eff >= Cfg.BALANCE_FALL:
+		_spend_stamina(d, Cfg.STAGGER_FALL_STAMINA)
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff, "save": true, "fall": true})
 		return true
 	if eff >= Cfg.BALANCE_FLINCH:
@@ -870,6 +883,9 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 		var over: int = (eff - Cfg.BALANCE_FLINCH) * 1000 / (Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH)
 		d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * over / 1000
 		_push(a, d, eff * Cfg.STAGGER_PUSH_PER_EFF / 1000)
+		# Fighting for balance burns stamina, more the worse the stagger (phase 4).
+		_spend_stamina(d, Cfg.STAGGER_STAMINA_MIN
+			+ (Cfg.STAGGER_STAMINA_MAX - Cfg.STAGGER_STAMINA_MIN) * mini(over, 1000) / 1000)
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff,
 			"save": eff >= Cfg.BALANCE_SAVE, "fall": false})
 	return false

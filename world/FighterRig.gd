@@ -112,6 +112,7 @@ const OUT_BLOCK: int = 2
 const OUT_EVADE: int = 3
 const OUT_SHORT: int = 4
 const SHORT_MARGIN: float = 0.03     # a strike that's out of range stops at least this far short
+const SHORT_MAX: float = 0.15       # ...and at most this much more than its range (m)
 const KICK_SHORT_EXTRA: float = 0.09 # ...a kick a little more (the shin and foot sweep across the target)
 const EVADE_KICK_OVER: float = 0.15 # a kick into a duck goes this far over where the head was
 const ADAPT_MIN_DIST: float = 0.5    # straight shots never aim closer than this (centre to centre, m)
@@ -151,8 +152,9 @@ var strike_debug: Dictionary = {}  # last frame's strike plan (tests)
 var _evade_w: float = 0.0           # how far into a slip / duck the body is (0..1)
 var _evade_kind: int = 0
 const EVADE_RETURN_PER_S: float = 9.0
-var _aim_snap: Dictionary = {}    # punch put onto a moving target this frame (see PUNISH_SNAP)
-const PUNISH_SNAP: float = 0.85
+var _aim_snap: Dictionary = {}    # punch put onto a moving target this frame (see CONTACT_SNAP)
+const CONTACT_SNAP: float = 0.85
+const EVADE_CLEAR: float = 0.04    # an evaded strike passes at least this far from the head (m)
 const PUNISH_HOOK_TURN: float = 0.7 # extra shoulder turn of a hook chasing a head slipping into it
 var _punish_follow: float = 0.0
 var _kick_hip_w: float = 0.0
@@ -615,6 +617,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var rear_knee: Vector3 = Vector3(0.3, 0, -1)
 	var kick_foot: Dictionary = {} # side -> body-space foot override while kicking
 	var foot_mod_target: Dictionary = {"lead": Vector3.ZERO, "rear": Vector3.ZERO}
+	var kick_snap_side: String = ""
+	var kick_snap_w: float = 0.0
 	strike_debug = {}
 	_kick_hip_w = 0.0
 	var rot: Vector3 = Vector3.ZERO
@@ -696,7 +700,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		var plan: Dictionary = _strike_plan(f, m, fm)
 		var range_m: float = float(m["range_mm"]) * 0.001
 		var d_imp: float = float(plan["impact_dist"])
-		var reach_z: float = -(clampf(d_imp, ADAPT_MIN_DIST, range_m) - 0.3)
+		# Leg kicks keep their full-range swing: the low sweep only lands on time if it comes from
+		# full extension (a shorter path got the shin there a frame late: check_reach 3.1 cm).
+		var shape_dist: float = range_m if MoveDB.is_leg_kick(f.move_id) else d_imp
+		var reach_z: float = -(clampf(shape_dist, ADAPT_MIN_DIST, range_m) - 0.3)
 		if int(plan["mode"]) == OUT_SHORT:
 			# Out of range: the whole keyed path stops short (not just the aimed end of it), so a
 			# kick's sweep can't brush the target on the way in.
@@ -725,6 +732,11 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 				var w_k: float = _aim_weight(sc, true)
 				if w_k > 0.0:
 					kick_foot[side_k] = (kick_foot[side_k] as Vector3).lerp(_kick_aim(id, side_k, m, plan), w_k)
+				# A kick that misses is put on its stop-short / clear point on the contact frames (as
+				# punches are, see CONTACT_SNAP). Not hits or blocks: the shin then cuts through the guard.
+				if int(plan["mode"]) == OUT_SHORT or int(plan["mode"]) == OUT_EVADE:
+					kick_snap_side = side_k
+					kick_snap_w = smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc))
 		if id == MoveDB.REAR_KNEE and int(plan["mode"]) == OUT_SHORT and kick_foot.has("rear"):
 			# The knee isn't aimed (it drives straight through), but out of range it stops short too.
 			kick_foot["rear"] = (kick_foot["rear"] as Vector3) \
@@ -1012,6 +1024,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 				_kick[side] = _body.to_local(_foot_world(side)) # start from the planted foot
 				_kick_v[side] = Vector3.ZERO
 			_follow(_kick, _kick_v, side, kick_foot[side], KICK_OMEGA, delta)
+			if side == kick_snap_side and kick_snap_w > 0.0:
+				_kick[side] = (_kick[side] as Vector3).lerp(kick_foot[side], kick_snap_w)
 			foot_local = _kick[side]
 		elif down or getting_up:
 			foot_local = FOOT_LEAD if side == "lead" else FOOT_REAR
@@ -1108,6 +1122,8 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 	if d == null:
 		return {"mode": OUT_HIT, "shortfall": 0.0, "impact_dist": range_mm * 0.001}
 	var wu: float = float(m["windup"])
+	# Knockback still to slide out (FightSim moves it over the next frames) counts: during an impact
+	# freeze two fighters can be in range on paper while the push is about to separate them.
 	var dist: float = Vector2(float(d.pos_x - f.pos_x), float(d.pos_y - f.pos_y)).length()
 	# The wind-up in sim ticks (combo flow / fatigue stretch it) and the step-in still to come,
 	# worked out exactly as FightSim._phase_movement applies it (integer mm per tick).
@@ -1136,7 +1152,9 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 	plan["mode"] = mode
 	plan["evade_at_impact"] = evade_curve(float(d.evade_frame + maxi(0, wind_ticks + 1 - f.move_ticks))) if d.evade_type != 0 else 0.0
 	if mode == OUT_SHORT:
-		plan["shortfall"] = maxf(impact - range_mm, 0.0) * 0.001 + SHORT_MARGIN
+		# Capped: far out of range the strike just runs out of reach; pulling a leg back further
+		# than this folds the knee the wrong way (check_joints, knee at 1.8 m).
+		plan["shortfall"] = minf(maxf(impact - range_mm, 0.0) * 0.001, SHORT_MAX) + SHORT_MARGIN
 	return plan
 
 
@@ -1153,6 +1171,14 @@ func _plan_target(zone: int, plan: Dictionary, striking_from: Vector3, striking_
 		if striking_kick:
 			# A ducked head drops toward the kicker, into the slope of the shin: kick over it.
 			line.y += EVADE_KICK_OVER
+		# Through the spot the head left - but never through the head itself: a shallow slip leaves
+		# the head near that spot, so the strike passes beside it, on the side away from the head.
+		var head: Vector3 = (opponent.get("_parts")["head"] as Node3D).global_position
+		var away: Vector3 = line - head
+		var clear: float = HEAD_RADIUS + GLOVE_RADIUS + EVADE_CLEAR
+		if away.length() < clear:
+			var dir_a: Vector3 = away.normalized() if away.length() > 0.01 else Vector3.UP
+			line = head + dir_a * clear
 		return [line, 0.0]
 	if mode == OUT_BLOCK:
 		# The glove of the guard nearest the incoming strike.
@@ -1167,7 +1193,6 @@ func _plan_target(zone: int, plan: Dictionary, striking_from: Vector3, striking_
 		# impact (the slip still to come scaled from how far it has gone), or the glove arrives late.
 		var line: Vector3 = opponent.call("head_line_world")
 		tp[0] = line + ((tp[0] as Vector3) - line) * minf(float(plan["evade_at_impact"]) / ew, 3.0)
-		tp.append(true) # moving target: see PUNISH_SNAP
 	return tp
 
 
@@ -1223,7 +1248,8 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	var plan: Dictionary = _strike_plan(f, m, fm)
 	# This frame's torso placement (the pivot node itself is only updated further down).
 	var piv: Transform3D = _body.global_transform * Transform3D(Basis.from_euler(rot), Vector3(0, HIP_Y, 0) + off)
-	var sh: Vector3 = SHOULDER_LEAD if side == "lead" else SHOULDER_REAR
+	# The arm root, turned with the shoulders (as _pose places it).
+	var sh: Vector3 = Basis(Vector3.UP, rot.y * SHOULDER_EXTRA_YAW) * (SHOULDER_LEAD if side == "lead" else SHOULDER_REAR)
 	var tp: Array = _plan_target(int(m["zone"]), plan, piv * sh)
 	var target: Vector3 = tp[0]
 	var radius: float = tp[1]
@@ -1236,10 +1262,15 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 		point = t_local
 	elif int(plan["mode"]) == OUT_SHORT:
 		point -= dir * float(plan["shortfall"])
-	# A punished slip / duck moves the head across faster than the glove spring can follow (the
-	# head only starts moving ~3 frames before impact): on the contact frames the glove is put
-	# the rest of the way onto it, or the punish lands with a visible gap.
-	var snap: float = PUNISH_SNAP * smoothstep(0.8, 1.0, sc) if bool(tp.size() > 2 and tp[2]) else 0.0
+	# Contact frames: a punch that lands (or is blocked) is put the rest of the way onto its target,
+	# because the glove spring can't always catch up - when the prediction changes late (the guard
+	# drops a frame before impact) or the target moves fast (a punished slip). Only up to the end of
+	# the active frames; the recovery is the spring's again. (CPU fights measured ~6% of landed
+	# punches 3-10 cm short before this.)
+	var contact: bool = int(plan["mode"]) == OUT_HIT or int(plan["mode"]) == OUT_BLOCK
+	# (Not for a miss: put exactly on its stop point the glove came too close on an uppercut -
+	# check_strike_contact, 0.4 cm. The spring's lag is what keeps it clear.)
+	var snap: float = CONTACT_SNAP * smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc)) if contact else 0.0
 	return {"side": side, "point": point, "w": w, "mode": plan["mode"], "snap": snap}
 
 

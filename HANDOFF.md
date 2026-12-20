@@ -53,6 +53,21 @@ blood + leg damage (stumbles, weaker combos on bad legs, blocked leg kicks hurt 
 Latest tuning: a punch that lands clean makes a follow-up kick wind up 15% faster (not guaranteed);
 CPU punishes missed strikes more so button-mashing no longer beats every level.
 
+## Handoff 4: where we are
+Phases 1-3 done (1 rigging / hips / shoulders, 2 footwork / ragdoll weight, 3 dynamic striking -
+see AGENT_NOTES "Handoff 4, phase 3"). Phase 3 follow-ups are on branch `phase3-fixes`. Each phase:
+run every test in `test\` before and after; report changes, files, tests, bugs, unfinished work,
+a recommendation and how to test it in the game. Remaining phases, in order:
+- **Phase 4, stamina:** permanent stamina loss about 2-3x what it is now. Take stamina when a
+  strike actually starts (not when it's queued) and give nothing back if it's cancelled. Punches
+  thrown while moving cost more and do less damage. Staggers drain stamina by how bad they are,
+  with visible stumbling. Heavy breathing lasts until stamina is back to about 50%, and the
+  breathing doesn't speed up while recovering.
+- **Phase 5, teeps:** add a rear (right-leg) teep. A momentum teep when moving forward and not
+  planted, with pushback scaling with momentum.
+- **Phase 6, feints, knees, camera-relative movement:** only "feints slower" is known - ask the
+  owner for the rest of the Phase 6 text before starting it.
+
 ## Testing (always run before shipping)
 `godot --headless --path . -s res://test/run_sim_tests.gd` (119 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
@@ -68,6 +83,13 @@ CPU punishes missed strikes more so button-mashing no longer beats every level.
 - Ask before adding sound/asset files or anything that grows the exe a lot.
 - Ask before publishing, sending anything, or changing the update/signing setup.
 - Plain language: he isn't a programmer, give click-by-click steps for anything he must do.
+- Saving tokens (agreed Dec 2026):
+  - Keep `AGENT_NOTES.md` and this file current at the end of every phase, so a new session can
+    pick up from them alone.
+  - One fresh session per phase: finish a phase, update the notes, report, then the next phase
+    starts in a new session.
+  - Read only the functions and files a task needs (search first, then read that part). Filter
+    long test and fight output (only the pass/fail lines); never print whole logs.
 
 ## Open ideas (not started)
 Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, main menu,

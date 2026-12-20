@@ -40,6 +40,11 @@ static func is_inside_strike(id: int) -> bool:
 		or id == REAR_KNEE
 
 
+## Hand strikes (not kicks or the knee).
+static func is_punch(id: int) -> bool:
+	return not bool(MOVES[id]["kick"]) and id != REAR_KNEE
+
+
 ## Leg kicks (can be checked).
 static func is_leg_kick(id: int) -> bool:
 	return id == REAR_LEG_KICK or id == LEAD_LEG_KICK

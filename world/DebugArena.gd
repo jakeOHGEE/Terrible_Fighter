@@ -109,7 +109,10 @@ func _ready() -> void:
 	# The arena has loaded and drawn a frame: this version starts fine, keep it (see updater/Boot.gd).
 	# Marked right away, so closing the game straight after a restart isn't mistaken for a crash.
 	get_tree().process_frame.connect(Updater.mark_running, CONNECT_ONE_SHOT)
-	get_tree().create_timer(3.0).timeout.connect(updater.check)
+	# Not when run without a window (the automated tests): hundreds of test launches used up
+	# GitHub's 60 checks an hour for the whole connection, so the real game got "HTTP 403".
+	if DisplayServer.get_name() != "headless":
+		get_tree().create_timer(3.0).timeout.connect(updater.check)
 	# All sound is off for now (user's request, v0.2.22). Set ENABLE_SOUND to true to bring it back.
 	if ENABLE_SOUND:
 		_audio = FightAudio.new()
