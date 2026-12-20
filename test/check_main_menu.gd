@@ -26,6 +26,18 @@ func _act(action: String) -> void:
 			await physics_frame
 
 
+## A real controller button (not the ui action): what a PlayStation / Xbox pad actually sends.
+func _pad(button: int) -> void:
+	for down: bool in [true, false]:
+		var e: InputEventJoypadButton = InputEventJoypadButton.new()
+		e.device = 0
+		e.button_index = button as JoyButton
+		e.pressed = down
+		Input.parse_input_event(e)
+		for i in 2:
+			await physics_frame
+
+
 func _focus_text() -> String:
 	var f: Control = root.gui_get_focus_owner()
 	if f == null:
@@ -135,6 +147,15 @@ func _init() -> void:
 	_check(_focus_text() == "MAIN MENU", "pause menu ends with Main menu")
 	await _act("ui_accept")
 	_check(scene.menu_open and not scene.paused and menu.page == "home", "Main menu leaves the fight")
+
+	# Controller face buttons (not only the ui actions): A / Cross selects, B / Circle goes back.
+	scene._menu._first["home"].grab_focus()
+	await _pad(JOY_BUTTON_A)
+	_check(menu.page == "play", "pad A / Cross selects (Play opens fight setup)")
+	if menu.page != "play":
+		await _act("ui_accept") # so the back check stands on its own
+	await _pad(JOY_BUTTON_B)
+	_check(menu.page == "home", "pad B / Circle goes back")
 
 	print("%d / %d main menu checks passed" % [_count - _fails, _count])
 	quit(1 if _fails > 0 else 0)
