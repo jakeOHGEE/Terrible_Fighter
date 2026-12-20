@@ -21,6 +21,10 @@ const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
+const Blood := preload("res://world/Blood.gd")
+## Blood and cuts (priority 12). False = none.
+const ENABLE_BLOOD: bool = true
+const ENABLE_SOUND: bool = false
 ## Put the cage in the temporary gym (false: the old dark, empty arena around it).
 const USE_GYM: bool = true
 
@@ -29,7 +33,9 @@ const P_COLORS: Array[Color] = [Color(0.85, 0.15, 0.15), Color(0.15, 0.35, 0.9)]
 const HIT_FLASH_FRAMES: int = 6
 const MESSAGE_FRAMES: int = 90
 ## Shown in the bottom-right corner. Bump it with every update so it's obvious which build is running.
-const GAME_VERSION: String = "v0.2.21"
+const BuildInfo := preload("res://updater/BuildInfo.gd")
+const Updater := preload("res://updater/Updater.gd")
+const GAME_VERSION: String = BuildInfo.VERSION # the version lives in updater/BuildInfo.gd
 
 var sim: FightSim
 var ai_mode: int = DummyAI.MODE_SPAR
@@ -68,6 +74,10 @@ var _hud_layer: CanvasLayer
 var _summary: Control
 var _input_dev: InputDevice
 var _audio: FightAudio
+var _blood: Blood
+var updater: Updater
+var _update_label: Label
+var _prev_update_key: bool = false
 var _fov_kick: float = 0.0 # degrees the camera zooms in on a power shot (decays fast)
 var _prev_mute_key: bool = false
 var _prev_hide_key: bool = false
@@ -89,9 +99,20 @@ func _ready() -> void:
 	add_child(_input_dev)
 	_input_dev.kind = InputDevice.initial_kind()
 	_input_dev.changed.connect(_on_device_changed)
-	_audio = FightAudio.new()
-	_audio.name = "FightAudio"
-	add_child(_audio)
+	# Update check: every launch, in the background (the fight never waits on it).
+	updater = Updater.new()
+	updater.name = "Updater"
+	updater.current_version = GAME_VERSION
+	add_child(updater)
+	updater.status_changed.connect(_on_update_status)
+	get_tree().create_timer(3.0).timeout.connect(func() -> void:
+		Updater.mark_running() # got this far: this version works (see updater/Boot.gd)
+		updater.check())
+	# All sound is off for now (user's request, v0.2.22). Set ENABLE_SOUND to true to bring it back.
+	if ENABLE_SOUND:
+		_audio = FightAudio.new()
+		_audio.name = "FightAudio"
+		add_child(_audio)
 	_build_environment()
 	_build_physics_world()
 	for i: int in 2:
@@ -102,6 +123,11 @@ func _ready() -> void:
 		_rigs.append(rig)
 	_rigs[0].opponent = _rigs[1]
 	_rigs[1].opponent = _rigs[0]
+	if ENABLE_BLOOD:
+		_blood = Blood.new()
+		_blood.name = "Blood"
+		add_child(_blood)
+		_blood.rigs = _rigs
 	_camera = Camera3D.new()
 	_camera.fov = 55.0
 	add_child(_camera)
@@ -120,6 +146,8 @@ func _restart() -> void:
 	if _summary != null:
 		_summary.queue_free()
 		_summary = null
+	if _blood != null:
+		_blood.reset()
 	_message("ROUND 1  -  FIGHT!", Color(1, 0.85, 0.3))
 	_snap_camera()
 
@@ -279,6 +307,11 @@ func _handle_debug_buttons() -> void:
 	if hide_key and not _prev_hide_key:
 		set_ui_hidden(not ui_hidden)
 	_prev_hide_key = hide_key
+	# Download an available update: only while paused, so Y never clashes with a fight button.
+	var upd_key: bool = Input.is_physical_key_pressed(KEY_F) or _p1_pad_button(JOY_BUTTON_Y)
+	if upd_key and not _prev_update_key and paused and updater != null and updater.state == "available":
+		updater.download()
+	_prev_update_key = upd_key
 	var mute_key: bool = Input.is_physical_key_pressed(KEY_N)
 	if mute_key and not _prev_mute_key and _audio != null:
 		_audio.set_muted(not _audio.muted)
@@ -298,6 +331,8 @@ func _handle_debug_buttons() -> void:
 
 
 func _on_event(e: Dictionary) -> void:
+	if _blood != null:
+		_blood.on_event(e)
 	if _audio != null:
 		_audio.on_event(e, e.has("move") and int(e["move"]) >= 0 and MoveDB.is_kick(int(e["move"])))
 	match String(e["type"]):
@@ -314,6 +349,8 @@ func _on_event(e: Dictionary) -> void:
 		"feint":
 			if int(e["fighter"]) == 0:
 				_message("FEINT", Color(0.8, 0.8, 0.85), 20)
+		"stumble":
+			_message("STUMBLES", Color(0.9, 0.75, 0.5), 25)
 		"slipped_down":
 			_message("SWEPT OFF HIS FEET\nSlip - not a knockdown", Color(1, 0.8, 0.4), 75)
 			_drop(int(e["fighter"]))
@@ -750,6 +787,28 @@ func _build_hud() -> void:
 	ver.add_theme_constant_override("outline_size", 5)
 	layer.add_child(ver)
 
+	_update_label = _label("", 14, Color(0.6, 0.95, 0.6))
+	_update_label.anchor_left = 1.0
+	_update_label.anchor_right = 1.0
+	_update_label.anchor_top = 1.0
+	_update_label.anchor_bottom = 1.0
+	_update_label.offset_left = -620
+	_update_label.offset_right = -10
+	_update_label.offset_top = -48
+	_update_label.offset_bottom = -28
+	_update_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_update_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_update_label.add_theme_constant_override("outline_size", 5)
+	layer.add_child(_update_label)
+
+
+func _on_update_status(text: String) -> void:
+	if _update_label == null:
+		return
+	if updater.state == "available":
+		text += "  -  pause, then %s to download" % ("F" if _scheme == SCHEME_KEYS else "Y")
+	_update_label.text = text
+
 
 # --------------------------------------------------------------------------- controls panel
 
@@ -821,7 +880,6 @@ const CONTROLS: Array = [
 		["-", "H", "Hide this panel"],
 		["-", "1 - 5", "AI level"],
 		["-", "M", "Reduced motion"],
-		["-", "N", "Sound on / off"],
 	]],
 ]
 

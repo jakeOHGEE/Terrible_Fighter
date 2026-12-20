@@ -156,7 +156,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		events.append({"type": "evade_start", "fighter": i, "evade": evade_req})
 		return
 
-	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.feint_lock == 0:
+	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
 		_start_move(i, f.buffered_move, events, false)
 
 
@@ -231,6 +231,8 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 		# Tired (not yet empty): strikes come out a little slower the lower the tank.
 		f.move_windup_pm = f.move_windup_pm * (1000 + _fatigue_pm(f) * Cfg.FATIGUE_WINDUP_PERMILLE / 1000) / 1000
 	if chained:
+		# Bad legs: hard to keep the weight under you through a combination.
+		f.move_windup_pm = f.move_windup_pm * (1000 + f.leg_damage_pm() * Cfg.LEG_COMBO_WINDUP_PERMILLE / 1000) / 1000
 		f.chain_len += 1
 	else:
 		f.chain_len = 1
@@ -247,7 +249,7 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_connected = 0
 	f.move_slow = 1 if was_gassed else 0
 	f.move_momentum = f.vel_fwd
-	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES else 0
+	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES + f.leg_damage_pm() * Cfg.LEG_PLANT_EXTRA_FRAMES / 1000 else 0
 	f.blocking = 0
 	_spend_stamina(f, int(m["stamina_cost"]))
 	if f.is_gassed() and not was_gassed:
@@ -367,6 +369,19 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 		elif f.move_id != MoveDB.NONE:
 			brake = Cfg.STRIKE_BRAKE
 		elif f.hitstun > 0 or f.blockstun > 0:
+			brake = Cfg.HIT_BRAKE
+		# Damaged legs give way now and then while moving: a short stumble.
+		if f.is_free() and state.frame % 30 == i * 15 and (want_f != 0 or want_s != 0):
+			var over: int = f.leg_damage_pm() - Cfg.STUMBLE_FROM_PERMILLE
+			if over > 0:
+				var spd: int = mini(1000, (absi(f.vel_fwd) + absi(f.vel_side)) * 1000 / (Cfg.WALK_FWD_MM * Cfg.VEL_SCALE))
+				var chance: int = Cfg.STUMBLE_CHANCE_PERMILLE * over / (1000 - Cfg.STUMBLE_FROM_PERMILLE) * (300 + 700 * spd / 1000) / 1000
+				if state.roll_permille() < chance:
+					f.stumble = Cfg.STUMBLE_FRAMES
+					want_f = 0
+					want_s = 0
+					events.append({"type": "stumble", "fighter": i})
+		if f.stumble > 0:
 			brake = Cfg.HIT_BRAKE
 		var accel: int = maxi(8, Cfg.ACCEL * CombatMath.limp_factor(f.hp_legs) / 1000)
 		f.vel_fwd = _approach(f.vel_fwd, want_f * Cfg.VEL_SCALE, accel, brake)
@@ -588,7 +603,10 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		Cfg.MOMENTUM_BONUS_MIN, Cfg.MOMENTUM_BONUS_MAX)
 	var planted: bool = a.move_planted == 1 and a.move_momentum >= 0
 	if not blocked:
-		dmg = dmg * (1000 + momentum_pm + (Cfg.PLANTED_BONUS if planted else 0)) / 1000
+		var plant_bonus: int = Cfg.PLANTED_BONUS * (1000 - a.leg_damage_pm() * Cfg.LEG_PLANT_BONUS_LOSS_PERMILLE / 1000) / 1000
+		dmg = dmg * (1000 + momentum_pm + (plant_bonus if planted else 0)) / 1000
+		if a.chain_len >= 2:
+			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
 		if d.kd_protect > 0:
 			dmg = dmg * Cfg.KD_PROTECT_DAMAGE_PERMILLE / 1000 # just got up: regaining footing
 	if a.guard_broken > 0:
@@ -701,8 +719,14 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		d.guard -= int(m["guard_damage"]) * (1000 + tired_pm * Cfg.FATIGUE_GUARD_DAMAGE_PERMILLE / 1000) / 1000
 		d.guard_delay = Cfg.GUARD_REGEN_DELAY_FRAMES
 		d.blockstun = int(m["block_stun"])
+		var kicker_dmg: int = 0
+		if MoveDB.is_leg_kick(move_id):
+			# Shin into a raised knee / low guard: the kicker's leg pays for it.
+			kicker_dmg = int(m["damage"]) * Cfg.BLOCKED_LEG_KICK_KICKER_PERMILLE / 1000
+			_damage_zone(a, MoveDB.ZONE_LEGS, kicker_dmg)
+			a.regen_delay = maxi(a.regen_delay, Cfg.HP_REGEN_DELAY_FRAMES / 2)
 		events.append({"type": "blocked", "attacker": a_idx, "defender": d_idx,
-			"move": move_id, "damage": chip})
+			"move": move_id, "damage": chip, "kicker_damage": kicker_dmg})
 		_add_hitstop(Cfg.HITSTOP_BLOCK)
 		if d.guard <= 0:
 			d.guard = 0
@@ -952,6 +976,8 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.guard_age += 1
 	if f.feint_lock > 0:
 		f.feint_lock -= 1
+	if f.stumble > 0:
+		f.stumble -= 1
 	if f.since_feint < 999:
 		f.since_feint += 1
 	if f.check_cd > 0:
@@ -1016,7 +1042,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 			f.buffered_move = MoveDB.NONE
 			f.buffered_move2 = MoveDB.NONE
 			f.buffer_frames = 0
-	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0:
+	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
 		f.buffer_frames -= 1
 		if f.buffer_frames == 0:
 			f.buffered_move = MoveDB.NONE
@@ -1174,6 +1200,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 	for ci: int in 2:
 		fighter(ci).caught_leg = 0
 		fighter(ci).slip_timer = 0
+		fighter(ci).stumble = 0
 	events.append({"type": "round_end", "round": state.round})
 	_score_round(events)
 	for i: int in 2:

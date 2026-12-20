@@ -930,6 +930,73 @@ static func test_level_change_jab_flows() -> String:
 	return ""
 
 
+static func test_blocked_leg_kick_hurts_kicker() -> String:
+	var sim: FightSim = make_sim(1100)
+	var legs0: int = sim.fighter(0).hp_legs
+	# P2 holds the low guard (no fresh tap, so it's a block, not a check).
+	var ev: Array[Dictionary] = run(sim, 40, {20: FightInput.KICK_REAR}, {}, 0, FightInput.BLOCK | FightInput.MOD_BODY)
+	var b: Dictionary = find(ev, "blocked")
+	if b.is_empty():
+		return "setup: the leg kick should be blocked"
+	if int(b.get("kicker_damage", 0)) <= 0 or sim.fighter(0).hp_legs >= legs0:
+		return "a blocked leg kick should hurt the kicker's leg"
+	# A blocked punch doesn't.
+	var p: FightSim = make_sim(850)
+	run(p, 40, {20: FightInput.LEAD}, {}, 0, FightInput.BLOCK)
+	if p.fighter(0).hp_legs != Cfg.MAX_HP_LEGS:
+		return "a blocked punch shouldn't hurt the puncher's legs"
+	return ""
+
+
+static func test_damaged_legs_stumble_and_weaken_combos() -> String:
+	# Walking on wrecked legs: stumbles now and then, never on healthy legs.
+	var stumbles: int = 0
+	for sd: int in 10:
+		var sim: FightSim = FightSim.new(sd)
+		sim.state.fighters[0].pos_y = 2500
+		sim.state.fighters[1].pos_y = -2500
+		sim.fighter(0).hp_legs = 100
+		sim.fighter(0).cap_legs = 100
+		var presses: Dictionary = {}
+		for k: int in range(1, 600):
+			presses[k] = FightInput.MOVE_LEFT if (k / 120) % 2 == 0 else FightInput.MOVE_RIGHT
+		for e: Dictionary in run(sim, 600, presses, {}):
+			if e["type"] == "stumble":
+				stumbles += 1
+				if int(e["fighter"]) != 0:
+					return "only the damaged fighter should stumble"
+	if stumbles < 3 or stumbles > 40:
+		return "wrecked legs should stumble sometimes (%d in 100 s of walking)" % stumbles
+	var fresh: FightSim = FightSim.new(3)
+	fresh.state.fighters[0].pos_y = 2500
+	fresh.state.fighters[1].pos_y = -2500
+	var pr: Dictionary = {}
+	for k: int in range(1, 600):
+		pr[k] = FightInput.MOVE_LEFT
+	if not find(run(fresh, 600, pr, {}), "stumble").is_empty():
+		return "healthy legs never stumble"
+	# Combo: the second strike is weaker and slower on wrecked legs.
+	var dmg: Array[int] = []
+	var t: Array[int] = []
+	for legs: int in [Cfg.MAX_HP_LEGS, 0]:
+		var c: FightSim = make_sim(900)
+		c.fighter(0).hp_legs = legs
+		var ev: Array[Dictionary] = run(c, 60, {1: FightInput.LEAD, 8: FightInput.REAR}, {})
+		var hits: Array[Dictionary] = []
+		for e: Dictionary in ev:
+			if e["type"] == "hit":
+				hits.append(e)
+		if hits.size() < 2:
+			return "setup: jab-cross should land twice (%d)" % hits.size()
+		dmg.append(int(hits[1]["damage"]))
+		t.append(c.fighter(0).move_windup_pm)
+	if dmg[1] >= dmg[0]:
+		return "the cross in a combo should hit softer on wrecked legs (%d vs %d)" % [dmg[1], dmg[0]]
+	if dmg[1] < dmg[0] * 7 / 10:
+		return "but not crippled (%d vs %d)" % [dmg[1], dmg[0]]
+	return ""
+
+
 static func test_missing_costs_more_stamina() -> String:
 	var landed: FightSim = make_sim(850)
 	var whiffed: FightSim = make_sim(2200)

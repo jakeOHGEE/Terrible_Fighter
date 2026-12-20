@@ -49,3 +49,27 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 - Run the tests headless: `godot --headless --path . -s res://test/run_sim_tests.gd`
 - `AGENT_NOTES.md` explains the architecture and the determinism rules for `res://sim/`.
 - Make a Windows build: **Project → Export → Windows Desktop → Export Project**. The preset is in `export_presets.cfg`.
+
+## Releasing an update (auto-updater)
+
+Players' games check GitHub for a newer version every time they start. An update is only
+accepted if it carries your **seal** (a signature made with your private key), so nobody else
+can push code to players.
+
+**One-time setup**
+1. In the repo folder run: `"C:\path\to\Godot_v4.8-stable_win64.exe" --headless --path . -s res://tools/make_keys.gd`
+2. It makes `%USERPROFILE%\TerribleFighter-keys\private.key` (your seal - **never commit or
+   share it, back it up**) and writes the public key into `updater/BuildInfo.gd`.
+3. Commit and push `updater/BuildInfo.gd`, then build and share a new exe once. Builds made
+   before this step never update.
+
+**Every release**
+1. Bump `VERSION` in `updater/BuildInfo.gd` (e.g. `v0.2.25`), commit, push.
+2. Run `tools\release.bat "C:\path\to\Godot_v4.8-stable_win64.exe"`. It makes
+   `build\release\` with `game.pck`, `latest.json`, `latest.sig` and `StandUpFighter.exe`.
+3. On GitHub: Releases -> Draft a new release -> tag = the version -> drag in all 4 files ->
+   Publish. Players get it the next time they start the game (they press Y / F while paused
+   to download; it's used on the launch after that).
+
+If a release is broken, publish a newer one. If a new version crashes on start-up, players'
+games go back to the previous one automatically.

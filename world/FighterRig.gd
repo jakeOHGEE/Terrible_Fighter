@@ -546,6 +546,14 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		off.y += -0.025 * tw + 0.012 * tw * breath
 		off.z += 0.02 * tw
 
+	# ---- stumble on damaged legs: the knee gives, he dips and lurches forward
+	if f.stumble > 0:
+		var sp: float = sin(PI * (1.0 - (float(f.stumble) - alpha) / float(Cfg.STUMBLE_FRAMES)))
+		off.y -= 0.07 * sp
+		off.z -= 0.04 * sp
+		rot.x -= 0.14 * sp
+		rot.z += 0.06 * sp
+
 	# ---- motion clips (animation step 3): guard bounce between exchanges, walk overlay
 	var speed_now: float = Vector2(_velocity.x, _velocity.z).length()
 	var busy: bool = f.move_id != MoveDB.NONE or f.hitstun > 0 or f.blockstun > 0 or f.evade_type != 0 \
@@ -1292,6 +1300,13 @@ func clear_ragdoll() -> void:
 	_getup_active = false
 	if _body != null:
 		_body.visible = true
+
+
+## The head mesh (blood marks hang off it). While ragdolled, the head's ragdoll piece.
+func head_node() -> Node3D:
+	if _ragdoll != null and _rag_mesh.has("head"):
+		return _rag_mesh["head"]
+	return _parts.get("head")
 
 
 func is_ragdolled() -> bool:
