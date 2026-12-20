@@ -415,6 +415,21 @@ func _build() -> void:
 func _process(_delta: float) -> void:
 	if visible and arena != null and arena._update_label != null:
 		_update.text = arena._update_label.text
+	if visible and _hint != null:
+		var h: String = hint_text()
+		if _hint.text != h:
+			_hint.text = h
+
+
+## The select / back prompt, named for the device in use (InputDevice: 0 keyboard, 1 Xbox, 2 PlayStation).
+func hint_text() -> String:
+	var dev: Node = arena.get("_input_dev") if arena != null else null
+	match int(dev.get("kind")) if dev != null else 0:
+		2:
+			return "D-pad / stick: move      Cross: select      Circle: back"
+		1:
+			return "D-pad / stick: move      A: select      B: back"
+	return "Arrows / WASD: move      Enter: select      Esc: back"
 
 
 func _page(parent: Control, p: String) -> VBoxContainer:

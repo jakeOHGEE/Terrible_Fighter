@@ -93,9 +93,14 @@ Remaining phases, in order:
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
-On the contributor branch `feature/main-menu`: also `check_main_menu.gd` (`--fixed-fps 60`).
+Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks).
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
+
+## Main menu showcase + pad select / back (branch `feature/menu-showcase`, not merged, no version bump)
+Menu on the left; P1's fighter close up on the right (outside the fence, own lights); a CPU-vs-CPU demo fight in the cage behind,
+thrown away when Fight is pressed. Cross / A selects, Circle / B goes back in every menu. See AGENT_NOTES "Main menu".
+Not yet seen by the owner on a real pad; not checked in an exported exe.
 
 ## Owner's standing rules
 - Follow the priority order he gives; report changes, mistakes made, and how to test after each.
@@ -113,6 +118,5 @@ On the contributor branch `feature/main-menu`: also `check_main_menu.gd` (`--fix
     long test and fight output (only the pass/fail lines); never print whole logs.
 
 ## Open ideas (not started)
-Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, main menu (a first version is on the
-contributor branch `feature/main-menu`, see AGENT_NOTES "Main menu"),
+Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, 
 career/tournament mode, more moves (clinch, spinning attacks), fighter customisation.

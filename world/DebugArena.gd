@@ -57,7 +57,25 @@ var menu_open: bool = false # the main menu is up: the fight behind it is frozen
 var _menu: MainMenu
 var _menu_mask_pending: bool = false # a menu button just started / resumed the fight
 var _menu_held: int = 0 # fight buttons still held from that press: ignored until let go
-const MENU_CAM_SHIFT: float = -1.05 # slides the picture right while the menu covers the left side
+## Main-menu showcase (presentation only): the player's fighter in his stance close to the camera
+## on the right, outside the cage, while two CPUs fight a throwaway demo fight in the cage behind
+## him. The demo uses its own DummyAIs and is thrown away (fresh _restart) when your fight starts.
+const SHOWCASE_CAM: Vector3 = Vector3(5.8, 1.45, 1.6)  # inside the gym's camera margins, clear of the bags
+const SHOWCASE_LOOK: Vector3 = Vector3(0.0, 1.0, 0.0)  # the cage centre: the demo fight sits mid-screen
+const SHOWCASE_FOV: float = 40.0
+const SHOWCASE_DIST: float = 1.9 # camera -> showcase fighter (m): waist up fills the right side
+const SHOWCASE_SIDE: float = 0.6  # how far right of the view line he stands (m)
+const DEMO_LEVEL: int = DummyAI.LEVEL_RANKED
+const DEMO_RESTART_FRAMES: int = 240 # a finished demo fight starts again after 4 s
+var _show_root: Node3D
+var _show_rig: FighterRig
+var _show_state: FighterState # a never-stepped fight-start state: standing in his guard
+var _show_pos: Vector3
+var _show_face: Vector3
+var _show_attr: CameraAttributesPractical
+var _demo_ai: Array[DummyAI] = []
+var _demo_end: int = 0
+var _fade: ColorRect
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
 var p1_cpu: bool = false  # CPU vs CPU: P1 is played by its own DummyAI (V / D-pad right / HUD button)
@@ -169,6 +187,7 @@ func _ready() -> void:
 	_camera.fov = 55.0
 	add_child(_camera)
 	_build_hud()
+	_build_showcase()
 	_restart()
 	_menu = MainMenu.new()
 	_menu.name = "MainMenu"
@@ -182,26 +201,130 @@ func _ready() -> void:
 			open_menu()
 
 
-## Main menu up: a fresh fight stands frozen behind it and the fight HUD is put away.
+## Main menu up: the showcase (your fighter close up, a CPU-vs-CPU demo in the cage behind him)
+## and the fight HUD is put away.
 func open_menu() -> void:
 	menu_open = true
 	paused = false
-	_restart()
+	_start_demo()
 	_message("", Color.WHITE)
 	_hud_layer.visible = false
-	_camera.h_offset = MENU_CAM_SHIFT
+	_set_showcase(true)
 	_menu.open("home")
 
 
-## "Fight" in the menu: close it and start from round 1 with the chosen settings.
+## "Fight" in the menu: close it, throw the demo away and start from round 1 with the chosen settings.
 func start_fight() -> void:
 	menu_open = false
 	_hud_layer.visible = true
 	_menu.close()
-	_camera.h_offset = 0.0
+	_set_showcase(false)
+	_demo_ai.clear()
 	_prev_debug_buttons = -1 # nothing held on the way out counts as a fresh press
 	_menu_mask_pending = true
 	_restart()
+	if _fade != null: # a quick fade in from black, so the cut from the demo isn't a jump
+		_fade.color.a = 1.0
+		create_tween().tween_property(_fade, "color:a", 0.0, 0.35)
+
+
+## A new throwaway CPU-vs-CPU fight for behind the main menu. Its CPUs are its own (fixed level,
+## spar mode): your difficulty, mode and P1 / P2 AIs are never touched.
+func _start_demo() -> void:
+	_restart()
+	_demo_ai.clear()
+	var s: int = int(Time.get_ticks_msec()) & 0x7FFFFFFF
+	for i: int in 2:
+		var a: DummyAI = DummyAI.new(s ^ (0xD3A0 + i * 7919))
+		a.level = DEMO_LEVEL
+		_demo_ai.append(a)
+	_demo_end = 0
+
+
+func _step_demo() -> void:
+	if _demo_ai.size() < 2:
+		return
+	if sim.state.winner != -1:
+		_demo_end += 1
+		if _demo_end >= DEMO_RESTART_FRAMES:
+			_start_demo()
+			return
+	_advance(_demo_ai[0].think(sim.state, 0, DummyAI.MODE_SPAR), _demo_ai[1].think(sim.state, 1, DummyAI.MODE_SPAR))
+
+
+## Builds the showcase fighter (a third rig, never in the sim) with its own key and rim light.
+func _build_showcase() -> void:
+	_show_root = Node3D.new()
+	_show_root.name = "MenuShowcase"
+	add_child(_show_root)
+	var fwd: Vector3 = SHOWCASE_LOOK - SHOWCASE_CAM
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP)
+	_show_pos = SHOWCASE_CAM + fwd * SHOWCASE_DIST + right * SHOWCASE_SIDE
+	_show_pos.y = 0.0
+	_show_face = SHOWCASE_CAM - right * 0.9 # looks just past the camera, toward the menu
+	_show_face.y = 0.0
+	_show_rig = FighterRig.new()
+	_show_root.add_child(_show_rig)
+	_show_rig.setup(0, P_COLORS[0], _show_root)
+	_show_rig.set_weight_class(weight_classes[0])
+	_show_state = FightSim.new(1).fighter(0)
+	var chest: Vector3 = _show_pos + Vector3.UP * 1.3
+	var key: SpotLight3D = SpotLight3D.new()
+	key.transform = Transform3D(Basis(), _show_pos - fwd * 1.3 - right * 0.9 + Vector3.UP * 2.4).looking_at(chest, Vector3.UP)
+	key.spot_range = 4.5
+	key.spot_angle = 32.0
+	key.light_energy = 2.6
+	key.light_color = Color(1.0, 0.93, 0.82)
+	_show_root.add_child(key)
+	var rim: OmniLight3D = OmniLight3D.new()
+	rim.position = _show_pos + fwd * 0.9 + right * 0.5 + Vector3.UP * 2.0
+	rim.omni_range = 2.2
+	rim.light_energy = 1.6
+	rim.light_color = Color(0.7, 0.8, 1.0)
+	_show_root.add_child(rim)
+	# Soft depth of field: the close-up is sharp, the cage fight behind a little soft.
+	_show_attr = CameraAttributesPractical.new()
+	_show_attr.dof_blur_far_enabled = true
+	_show_attr.dof_blur_far_distance = SHOWCASE_DIST + 1.2
+	_show_attr.dof_blur_far_transition = 2.5
+	_show_attr.dof_blur_amount = 0.05
+	var fl: CanvasLayer = CanvasLayer.new()
+	fl.layer = 30
+	add_child(fl)
+	_fade = ColorRect.new()
+	_fade.color = Color(0, 0, 0, 0)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fl.add_child(_fade)
+	_set_showcase(false)
+
+
+func _set_showcase(on: bool) -> void:
+	if _show_root == null:
+		return
+	_show_root.visible = on
+	_show_root.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+	_camera.attributes = _show_attr if on else null
+	_camera.h_offset = 0.0
+	if on:
+		_show_rig.set_weight_class(weight_classes[0])
+		_show_rig.reset_pose(_show_pos, _show_face)
+
+
+## Showcase camera: fixed composition with a slow, small drift (less with reduced motion).
+func _showcase_camera() -> void:
+	var t: float = float(Time.get_ticks_msec()) * 0.001
+	var sway: Vector3 = Vector3(sin(t * 0.23) * 0.05, sin(t * 0.31) * 0.025, cos(t * 0.19) * 0.05)
+	_camera.position = SHOWCASE_CAM + sway * (0.3 if reduced_motion else 1.0)
+	_camera.look_at(SHOWCASE_LOOK, Vector3.UP)
+	_camera.fov = SHOWCASE_FOV
+	_cam_kick = Vector3.ZERO
+	_cam_kick_v = Vector3.ZERO
+	_cam_vel = Vector3.ZERO
+	_fov_kick = 0.0
+	_fov_kick_prev = 0.0
 
 
 func set_paused(p: bool) -> void:
@@ -259,6 +382,7 @@ func _snap_fighters() -> void:
 func _physics_process(_delta: float) -> void:
 	if menu_open:
 		_update_devices() # pads can still claim P1 / join as P2 while the menu is up
+		_step_demo()
 		return
 	_handle_debug_buttons()
 	if paused or menu_open:
@@ -307,6 +431,11 @@ func _physics_process(_delta: float) -> void:
 		p1 = p1_override
 	if p2_override >= 0:
 		p2 = p2_override
+	_advance(p1, p2)
+
+
+## One sim tick with these inputs, then events, hit flashes and the message timer.
+func _advance(p1: int, p2: int) -> void:
 	for i: int in 2:
 		_prev_pos[i] = _curr_pos[i]
 	var events: Array[Dictionary] = sim.step(p1, p2)
@@ -328,7 +457,10 @@ func _process(delta: float) -> void:
 		return
 	# Hold the exact pose during the impact freeze (no interpolation back and forth).
 	var frozen: bool = sim.state.hitstop > 0
-	var alpha: float = 1.0 if paused or menu_open or frozen else Engine.get_physics_interpolation_fraction()
+	var alpha: float = 1.0 if paused or frozen else Engine.get_physics_interpolation_fraction()
+	if _show_root != null and _show_root.visible:
+		_show_rig.reduced_motion = reduced_motion
+		_show_rig.update_visual(_show_state, _show_pos, _show_face, 1.0, delta, false)
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
 	for i: int in 2:
@@ -583,7 +715,8 @@ func _on_event(e: Dictionary) -> void:
 					Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
 		"fight_end":
 			_message("", Color.WHITE, 1)
-			_show_summary()
+			if not menu_open: # the menu's demo fight just starts again (_step_demo)
+				_show_summary()
 
 
 # --------------------------------------------------------------------------- scene building
@@ -870,6 +1003,9 @@ func _camera_goal(p1: Vector3, p2: Vector3, delta: float) -> Array:
 
 
 func _update_camera(delta: float) -> void:
+	if menu_open and _show_root != null and _show_root.visible:
+		_showcase_camera()
+		return
 	var goal: Array = _camera_goal(_render_pos[0], _render_pos[1], delta)
 	var desired: Vector3 = goal[0]
 	var look: Vector3 = goal[1]
@@ -1302,6 +1438,8 @@ func _set_weight(i: int, k: int) -> void:
 	if sim != null:
 		sim.fighter(i).weight_class = k
 	_rigs[i].set_weight_class(k)
+	if i == 0 and _show_rig != null:
+		_show_rig.set_weight_class(k)
 	_message("P%d: %s" % [i + 1, Cfg.WEIGHT_NAMES[k]], Color.WHITE)
 
 
@@ -1622,6 +1760,8 @@ func set_ui_hidden(h: bool) -> void:
 
 func _damage_popup(fighter_idx: int, amount: int, zone: int, blocked: bool, counter: bool,
 		momentum: int = 0) -> void:
+	if menu_open:
+		return # no damage numbers over the menu's demo fight
 	var f: FighterState = sim.fighter(fighter_idx)
 	var heights: Array[float] = [1.9, 1.35, 0.6]
 	var names: Array[String] = ["HEAD", "BODY", "LEGS"]

@@ -72,7 +72,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | RT (hold) | High guard (head) |
 | RT + LT (hold) | Low guard (body and legs) |
 | Right stick flick L/R / down | Slip left/right / Duck |
-| Start / Back / RS click | Restart / Dummy mode / Camera (side / behind) |
+| Start / Back (View, Share / Create) / D-pad left / RS click | Pause / Restart / Dummy mode / Camera (side / behind) (since v0.2.21) |
 | Start on a 2nd controller | Player 2 joins (Back on that pad hands P2 back to the AI) |
 
 Controller ownership: P1 is the first pad to press a button (plus any pad pressed in the same tick, i.e. Windows/Steam duplicates). P2 stays the AI until a different pad presses Start. Extra or virtual devices can no longer switch the AI off (that was the "AI doesn't fight in the exe" bug: P2 used to go to any pad in slot 1).
@@ -299,11 +299,13 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 
 - `world/MainMenu.gd`: one overlay (CanvasLayer 20) over the arena, built in code, no new asset files (fonts are system fonts: Bahnschrift / Segoe UI, falling back to the default). Pages: home (Play / Settings / Quit), fight setup (mode You vs CPU or CPU vs CPU, difficulty, weight class per fighter, Fight), settings (camera, reduced motion, fullscreen; sound shown as off), pause (Resume / Restart fight / Settings / Main menu). Mouse, keyboard (arrows or WASD, Enter, Esc) and pad (stick / D-pad, A, B) through Godot's `ui_*` actions.
 - Presentation only: every choice goes through the arena's existing setters (`_set_ai_level`, `_set_weight`, `set_cpu_vs_cpu`, `set_camera_mode`, `reduced_motion`). Nothing in `sim/` or `updater/` changed. The HUD pickers and hotkeys still work.
-- `DebugArena`: `start_in_menu` (default true), `menu_open`, `open_menu()`, `start_fight()`, `set_paused()`, `resume_from_menu()`. While the main menu is up the sim does not step and the fight HUD layer is hidden; the camera's `h_offset` slides the picture right. **Without a window (headless tests) the menu never opens by itself and no settings are read or written**, so every existing check starts in a fight as before.
+- `DebugArena`: `start_in_menu` (default true), `menu_open`, `open_menu()`, `start_fight()`, `set_paused()`, `resume_from_menu()`. While the main menu is up the fight HUD layer is hidden.
+- **Showcase (branch `feature/menu-showcase`):** behind the main menu (not the pause menu) a throwaway CPU-vs-CPU demo fight runs in the cage (`_start_demo` / `_step_demo`: its own two `DummyAI`s at `DEMO_LEVEL` Ranked, spar mode; restarts 4 s after it ends; no damage numbers, no summary). Your difficulty / mode / `_ai` / `_ai1` are never touched. A third `FighterRig` (`_show_rig`, under `MenuShowcase`, never in the sim, fed a never-stepped fight-start `FighterState`) stands in guard outside the fence close to a fixed camera (`SHOWCASE_CAM` / `_LOOK` / `_FOV` / `_DIST` / `_SIDE`, slow drift), lit by its own key spot + rim omni, soft far depth of field (`_show_attr`). P1's colour and weight class. `start_fight` hides it all (process disabled, camera attributes off), drops the demo and `_restart`s a fresh fight with a 0.35 s fade from black. The main loop's stepping moved to `_advance(p1, p2)`. Nothing in `sim/` changed.
+- **Controller select / back (PlayStation and Xbox):** cause: Godot 4.8's built-in `ui_accept` / `ui_cancel` only have Enter / Space / Escape, so on a pad the menu moved but nothing could be picked or backed out of (Cross / Circle did nothing). `MainMenu.add_pad_buttons()` (from `fix/menu-ps-buttons`, cherry-picked) adds the bottom face button (A / Cross) to `ui_accept` and the right one (B / Circle) to `ui_cancel` for every pad. The hint line at the bottom names the device in use (`hint_text`: Cross / Circle on PlayStation). The Back / Share / View button is unchanged: still restart in a fight (D-pad left is dummy mode), P2's Back still leaves. **Without a window (headless tests) the menu never opens by itself and no settings are read or written**, so every existing check starts in a fight as before.
 - The fight button that closed a menu (A, Space, B ...) is masked until it is let go (`_menu_held`), so Resume / Fight never throws a strike.
 - Pause: P / Start still toggle; Esc now opens the pause menu too. While the pause menu is up the pad's D-pad shortcuts (dummy mode, CPU vs CPU, hide UI) are off because the D-pad moves the menu; the fight HUD is hidden and the updater's status line is shown in the menu instead.
 - Settings are saved to `user://settings.cfg` (difficulty, mode, weights, camera, reduced motion, fullscreen) and loaded at start in a windowed run.
-- Test: `test/check_main_menu.gd` (`--fixed-fps 60`, 31 checks).
+- Test: `test/check_main_menu.gd` (`--fixed-fps 60`, 40 checks: demo runs and keeps your settings, showcase on / off, fresh fight on Fight, demo restarts, pad A / Cross and B / Circle).
 
 ## Controllers
 
