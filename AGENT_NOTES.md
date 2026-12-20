@@ -295,6 +295,16 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - Physics get-up: after a knockdown the ragdoll is driven (velocity tracking, strength ramping up) toward key poses chosen from how it landed: face up sits up -> one knee -> stand; face down -> hands and knees -> one knee -> stand. Then it blends back to the animated rig.
 - Jolt rigid-body ragdoll on knockdowns and KOs; knockdowns blend back to the get-up. Every limb of a standing fighter has a kinematic collider, so ragdolls land against, slide off and get shoved by the other fighter. Physics never feeds back into the fight result.
 
+## Main menu (contributor branch `feature/main-menu`, not a release, no version bump)
+
+- `world/MainMenu.gd`: one overlay (CanvasLayer 20) over the arena, built in code, no new asset files (fonts are system fonts: Bahnschrift / Segoe UI, falling back to the default). Pages: home (Play / Settings / Quit), fight setup (mode You vs CPU or CPU vs CPU, difficulty, weight class per fighter, Fight), settings (camera, reduced motion, fullscreen; sound shown as off), pause (Resume / Restart fight / Settings / Main menu). Mouse, keyboard (arrows or WASD, Enter, Esc) and pad (stick / D-pad, A, B) through Godot's `ui_*` actions.
+- Presentation only: every choice goes through the arena's existing setters (`_set_ai_level`, `_set_weight`, `set_cpu_vs_cpu`, `set_camera_mode`, `reduced_motion`). Nothing in `sim/` or `updater/` changed. The HUD pickers and hotkeys still work.
+- `DebugArena`: `start_in_menu` (default true), `menu_open`, `open_menu()`, `start_fight()`, `set_paused()`, `resume_from_menu()`. While the main menu is up the sim does not step and the fight HUD layer is hidden; the camera's `h_offset` slides the picture right. **Without a window (headless tests) the menu never opens by itself and no settings are read or written**, so every existing check starts in a fight as before.
+- The fight button that closed a menu (A, Space, B ...) is masked until it is let go (`_menu_held`), so Resume / Fight never throws a strike.
+- Pause: P / Start still toggle; Esc now opens the pause menu too. While the pause menu is up the pad's D-pad shortcuts (dummy mode, CPU vs CPU, hide UI) are off because the D-pad moves the menu; the fight HUD is hidden and the updater's status line is shown in the menu instead.
+- Settings are saved to `user://settings.cfg` (difficulty, mode, weights, camera, reduced motion, fullscreen) and loaded at start in a windowed run.
+- Test: `test/check_main_menu.gd` (`--fixed-fps 60`, 31 checks).
+
 ## Controllers
 
 P1 is the first controller to press a button; P2 is the AI until another controller presses Start. Godot reads Xbox and PlayStation pads the same way (positions, not labels), so both work; the controls panel can show Xbox, PlayStation or keyboard names and picks PlayStation automatically for a Sony pad. The panel has two pages (strikes & defence / counters, combos & system).
