@@ -15,6 +15,7 @@ const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
 const HumanBody := preload("res://world/HumanBody.gd")
 const MotionClips := preload("res://world/MotionClips.gd")
+const StrikeFeel := preload("res://world/StrikeFeel.gd")
 # Hips and shoulders (handoff 4 phase 1 part B). The torso turn of a strike or step is shared: the
 # hips take HIP_YAW_SHARE of it and the shoulders the rest on top, so a punch drives from the hips
 # with the shoulders turning further (the "separation" real strikers have), and the legs hang off
@@ -192,6 +193,35 @@ var _stag_dur: float = 0.0
 var _stag_s: float = 0.0          # how bad (0..1)
 var _stag_side: float = 1.0       # which way the first sway goes (alternates)
 
+# Procedural strike feel (see StrikeFeel.gd): every strike rolls its own weight, timing and path.
+## false = every strike exactly as keyed (tests that compare against the key poses use this).
+var strike_variation: bool = true
+var _feel: Dictionary = {}
+var _feel_move: int = -1
+var _feel_frame: int = -1
+var _feel_count: int = 0
+var _feel_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+# Recoil from the strike's own contact, paid out once the active frames are over (moving the
+# shoulders during contact would move the glove off the target the sim says it hit).
+var _recoil_pending: Vector3 = Vector3.ZERO  # x: rock back, y: bounce out of the turn, z: push back
+# Hit reactions: each hit rolls its own variation (presentation only).
+var _react_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _react_count: int = 0
+# Ragdoll sturdiness: joints carry tone for a moment and always some friction, so a knockdown
+# drops like a heavy, solid body instead of flopping like cloth.
+const RAG_JOINT_FRICTION: float = 1.6   # torque per rad/s of relative spin (always on)
+const RAG_CORE_TONE: float = 55.0       # torque per rad holding head / chest over the pelvis...
+const RAG_CORE_TONE_TIME: float = 0.45  # ...fading out over this long
+var _rag_rest: Dictionary = {}         # [parent, child] -> child's rest rotation relative to parent
+# Covering up where it hurts (from the active-ragdoll "pain reach"): after a solid body shot the
+# hand on that side drops to the ribs for a moment and the elbow clamps in. Look only: the sim's
+# guard is whatever the player holds, and a strike or a held guard overrides it at once.
+const COVER_MIN_S: float = 0.45       # reaction strength below which nothing is covered
+var _cover_t: float = 0.0
+var _cover_dur: float = 0.0
+var _cover_side: String = "rear"
+var _cover_w: float = 0.0             # how hard (0..1)
+
 var weight_class: int = 1
 const WEIGHT_SCALE: Array[Vector3] = [Vector3(0.94, 0.97, 0.94), Vector3.ONE, Vector3(1.13, 1.03, 1.13)]
 const WEIGHT_MASS: Array[float] = [0.85, 1.0, 1.2]
@@ -353,6 +383,10 @@ func _build() -> void:
 func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	clear_ragdoll()
 	_stag_t = 0.0
+	_cover_t = 0.0
+	_recoil_pending = Vector3.ZERO
+	_feel = {}
+	_feel_move = -1
 	position = world_pos
 	_face(facing_target)
 	_prev_render_pos = world_pos
@@ -742,6 +776,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		var sc: float = StrikePoses.clock(fm, wu, ac, rc)
 		var sb: float = StrikePoses.clock(fm + StrikePoses.BODY_LEAD_FRAMES, wu, ac, rc)
 		var id: int = f.move_id
+		# Procedural feel: this strike's own timing curve, path and weight (contact is untouched).
+		var feel: Dictionary = _strike_feel(f, tw, speed_now)
+		var scp: float = StrikeFeel.warp(sc, feel)  # pose clock for the limbs
+		var sbp: float = StrikeFeel.warp(sb, feel)  # and for the torso
 		# Distance (phase 3): the keyed reach follows where the target will really be at impact,
 		# so a close shot is shorter with the elbow / knee bent and a long one goes all the way out.
 		var plan: Dictionary = _strike_plan(f, m, fm)
@@ -761,12 +799,25 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		var close: float = close_raw * env
 		strike_debug = {"mode": plan["mode"], "impact_dist": d_imp, "far": far, "close": close,
 			"env": env, "reach_z": reach_z, "move": id}
-		lead_hand = StrikePoses.sample(StrikePoses.track(id, "lead_hand"), sc, lead_hand, reach_z)
-		rear_hand = StrikePoses.sample(StrikePoses.track(id, "rear_hand"), sc, rear_hand, reach_z)
+		lead_hand = StrikePoses.sample(StrikePoses.track(id, "lead_hand"), scp, lead_hand, reach_z)
+		rear_hand = StrikePoses.sample(StrikePoses.track(id, "rear_hand"), scp, rear_hand, reach_z)
 		for side: String in ["lead", "rear"]:
 			var keys: Array = StrikePoses.track(id, side + "_foot")
 			if not keys.is_empty():
-				kick_foot[side] = StrikePoses.sample(keys, sc, FOOT_LEAD if side == "lead" else FOOT_REAR, reach_z)
+				kick_foot[side] = StrikePoses.sample(keys, scp, FOOT_LEAD if side == "lead" else FOOT_REAR, reach_z)
+		# The striking limb bows its path a little differently every time (gone by contact).
+		var bow: Vector3 = StrikeFeel.limb_offset(sc, feel)
+		match int(m["limb"]):
+			MoveDB.LIMB_LEAD_HAND:
+				lead_hand += bow
+			MoveDB.LIMB_REAR_HAND:
+				rear_hand += bow
+			MoveDB.LIMB_LEAD_LEG:
+				if kick_foot.has("lead"):
+					kick_foot["lead"] = (kick_foot["lead"] as Vector3) + bow
+			_:
+				if kick_foot.has("rear"):
+					kick_foot["rear"] = (kick_foot["rear"] as Vector3) + bow
 		# Kicks land on the real target too: the shin onto the thigh / ribs / head, the teep's sole
 		# onto the stomach (as far as the leg reaches).
 		if MoveDB.is_kick(id):
@@ -788,8 +839,15 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			# The knee isn't aimed (it drives straight through), but out of range it stops short too.
 			kick_foot["rear"] = (kick_foot["rear"] as Vector3) \
 				+ Vector3(0, 0, float(plan["shortfall"]) + KICK_SHORT_EXTRA) * _aim_weight(sc, true)
-		rot += StrikePoses.sample(StrikePoses.track(id, "rot"), sb, Vector3.ZERO, reach_z)
-		var key_off: Vector3 = StrikePoses.sample(StrikePoses.track(id, "off"), sb, Vector3.ZERO, reach_z)
+		var rot_track: Array = StrikePoses.track(id, "rot")
+		rot += StrikePoses.sample(rot_track, sbp, Vector3.ZERO, reach_z)
+		# Weight: wind the other way and sit down before letting it go; a miss drags the body on.
+		var missed: bool = int(plan["mode"]) == OUT_SHORT or int(plan["mode"]) == OUT_EVADE
+		var fb: Array = StrikeFeel.body(sb, feel,
+			StrikePoses.sample(rot_track, 1.0, Vector3.ZERO, reach_z), missed)
+		rot += fb[0]
+		off += fb[1]
+		var key_off: Vector3 = StrikePoses.sample(StrikePoses.track(id, "off"), sbp, Vector3.ZERO, reach_z)
 		if not MoveDB.is_kick(id) and key_off.z < 0.0:
 			# Up close there's no room to step into a punch: the keyed step-in fades out.
 			key_off.z *= 1.0 - close_raw
@@ -831,6 +889,20 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		rear_elbow = StrikePoses.pole(id, "rear_elbow", rear_elbow)
 		lead_knee = StrikePoses.pole(id, "lead_knee", lead_knee)
 		rear_knee = StrikePoses.pole(id, "rear_knee", rear_knee)
+		match int(m["limb"]):
+			MoveDB.LIMB_LEAD_HAND:
+				lead_elbow = StrikeFeel.pole(lead_elbow, sc, feel)
+			MoveDB.LIMB_REAR_HAND:
+				rear_elbow = StrikeFeel.pole(rear_elbow, sc, feel)
+			MoveDB.LIMB_LEAD_LEG:
+				lead_knee = StrikeFeel.pole(lead_knee, sc, feel)
+			_:
+				rear_knee = StrikeFeel.pole(rear_knee, sc, feel)
+		# The strike's own contact bounces back through the body once the active frames are over.
+		if sc >= StrikeFeel.CONTACT_TO and _recoil_pending != Vector3.ZERO:
+			_release_recoil(StrikePoses.sample(rot_track, 1.0, Vector3.ZERO, reach_z))
+	elif _recoil_pending != Vector3.ZERO:
+		_release_recoil(Vector3.ZERO) # strike cut short: pay it out now
 
 	# ---- heel lift, foot pivot and step-in follow smoothly (a cancelled strike doesn't snap them)
 	for side_m: String in ["lead", "rear"]:
@@ -927,6 +999,17 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		var fl: float = smoothstep(0.0, 0.12, _flinch) # quick up, eases off as it expires
 		lead_hand = lead_hand.lerp(Vector3(-0.08, 0.76, -0.16), fl)
 		rear_hand = rear_hand.lerp(Vector3(0.08, 0.75, -0.15), fl)
+	if not striking and f.blocking == 0 and _cover_t > 0.0:
+		var cp: float = 1.0 - _cover_t / maxf(_cover_dur, 0.001)
+		# Snaps in (it hurts), then eases back to the guard.
+		var cw: float = smoothstep(0.0, 0.12, cp) * (1.0 - smoothstep(0.45, 1.0, cp)) * _cover_w
+		if _cover_side == "lead":
+			lead_hand = lead_hand.lerp(Vector3(-0.15, 0.36, -0.13), cw)
+			lead_elbow = lead_elbow.lerp(Vector3(-0.2, -1, 0.1), cw)
+		else:
+			rear_hand = rear_hand.lerp(Vector3(0.15, 0.34, -0.12), cw)
+			rear_elbow = rear_elbow.lerp(Vector3(0.2, -1, 0.1), cw)
+		rot.x -= 0.06 * cw # curls over it a little
 	if not striking and _save > 0.0:
 		var sv: float = sin(PI * clampf(_save / 0.65, 0.0, 1.0))
 		lead_hand = lead_hand.lerp(Vector3(-0.45, 0.05, -0.2), sv)
@@ -1517,24 +1600,138 @@ func _other_nearly_down(side: String) -> bool:
 
 # =========================================================================== hit reaction springs
 
+## The feel of the strike being thrown now (rolled once when it starts).
+func _strike_feel(f: FighterState, tired: float, speed: float) -> Dictionary:
+	if f.move_id != _feel_move or f.move_frame < _feel_frame or _feel.is_empty():
+		if strike_variation:
+			# Seeded per fighter and per strike: a replay of the same fight looks the same.
+			_feel_count += 1
+			_feel_rng.seed = hash([index, _feel_count, f.move_id])
+			_feel = StrikeFeel.roll(_feel_rng, f.move_id, {
+				"planted": f.move_planted == 1,
+				"moving": maxf(float(f.move_moving_pm) / 1000.0, clampf(speed / 1.5, 0.0, 1.0)),
+				"tired": tired,
+				"chain": f.chain_len})
+		else:
+			_feel = StrikeFeel.neutral(f.move_id)
+		_recoil_pending = Vector3.ZERO
+	_feel_move = f.move_id
+	_feel_frame = f.move_frame
+	return _feel
+
+
+## The attacker's side of a landed or blocked strike: the impact comes back up the arm / leg.
+## Paid out after the active frames (see _recoil_pending).
+func on_strike_landed(damage: int, blocked: bool) -> void:
+	var p: float = float(_feel.get("power", 1.0))
+	var s: float = clampf(float(damage) / 90.0, 0.3, 1.6) * p
+	if blocked:
+		s = 0.9 * p # it stopped dead on the guard: the bounce is all his
+	if reduced_motion:
+		s *= 0.5
+	_recoil_pending = Vector3(1.0, 1.0, 1.0) * s
+
+
+func _release_recoil(key_rot_impact: Vector3) -> void:
+	var s: Vector3 = _recoil_pending
+	_recoil_pending = Vector3.ZERO
+	# Rock back off the shot and turn back out of it a little.
+	_spr_rot_v += Vector3(0.9 * s.x, -signf(key_rot_impact.y) * 1.1 * s.y, 0.0)
+	_spr_off_v += Vector3(0.0, 0.0, 0.35 * s.z)
+
+
+## Where the strike that just landed came from, in this fighter's own space: the striking limb's
+## direction of travel and how far off the centre of the target it landed. Empty if unknown.
+func _impact_local(zone: int, move_id: int) -> Dictionary:
+	if opponent == null or move_id < 0:
+		return {}
+	var parts: Dictionary = opponent.get("_parts")
+	var vels: Dictionary = opponent.get("_part_vel")
+	var m: Dictionary = MoveDB.get_move(move_id)
+	var limb: int = int(m["limb"])
+	var end_part: String = ["lead_glove", "rear_glove", "lead_shin", "rear_shin"][clampi(limb, 0, 3)]
+	var vel_part: String = ["lead_fore", "rear_fore", "lead_shin", "rear_shin"][clampi(limb, 0, 3)]
+	if not parts.has(end_part):
+		return {}
+	var hit_at: Vector3 = (parts[end_part] as Node3D).global_position
+	var v: Vector3 = vels.get(vel_part, Vector3.ZERO)
+	var centre: Node3D = _parts["head"] if zone == MoveDB.ZONE_HEAD else _parts["chest"]
+	var inv: Basis = global_transform.basis.orthonormalized().inverse()
+	var dir: Vector3 = inv * v
+	if dir.length() < 0.5:
+		# Too slow to say (hitstop froze it): straight in from the attacker.
+		dir = inv * (global_position - opponent.global_position)
+		dir.y = 0.0
+	return {"dir": dir.normalized(), "r": inv * (hit_at - centre.global_position)}
+
+
 ## Physical kick to the springs from a landed (or blocked) strike.
 func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) -> void:
 	var s: float = clampf(float(damage) / 90.0, 0.25, 2.0) * (1.5 if counter else 1.0)
 	if reduced_motion:
 		s *= 0.5
+	# Every hit lands a little differently: its own strength, wobble and direction.
+	_react_count += 1
+	_react_rng.seed = hash([index, _react_count, move_id, damage])
+	var rr: RandomNumberGenerator = _react_rng
+	s *= rr.randf_range(0.85, 1.15)
+	var vary: Vector3 = Vector3(rr.randf_range(0.8, 1.2), rr.randf_range(0.8, 1.2), rr.randf_range(0.8, 1.2))
+	var head_v0: Vector3 = _spr_head_v
+	var rot_v0: Vector3 = _spr_rot_v
+	var off_v0: Vector3 = _spr_off_v
 	if not blocked:
-		# Tone drop: the arms go loose and get thrown back, seeded from the hit (no randomness).
+		# Tone drop: the arms go loose and get thrown back, a different way every hit.
 		_tone = maxf(_tone, clampf(s * 0.6, 0.0, 1.0))
-		var seed_value: float = float(damage * 31 + move_id * 7 + zone)
-		var side: float = sin(seed_value * 12.9898) # -1..1, same every time for the same hit
-		var kick: Vector3 = Vector3(side * 0.6, -0.4, 1.4) * s
+		var side: float = rr.randf_range(-1.0, 1.0)
+		var kick: Vector3 = Vector3(side * 0.6, -0.4 + rr.randf_range(-0.2, 0.2), 1.4) * s
 		_hand_v["lead"] = (_hand_v["lead"] as Vector3) + kick
-		_hand_v["rear"] = (_hand_v["rear"] as Vector3) + kick * Vector3(-1, 1, 0.8)
+		_hand_v["rear"] = (_hand_v["rear"] as Vector3) + kick * Vector3(-1, 1, rr.randf_range(0.6, 1.0))
+	# Physics on top of the scripted reaction: the strike's real direction and where it landed
+	# off-centre turn and push the body (an off-centre shot twists, a rising one lifts the chin).
+	var imp: Dictionary = _impact_local(zone, move_id)
 	if blocked:
 		_spr_rot_v += Vector3(1.2, 0, 0) * s
 		_spr_off_v += Vector3(0, 0, 0.5) * s
 		_spr_hands_v += Vector3(0, 0, 1.4) * s
+		# Even a blocked shot rocks the head a touch inside the gloves.
+		_spr_head_v += Vector3(2.0, rr.randf_range(-1.5, 1.5), rr.randf_range(-1.0, 1.0)) * s
+		if not imp.is_empty():
+			_spr_off_v += (imp["dir"] as Vector3) * Vector3(0.25, 0.0, 0.25) * s
 		return
+	_on_hit_scripted(zone, move_id, s)
+	# Scale what the scripted reaction just added, axis by axis (no two hits rock the same way).
+	_spr_head_v = head_v0 + (_spr_head_v - head_v0) * vary
+	_spr_rot_v = rot_v0 + (_spr_rot_v - rot_v0) * Vector3(vary.z, vary.x, vary.y)
+	_spr_off_v = off_v0 + (_spr_off_v - off_v0) * Vector3(vary.y, vary.z, vary.x)
+	if not imp.is_empty():
+		var dir: Vector3 = imp["dir"]
+		var r: Vector3 = imp["r"]
+		# Torque = lever x push. Head shots turn the head and the shoulders under it; body shots
+		# turn the torso. Small next to the scripted reaction: this is the "never the same" part.
+		var torque: Vector3 = r.cross(dir)
+		if zone == MoveDB.ZONE_HEAD:
+			_spr_head_v += torque * 22.0 * s
+			_spr_rot_v += torque * 5.0 * s
+		elif zone == MoveDB.ZONE_BODY:
+			_spr_rot_v += torque * 9.0 * s
+		_spr_off_v += dir * Vector3(0.3, 0.15, 0.3) * s
+	if zone == MoveDB.ZONE_BODY and s >= COVER_MIN_S:
+		# Cover the side that was hit (-x is the lead side); not every time, and harder when it hurt more.
+		var hit_x: float = float((imp["r"] as Vector3).x) if not imp.is_empty() else 0.0
+		if hit_x == 0.0:
+			hit_x = -1.0 if move_id == MoveDB.LEAD_BODY_KICK else 1.0
+		if rr.randf() < clampf(0.2 + 0.3 * s, 0.0, 0.7):
+			_cover_side = "lead" if hit_x < 0.0 else "rear"
+			_cover_w = clampf(0.55 + 0.35 * s, 0.0, 1.0) * (0.6 if reduced_motion else 1.0)
+			_cover_dur = clampf(0.45 + 0.35 * s, 0.45, 1.1)
+			_cover_t = _cover_dur
+	# A little extra shudder that the scripted reactions never had.
+	_spr_head_v += Vector3(rr.randf_range(-1.0, 1.0), rr.randf_range(-1.5, 1.5), rr.randf_range(-1.5, 1.5)) * s
+
+
+## The hand-tuned reaction per zone and strike (head snaps, hooks turn, body shots fold, leg kicks
+## buckle). on_hit varies it and adds the physical push on top.
+func _on_hit_scripted(zone: int, move_id: int, s: float) -> void:
 	match zone:
 		MoveDB.ZONE_HEAD:
 			if move_id == MoveDB.LEAD_HOOK:
@@ -1643,6 +1840,7 @@ func on_cage() -> void:
 func _step_springs(delta: float, f: FighterState) -> void:
 	_flinch = maxf(0.0, _flinch - delta)
 	_save = maxf(0.0, _save - delta)
+	_cover_t = maxf(0.0, _cover_t - delta)
 	var rocked: float = clampf(1.0 - float(f.hp_head) / (Cfg.MAX_HP_HEAD * 0.3), 0.0, 1.0)
 	_tone = maxf(rocked * 0.5, _tone - delta * 1.6)
 	var c: float = 2.0 * sqrt(SPRING_K) * SPRING_ZETA
@@ -1708,6 +1906,13 @@ func start_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool) -
 			_joint_world[side + "_knee_pole"], KNEE_MAX_BEND)
 
 	_init_self_collision()
+	# Sturdiness: remember how each joint sat when he went down; the core holds that shape for a
+	# moment (see _ragdoll_tone) instead of folding at once.
+	_rag_rest.clear()
+	for pair: Array in JOINTED_PAIRS:
+		var pa: RigidBody3D = _rag_bodies[pair[0]]
+		var pb: RigidBody3D = _rag_bodies[pair[1]]
+		_rag_rest[pair] = pa.global_transform.basis.orthonormalized().inverse() * pb.global_transform.basis.orthonormalized()
 
 	# Launch: the whole body carries the fighter's momentum and tips away from the punch;
 	# the struck part gets the big impulse.
@@ -1943,6 +2148,7 @@ func _cone(a: String, b: String, at: Vector3, swing: float, twist: float) -> voi
 ##  - just before he lands, the arms reach for the floor (catch-fall)
 func _ragdoll_muscles(delta: float) -> void:
 	_rag_time += delta
+	_ragdoll_tone()
 	var weak: float = clampf(1.4 - _rag_power, 0.0, 1.0) # 1 = weak knockdown, 0 = huge shot
 	var fade: float = smoothstep(0.0, 0.5 + 0.5 * weak, _rag_time)
 	var leg_damp: float = lerpf(4.0 + 8.0 * weak, 1.5, fade)
@@ -1963,6 +2169,35 @@ func _ragdoll_muscles(delta: float) -> void:
 			for side: String in ["lead", "rear"]:
 				(_rag_bodies[side + "_fore"] as RigidBody3D).apply_central_impulse(reach)
 				(_rag_bodies[side + "_upper"] as RigidBody3D).apply_central_impulse(reach * 0.5)
+
+
+## Joint muscles while ragdolled (the active-ragdoll posture drive, cut down for a knockdown):
+## every joint has friction, so limbs swing like heavy limbs rather than rope; the spine and neck
+## also try to hold the shape they had when he went down, with a strength cap per kg that fades
+## out over RAG_CORE_TONE_TIME (he is out: it never stands him back up, it only stops the
+## head and trunk folding like cloth on the way down). Bigger knockdowns lose it quicker.
+func _ragdoll_tone() -> void:
+	var fade: float = 1.0 - smoothstep(0.0, RAG_CORE_TONE_TIME / maxf(_rag_power, 0.6), _rag_time)
+	for pair: Array in _rag_rest:
+		var pa: RigidBody3D = _rag_bodies.get(pair[0])
+		var pb: RigidBody3D = _rag_bodies.get(pair[1])
+		if pa == null or pb == null:
+			continue
+		var rel_w: Vector3 = pb.angular_velocity - pa.angular_velocity
+		var torque: Vector3 = -rel_w * RAG_JOINT_FRICTION * minf(pa.mass, pb.mass) * 0.25
+		var core: bool = String(pair[1]) == "chest" or String(pair[1]) == "head"
+		if core and fade > 0.0:
+			var want: Basis = pa.global_transform.basis.orthonormalized() * (_rag_rest[pair] as Basis)
+			var err_q: Quaternion = (want * pb.global_transform.basis.orthonormalized().inverse()).get_rotation_quaternion()
+			if err_q.w < 0.0:
+				err_q = -err_q
+			var err: Vector3 = Vector3(err_q.x, err_q.y, err_q.z) * 2.0
+			torque += (err * RAG_CORE_TONE - rel_w * 6.0) * pb.mass * fade * 0.1
+		torque = torque.limit_length(30.0 * pb.mass)
+		if not torque.is_finite():
+			continue
+		pb.apply_torque(torque)
+		pa.apply_torque(-torque)
 
 
 # Elbows and knees are one-way hinges: they bend, they never bend backwards.
@@ -2122,9 +2357,13 @@ func _place_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, limite
 		pts[0] = _limit_bend(hip, pts[0], pts[1], THIGH, fwd, KNEE_MIN_FWD, _limit_side, side + "_knee")
 		# Hip: the thigh can't swing far behind the pelvis. Rotate the whole leg forward about
 		# the hip's side axis if it does (lengths stay the same; the foot gives way).
-		var thigh: Vector3 = (pts[0] - hip).normalized()
-		var back_amt: float = thigh.dot(-fwd)
-		if back_amt > THIGH_BACK_MAX:
+		# One turn about the side axis undershoots when the thigh also points sideways (the turn
+		# then moves it partly out of the back direction plane), so repeat a few times.
+		for _it: int in 3:
+			var thigh: Vector3 = (pts[0] - hip).normalized()
+			var back_amt: float = thigh.dot(-fwd)
+			if back_amt <= THIGH_BACK_MAX:
+				break
 			var axis: Vector3 = (_pivot.transform.basis * Vector3(1, 0, 0)).normalized()
 			var excess: float = asin(clampf(back_amt, -1.0, 1.0)) - asin(THIGH_BACK_MAX)
 			# Rotate so the thigh moves toward forward (sign picked by testing both).

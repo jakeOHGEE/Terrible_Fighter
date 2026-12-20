@@ -415,6 +415,7 @@ func _on_event(e: Dictionary) -> void:
 			_flash[d] = HIT_FLASH_FRAMES
 			_last_hit[d] = e
 			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false)
+			_rigs[int(e["attacker"])].on_strike_landed(int(e["damage"]), false)
 			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
 				int(e.get("momentum", 0)))
 			# Light shots nudge the camera a little; power shots and counters punch it in.
@@ -443,6 +444,7 @@ func _on_event(e: Dictionary) -> void:
 				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
+			_rigs[int(e["attacker"])].on_strike_landed(int(e["damage"]) * 6, true)
 			_last_defender = int(e["defender"])
 			_kick_camera(int(e["defender"]), 0.35)
 			if int(e["damage"]) > 0:
