@@ -1,0 +1,113 @@
+# Terrible Fighter - handoff for a new assistant
+
+## What it is
+A 3D stand-up striking game (Fight Night / UFC style: punches, kicks, knees, no grappling) made in
+**Godot 4.8 stable** (GDScript, Jolt physics, Forward+). One-on-one in a small octagon cage inside a
+gym. Player vs CPU (5 difficulty levels), CPU vs CPU, or two players. Windows exe.
+
+- Repo: https://github.com/jakeOHGEE/Terrible_Fighter (public). The owner commits with GitHub Desktop.
+- Current version: see `updater/BuildInfo.gd` (`VERSION`, v0.2.32 after phase 5 + the punching rework).
+- Detailed per-version change log and design notes: `AGENT_NOTES.md` (read this first).
+- Release / update steps: `README.md`.
+
+## The goal
+A genuinely good fighting game: combat quality, responsiveness, believable movement and strategic
+depth first; features second. The controls "feel really good right now" - don't break them.
+
+## How it's built (the rules that matter)
+1. **Deterministic integer sim** in `sim/` (60 Hz, units: mm, frames, per mille). No floats, no
+   engine physics, no `randf()` - the only randomness is `state.roll_permille()` (seeded xorshift).
+   Every field in `FighterState` / `FightState` must be in `copy_from()` and `to_ints()` (checksum).
+   - `FightSim.gd` - the fight: controls, movement, strikes, hit checks, damage, knockdowns, rounds.
+   - `FightConfig.gd` - every tuning number, commented.
+   - `MoveDB.gd` - the 17 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
+   - `FightInput.gd` - button bit layout and how buttons map to strikes.
+   - `DummyAI.gd` - the CPU (5 levels in `LEVELS`; every number must only get better with level).
+   - `Scoring.gd` - stats and judges.
+2. **Presentation** in `world/` only reads the sim and its events, never feeds back.
+   - `DebugArena.gd` - the main game scene: HUD, input, camera, events -> effects.
+   - `FighterRig.gd` - procedural animation: IK limbs, springs, joint limits, strike key poses
+     (`StrikePoses.gd`), Jolt ragdoll for knockdowns.
+   - `HumanBody.gd` (skinned humanoid mesh driven by the rig), `MotionClips.gd` (guard bounce, walk).
+   - `GymArena.gd` (room + posters), `Blood.gd` (cuts / drips, visual only), `FightAudio.gd` (sound,
+     currently switched off: `DebugArena.ENABLE_SOUND = false`).
+3. **Auto-updater** in `updater/` (main scene is `updater/Boot.tscn`): updates replace only the
+   ~250 KB game data pack, never the exe; every update must carry an RSA seal made with the owner's
+   private key (kept outside the repo, never ask for it). See AGENT_NOTES v0.2.24 and README.
+   Releases: double-click `tools/release.bat`, upload `build/release/*` to a GitHub release.
+   The updater reads GitHub's *latest* release - keep the newest release marked Latest.
+
+## Controls (pad / keyboard)
+Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
+Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
+RB / Shift = close (uppercut, knee). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
+guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
+strike = feint / cancel queue). Slips: right stick / arrows. Start / P pause, Share-View / R restart,
+D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
+
+## What's done (handoff 3, all 12 priorities)
+Kick contact + CPU spacing, CPU defense + stamina, leg checks / kick catches / inside range, visible
+fatigue, knockdown flow (clock stops, corners, slips), combo cancel + feints, walking rework,
+humanoid body + motion clips, sound/camera (sound now off), auto-updater, controls + hide-all,
+blood + leg damage (stumbles, weaker combos on bad legs, blocked leg kicks hurt the kicker).
+Latest tuning: a punch that lands clean makes a follow-up kick wind up 15% faster (not guaranteed);
+CPU punishes missed strikes more so button-mashing no longer beats every level.
+
+## Handoff 4: where we are
+Phases 1-5 done (1 rigging / hips / shoulders, 2 footwork / ragdoll weight, 3 dynamic striking,
+4 stamina, 5 teeps - see AGENT_NOTES "Handoff 4, phase 3" / "phase 4" / "phase 5"). Work is on
+branch `phase3-fixes` (the owner's commit `0.0.7.1` holds phase 3 plus part of phase 4; the rest of
+phase 4, the camera rework and phase 5 are uncommitted). Each phase: run every test in `test\` before and after; report changes, files,
+tests, bugs, unfinished work, a recommendation and how to test it in the game.
+- Phase 4 (done): lasting stamina loss ~2.4x, strikes pay in full when they start (no feint
+  refund), punches on the move cost up to +40% and hit up to 25% softer, staggers cost 200-1200
+  stamina by severity with a visible stumble, heavy breathing until 50% of the tank at a pace that
+  never speeds up while recovering. Not yet felt in a real game by the owner.
+- Camera rework + camera-relative controls (done, pulled forward by the owner ahead of phase 5;
+  uncommitted on `phase3-fixes`): UFC-style side camera is the default (C / RS click switches to
+  the old behind-P1 view); the left stick / WASD move a fighter where they point ON SCREEN (owner
+  chose "pure screen" when asked). Presentation only - the sim still gets the same MOVE bits. See
+  AGENT_NOTES "camera rework". Not yet played by the owner.
+- Phase 5 (done, v0.2.31): rear teep on LB + RB + B / Q + Shift + L (slower, pushes harder; the
+  knee stays on RB + B). Any teep thrown walking forward (not planted) is a momentum teep: steps
+  in 12 cm, pushes up to 2x a standing teep (~1 m; owner first picked 2.5x, then asked for less), +20% stamina, stumbles if it
+  misses. The CPU uses both. A shoved fighter now shuffles / skids back with feet under him
+  (knockback slides at most 3 m/s). CPU vs CPU switch: V / D-pad right / HUD button.
+- Punching rework (done, v0.2.32, owner's brief): punches no longer stop the feet. With the stick
+  held a punch keeps walking at ~60% speed (backing away half that again), with less hip / shoulder
+  turn; standing still is a planted punch with a little more hip. Walking off a planted punch loses
+  its bonus. Kicks still plant. No new buttons. Not yet played by the owner. See AGENT_NOTES.
+Remaining phases, in order:
+- **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
+  owner for the rest of the Phase 6 text before starting it.
+
+## Testing (always run before shipping)
+`godot --headless --path . -s res://test/run_sim_tests.gd` (131 sim tests) plus
+`test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
+(`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
+`check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`
+(`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
+`check_camera_controls.gd` (`--fixed-fps 60`).
+On the contributor branch `feature/main-menu`: also `check_main_menu.gd` (`--fixed-fps 60`).
+`check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
+`world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
+
+## Owner's standing rules
+- Follow the priority order he gives; report changes, mistakes made, and how to test after each.
+- Don't fix balance by raising health or damage numbers.
+- Reuse existing systems; keep the sim deterministic.
+- Ask before adding sound/asset files or anything that grows the exe a lot.
+- Ask before publishing, sending anything, or changing the update/signing setup.
+- Plain language: he isn't a programmer, give click-by-click steps for anything he must do.
+- Saving tokens (agreed Dec 2026):
+  - Keep `AGENT_NOTES.md` and this file current at the end of every phase, so a new session can
+    pick up from them alone.
+  - One fresh session per phase: finish a phase, update the notes, report, then the next phase
+    starts in a new session.
+  - Read only the functions and files a task needs (search first, then read that part). Filter
+    long test and fight output (only the pass/fail lines); never print whole logs.
+
+## Open ideas (not started)
+Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, main menu (a first version is on the
+contributor branch `feature/main-menu`, see AGENT_NOTES "Main menu"),
+career/tournament mode, more moves (clinch, spinning attacks), fighter customisation.

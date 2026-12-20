@@ -67,8 +67,9 @@ func reset() -> void:
 	_next_splat = 0
 	for i: int in 2:
 		if _face[i] != null:
-			for n: Node in _face[i]:
-				n.queue_free()
+			for n: Variant in _face[i]:
+				if is_instance_valid(n):
+					(n as Node).queue_free()
 			_face[i] = null
 
 
@@ -115,6 +116,15 @@ func _update_face(i: int, lvl: float) -> void:
 	var head: Node3D = rig.head_node()
 	if head == null:
 		return
+	if _face[i] != null:
+		var marks: Array = _face[i]
+		if not is_instance_valid(marks[0]) or not is_instance_valid(marks[1]):
+			# They hung off the ragdoll's head piece, which is freed when he gets up: make new ones.
+			_face[i] = null
+		elif (marks[0] as Node).get_parent() != head:
+			# Knocked down / back up: the head node changed (animated head <-> ragdoll piece).
+			for n: Node in marks:
+				n.reparent(head, false)
 	if _face[i] == null:
 		var cut: MeshInstance3D = MeshInstance3D.new()
 		var cm: SphereMesh = SphereMesh.new()

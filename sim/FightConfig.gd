@@ -44,10 +44,36 @@ const ATTACKER_MOMENTUM_PERMILLE: int = 500 # the attacker's own step counts hal
 const PLANT_SPEED: int = 6 * 16         # slower than this (1/16 mm per frame) counts as standing still
 const PLANTED_FRAMES: int = 10          # ...for this long before the strike starts
 const PLANTED_BONUS: int = 120          # +12% damage (stacks with combos; not with backing away)
+# Phase 4: punches thrown on the move (any direction) cost more and hit softer, scaled by speed
+# from PLANT_SPEED (nothing) to full walking speed (all of it). Kicks and the knee are unaffected.
+const MOVING_PUNCH_COST_PERMILLE: int = 400        # up to +40% stamina
+const MOVING_PUNCH_DAMAGE_LOSS_PERMILLE: int = 250 # up to 25% less damage
+# Punching rework: the feet keep moving under a punch (kicks and the knee still plant). Owner's
+# picks: about 60% of walking speed while a punch is out, half that again backing away.
+const PUNCH_WALK_PERMILLE: int = 600
+const PUNCH_RETREAT_PERMILLE: int = 500
+# Phase 4: a stagger takes stamina, more the worse it is (flinch line -> just short of a fall);
+# a hit that knocks him off his feet takes the most, a leg stumble a little.
+const STAGGER_STAMINA_MIN: int = 200
+const STAGGER_STAMINA_MAX: int = 900
+const STAGGER_FALL_STAMINA: int = 1200
+const STUMBLE_STAMINA: int = 250
 # Teep pushback grows with the kicker's forward momentum (stepping teep) and shrinks backing away.
 const TEEP_PUSH_PER_MM: int = 30        # +2% push per mm/frame of forward speed
 const TEEP_PUSH_MIN: int = 500
 const TEEP_PUSH_MAX: int = 1800
+# Momentum teep (handoff 4 phase 5): any teep thrown walking forward (>= PRESSURE_VEL, feet not
+# planted) steps through: pushback grows faster with speed (owner first chose up to 2.5x a standing
+# teep, then "a little less": now 2x), it steps in a little, costs more and overruns if it misses.
+const MOMENTUM_TEEP_PUSH_PER_MM: int = 45      # +4.5% push per mm/frame of forward speed
+const MOMENTUM_TEEP_PUSH_MAX: int = 2000
+const MOMENTUM_TEEP_PUSH_CAP_MM: int = 900     # 2x the lead teep's push: the rear teep tops out here too
+# Knockback slides out at most this fast (mm per frame, 50 = 3 m/s): a big shove is a quick
+# backward shuffle the feet can keep up with, not a 7 m/s glide. Small pushes are unaffected.
+const PUSH_SLIDE_MAX_MM: int = 50
+const MOMENTUM_TEEP_LUNGE_MM: int = 120        # extra step-in during the wind-up
+const MOMENTUM_TEEP_COST_PERMILLE: int = 200   # +20% stamina
+const MOMENTUM_TEEP_WHIFF_STUMBLE: int = 14    # frames of stumble (no moving / striking) after a miss
 # Missing costs more than landing or being blocked.
 const WHIFF_EXTRA_STAMINA: int = 400    # +40% of the strike's cost on a miss or an evaded shot
 
@@ -86,7 +112,7 @@ const GUARD_RECOVER_DIST_MM: int = 1600       # after the 1 s, a broken guard st
 const GUARD_BREAK_MAX_FRAMES: int = 240       # opponent is this close, up to 4 s in total
 const BLOCK_CHIP_PERMILLE: int = 150
 const LOW_STAMINA_DAMAGE_FLOOR_PERMILLE: int = 600 # damage at 0 stamina
-const WHIFF_KICK_MAX_STAMINA_DRAIN: int = 60
+const WHIFF_KICK_MAX_STAMINA_DRAIN: int = 150 # phase 4: was 60
 
 # Health recovery (Fight Night style): part of every clean hit heals back if you avoid
 # getting tagged for a while; the rest is permanent for the fight and lowers the cap.
@@ -136,13 +162,15 @@ const FEINT_WINDOW_PERMILLE: int = 650      # only in the first 65% of the wind-
 const FEINT_GUARD_FRAMES: int = 6           # no guard for this long after pulling it back
 const FEINT_LOCK_HAND_FRAMES: int = 10      # no new strike for this long after a punch feint
 const FEINT_LOCK_KICK_FRAMES: int = 16      # ...or a kick feint (the leg has to come down)
-const FEINT_REFUND_PERMILLE: int = 400      # gets this share of the strike's stamina back...
-const FEINT_SPAM_FRAMES: int = 60           # ...unless he already feinted in the last second
+# (Phase 4: no stamina back on a feint any more - a strike pays in full the moment it starts.)
 # Punch -> kick: [natural, ok, awkward(unused)]. Rolls in sooner and winds up quicker than other
 # chains, because the punch has already started the hips turning.
 const PUNCH_KICK_CANCEL_ON_CONNECT: Array[int] = [0, 3, -1]
 const PUNCH_KICK_CANCEL_ON_WHIFF: Array[int] = [4, 8, -1]
 const PUNCH_KICK_WINDUP_PERMILLE: Array[int] = [650, 800, 1150]
+# ...and a little faster again when that punch landed clean (not guaranteed: it can still be
+# blocked, checked, caught or evaded, the window is just shorter).
+const LANDED_PUNCH_KICK_WINDUP_PERMILLE: int = 850
 # ---- The three distances (handoff 3, priority 3)
 # Leg check: tap the low guard just before a leg kick lands - the shin comes up and the kicker
 # eats it. Standing on one leg for those frames: a punch then lands as a one-leg counter.
@@ -249,8 +277,13 @@ const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
 # Overwork: running on fumes wears the tank down for good (like permanent health damage),
 # but only when you keep spending below a quarter tank. Normal use costs nothing.
 const OVERWORK_LINE_PERMILLE: int = 250  # below 25% of your max...
-const OVERWORK_LOSS_PERMILLE: int = 30   # ...3% of whatever you spend comes off max stamina
-const OVERWORK_EMPTY_LOSS: int = 150     # and emptying the tank costs 150 max stamina (1.5%)
+const OVERWORK_LOSS_PERMILLE: int = 75   # ...7.5% of whatever you spend comes off max stamina (was 3%)
+const OVERWORK_EMPTY_LOSS: int = 375     # and emptying the tank costs 375 max stamina (3.75%; was 150)
+# Phase 4: lasting stamina loss is about 2.5x what it was, so a hard fight wears the tank down
+# for good (overwork and whiffed kicks 2.5x; body shots' max_stamina_drain in MoveDB is scaled by
+# this when they land, instead of editing every move). Measured CPU vs CPU (12 rounds, levels 1
+# and 3): ~760 max stamina lost per fighter per round before, ~1600-1900 after.
+const MAX_STAMINA_DRAIN_PERMILLE: int = 2300
 # A head kick needs room: thrown closer than this it comes out as a body kick.
 const HEAD_KICK_MIN_RANGE_MM: int = 850 
 const ROUND_BREAK_FRAMES: int = 5 * 60           # short for testing; broadcast rules use 60 s

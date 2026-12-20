@@ -12,15 +12,47 @@ const ROOM_HALF_Z: float = 5.8
 const ROOM_HEIGHT: float = 4.4         # floor to ceiling
 ## Cameras stay this far inside the walls and below the beams.
 const CAMERA_MARGIN: float = 0.5
+## Heavy bags hanging in the room's corners (floor x / z). Cameras keep BAG_CLEARANCE from them.
+const BAG_SPOTS: Array[Vector2] = [Vector2(-5.4, -4.8), Vector2(5.4, -4.8), Vector2(-5.4, 4.8), Vector2(5.4, 4.8)]
+const BAG_CLEARANCE: float = 0.65
 
 var _floor_y: float = FLOOR_Y
 
 
+## How far a camera can go from `from` along the flat direction `dir` and still be inside the
+## walls (CAMERA_MARGIN) and clear of the heavy bags. Used to pull the side camera in. `slack`
+## eats into both margins (the last-resort stop on the camera's real position uses a little).
+static func camera_room(from: Vector3, dir: Vector3, slack: float = 0.0) -> float:
+	var t: float = 99.0
+	var hx: float = ROOM_HALF_X - CAMERA_MARGIN + slack
+	var hz: float = ROOM_HALF_Z - CAMERA_MARGIN + slack
+	if dir.x > 0.0001: t = minf(t, (hx - from.x) / dir.x)
+	elif dir.x < -0.0001: t = minf(t, (-hx - from.x) / dir.x)
+	if dir.z > 0.0001: t = minf(t, (hz - from.z) / dir.z)
+	elif dir.z < -0.0001: t = minf(t, (-hz - from.z) / dir.z)
+	for b: Vector2 in BAG_SPOTS:
+		# Stop short of the first point of the ray that comes within BAG_CLEARANCE of a bag.
+		# A ray that just misses the clearance gets a limit that rises steeply the further it
+		# misses by, so the limit never jumps as the ray sweeps past (the camera would jump too).
+		var to: Vector2 = b - Vector2(from.x, from.z)
+		var d2: Vector2 = Vector2(dir.x, dir.z)
+		var along: float = to.dot(d2)
+		if along <= 0.0:
+			continue
+		var off: float = sqrt(maxf(to.length_squared() - along * along, 0.0))
+		if off < BAG_CLEARANCE - slack:
+			t = minf(t, along - sqrt((BAG_CLEARANCE - slack) * (BAG_CLEARANCE - slack) - off * off))
+		else:
+			t = minf(t, along + (off - BAG_CLEARANCE + slack) * 4.0)
+	return maxf(t, 0.0)
+
+
 ## Keeps a camera position inside the room.
-static func clamp_camera(p: Vector3) -> Vector3:
-	return Vector3(clampf(p.x, -ROOM_HALF_X + CAMERA_MARGIN, ROOM_HALF_X - CAMERA_MARGIN),
+static func clamp_camera(p: Vector3, slack: float = 0.0) -> Vector3:
+	var m: float = CAMERA_MARGIN - slack
+	return Vector3(clampf(p.x, -ROOM_HALF_X + m, ROOM_HALF_X - m),
 		clampf(p.y, 0.4, FLOOR_Y + ROOM_HEIGHT - 0.7),
-		clampf(p.z, -ROOM_HALF_Z + CAMERA_MARGIN, ROOM_HALF_Z - CAMERA_MARGIN))
+		clampf(p.z, -ROOM_HALF_Z + m, ROOM_HALF_Z - m))
 
 
 func _ready() -> void:
@@ -160,7 +192,7 @@ func _build_gym_details() -> void:
 	var chain: StandardMaterial3D = _mat(Color(0.25, 0.25, 0.26))
 	chain.metallic = 0.8
 	var top: float = _floor_y + ROOM_HEIGHT
-	for p: Vector2 in [Vector2(-5.4, -4.8), Vector2(5.4, -4.8), Vector2(-5.4, 4.8), Vector2(5.4, 4.8)]:
+	for p: Vector2 in BAG_SPOTS:
 		_cylinder(0.19, 1.15, Vector3(p.x, _floor_y + 1.35, p.y), leather)
 		_cylinder(0.01, top - (_floor_y + 1.93), Vector3(p.x, (top + _floor_y + 1.93) * 0.5, p.y), chain)
 	# Benches along the long walls.

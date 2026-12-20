@@ -14,7 +14,7 @@ const STRIKES: Array = [
 	["lead hook", FI.LEAD | FI.MOD_HOOK, "glove"], ["rear hook", FI.REAR | FI.MOD_HOOK, "glove"],
 	["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["rear upper", FI.REAR | FI.MOD_CLOSE, "glove"],
 	["body jab", FI.LEAD | FI.MOD_BODY, "glove"], ["body cross", FI.REAR | FI.MOD_BODY, "glove"],
-	["teep", FI.TEEP_CHORD, "sole"], ["knee", FI.KICK_REAR | FI.MOD_CLOSE, "knee"],
+	["teep", FI.TEEP_CHORD, "sole"], ["rear teep", FI.REAR_TEEP_CHORD, "sole"], ["knee", FI.KICK_REAR | FI.MOD_CLOSE, "knee"],
 	["leg kick", FI.KICK_REAR, "shin"], ["body kick", FI.KICK_REAR | FI.MOD_BODY, "shin"],
 	["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"], ["lead leg kick", FI.KICK_LEAD, "shin"],
 	["lead body kick", FI.KICK_LEAD | FI.MOD_BODY, "shin"], ["lead head kick", FI.KICK_LEAD | FI.MOD_HOOK, "shin"],

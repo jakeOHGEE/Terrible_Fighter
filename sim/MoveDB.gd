@@ -32,12 +32,18 @@ const BODY_KICK: int = 12
 const LEAD_LEG_KICK: int = 13
 const LEAD_BODY_KICK: int = 14
 const LEAD_HEAD_KICK: int = 15
-const COUNT: int = 16
+const REAR_TEEP: int = 16
+const COUNT: int = 17
 
 ## Short shots made for close range: stronger inside.
 static func is_inside_strike(id: int) -> bool:
 	return id == LEAD_HOOK or id == REAR_HOOK or id == LEAD_UPPERCUT or id == REAR_UPPERCUT \
 		or id == REAR_KNEE
+
+
+## Hand strikes (not kicks or the knee).
+static func is_punch(id: int) -> bool:
+	return not bool(MOVES[id]["kick"]) and id != REAR_KNEE
 
 
 ## Leg kicks (can be checked).
@@ -47,7 +53,12 @@ static func is_leg_kick(id: int) -> bool:
 
 ## Kicks to the body that can be caught.
 static func is_catchable(id: int) -> bool:
-	return id == BODY_KICK or id == LEAD_BODY_KICK or id == TEEP
+	return id == BODY_KICK or id == LEAD_BODY_KICK or is_teep(id)
+
+
+## Push kicks with the sole (lead or rear leg).
+static func is_teep(id: int) -> bool:
+	return id == TEEP or id == REAR_TEEP
 
 const ZONE_HEAD: int = 0
 const ZONE_BODY: int = 1
@@ -171,6 +182,13 @@ const MOVES: Array[Dictionary] = [
 		"damage": 120, "stamina_cost": 980, "range_mm": 1150, "zone": ZONE_HEAD,
 		"guard_damage": 210, "hit_stun": 30, "block_stun": 13, "push_mm": 100,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
+	},
+	{ # REAR_TEEP - push kick off the back leg: slower and easier to see than the lead teep,
+		# but the whole hip drives it, so it shoves harder.
+		"limb": LIMB_REAR_LEG, "name": "Rear Teep", "windup": 17, "active": 4, "recovery": 22,
+		"damage": 70, "stamina_cost": 720, "range_mm": 1150, "zone": ZONE_BODY,
+		"guard_damage": 140, "hit_stun": 24, "block_stun": 13, "push_mm": 550,
+		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": true, "punishes": [],
 	},
 ]
 

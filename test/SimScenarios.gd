@@ -395,8 +395,9 @@ static func test_overwork_wears_down_max_stamina() -> String:
 	var expected: int = 600 * Cfg.OVERWORK_LOSS_PERMILLE / 1000 + Cfg.OVERWORK_EMPTY_LOSS
 	if absi(lost - expected) > 40:
 		return "emptying a 600 tank should cost about %d max stamina, lost %d" % [expected, lost]
-	# Not over-tuned: even gassing out ten times costs well under a fifth of the tank.
-	if lost * 10 > Cfg.MAX_STAMINA / 5:
+	# Phase 4: 2.5x the old lasting loss, but not over-tuned: gassing out ten times still costs
+	# under half the tank.
+	if lost * 10 > Cfg.MAX_STAMINA / 2:
 		return "overwork is too punishing (%d per empty tank)" % lost
 	return ""
 
@@ -716,16 +717,119 @@ static func test_teep_stops_pressure() -> String:
 	return "teep never landed"
 
 
-static func _teep_push(walk_frames: int, start: int) -> int:
+static func _teep_push(walk_frames: int, start: int, chord: int = FightInput.TEEP_CHORD) -> int:
 	var sim: FightSim = make_sim(start)
 	var y0: int = 0
 	for k: int in range(1, walk_frames + 60):
 		var b1: int = FightInput.MOVE_FWD if k <= walk_frames else 0
 		if k == walk_frames + 1:
-			b1 = FightInput.TEEP_CHORD
+			b1 = chord
 			y0 = sim.fighter(1).pos_y
 		sim.step(b1, 0)
 	return absi(sim.fighter(1).pos_y - y0)
+
+
+## Walks in for `walk_frames`, then throws `chord`; returns [events, sim].
+static func _walk_then(walk_frames: int, start: int, chord: int, frames_after: int = 60) -> Array:
+	var sim: FightSim = make_sim(start)
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, walk_frames + frames_after):
+		var b1: int = FightInput.MOVE_FWD if k <= walk_frames else 0
+		if k == walk_frames + 1:
+			b1 = chord
+		ev.append_array(sim.step(b1, 0))
+	return [ev, sim]
+
+
+static func test_rear_teep_controls() -> String:
+	var sim: FightSim = make_sim(1300)
+	run(sim, 2, {1: FightInput.REAR_TEEP_CHORD}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
+		return "LB + RB + B should throw the rear teep, got %d" % sim.fighter(0).move_id
+	# RB + B alone is still the knee.
+	sim = make_sim(1300)
+	run(sim, 2, {1: FightInput.KICK_REAR | FightInput.MOD_CLOSE}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_KNEE:
+		return "RB + B should still be the knee"
+	# Holding both bumpers first, then pressing B, also rear-teeps.
+	var both: int = FightInput.MOD_HOOK | FightInput.MOD_CLOSE
+	sim = make_sim(1300)
+	run(sim, 4, {1: both, 2: both, 3: FightInput.REAR_TEEP_CHORD}, {})
+	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
+		return "holding LB + RB then pressing B should rear-teep"
+	if MoveDB.flow(MoveDB.JAB, MoveDB.REAR_TEEP) != MoveDB.FLOW_NATURAL:
+		return "jab -> rear teep should be a natural pair (hand into the other-side leg)"
+	return ""
+
+
+static func test_rear_teep_pushes_harder_but_slower() -> String:
+	var sim: FightSim = make_sim(1100)
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.REAR_TEEP_CHORD}, {})
+	if find(ev, "hit").is_empty() or sim.fighter(1).hp_body >= Cfg.MAX_HP_BODY:
+		return "a standing rear teep at 1.1 m should land on the body"
+	var lead: int = _teep_push(0, 1100)
+	var rear: int = _teep_push(0, 1100, FightInput.REAR_TEEP_CHORD)
+	if rear <= lead:
+		return "the rear teep should push further than the lead teep (%d vs %d mm)" % [rear, lead]
+	if int(MoveDB.get_move(MoveDB.REAR_TEEP)["windup"]) <= int(MoveDB.get_move(MoveDB.TEEP)["windup"]):
+		return "the rear teep should be slower to come out than the lead teep"
+	if not MoveDB.is_catchable(MoveDB.REAR_TEEP):
+		return "the rear teep should be catchable like the lead teep"
+	return ""
+
+
+static func test_momentum_teep() -> String:
+	# Standing: a normal teep. Walking in: a momentum teep that shoves much further.
+	var stand: Array = _walk_then(0, 1100, FightInput.TEEP_CHORD)
+	var h0: Dictionary = find(stand[0], "hit")
+	if h0.is_empty() or bool(h0["surge"]):
+		return "a standing teep should land and not be a momentum teep"
+	var walk: Array = _walk_then(14, 1450, FightInput.TEEP_CHORD)
+	var h1: Dictionary = find(walk[0], "hit")
+	if h1.is_empty() or not bool(h1["surge"]):
+		return "a teep thrown walking in should land as a momentum teep"
+	var standing: int = _teep_push(0, 1100)
+	var surging: int = _teep_push(14, 1450)
+	if surging < standing * 3 / 2:
+		return "a momentum teep should push at least 1.5x a standing one (%d vs %d mm)" % [surging, standing]
+	if surging > standing * 23 / 10:
+		return "a momentum teep should stay under 2.3x a standing one (%d vs %d mm)" % [surging, standing]
+	# Same top shove off either leg (the cap), and it works off the rear leg too.
+	var rear_surge: Array = _walk_then(14, 1500, FightInput.REAR_TEEP_CHORD)
+	var h2: Dictionary = find(rear_surge[0], "hit")
+	if h2.is_empty() or not bool(h2["surge"]):
+		return "a rear teep thrown walking in should also be a momentum teep"
+	var rear_push: int = _teep_push(14, 1500, FightInput.REAR_TEEP_CHORD)
+	if rear_push > surging * 1150 / 1000:
+		return "the rear momentum teep should top out near the lead one (%d vs %d mm)" % [rear_push, surging]
+	return ""
+
+
+static func test_momentum_teep_costs_and_overruns() -> String:
+	# Costs more stamina than a standing teep.
+	var a: FightSim = make_sim(3000)
+	var s0: int = a.fighter(0).stamina
+	run(a, 2, {1: FightInput.TEEP_CHORD}, {})
+	var stand_cost: int = s0 - a.fighter(0).stamina
+	var bsim: FightSim = make_sim(3000)
+	run(bsim, 14, {}, {}, FightInput.MOVE_FWD)
+	var s1: int = bsim.fighter(0).stamina
+	bsim.step(FightInput.TEEP_CHORD, 0)
+	if bsim.fighter(0).move_surge != 1:
+		return "setup: walking teep should be a momentum teep"
+	var walk_cost: int = s1 - bsim.fighter(0).stamina
+	if walk_cost <= stand_cost:
+		return "a momentum teep should cost more stamina (%d vs %d)" % [walk_cost, stand_cost]
+	# Missing it with the body behind it: a short stumble once the leg lands.
+	var miss: Array = _walk_then(14, 3000, FightInput.TEEP_CHORD, 60)
+	if find(miss[0], "whiff").is_empty():
+		return "setup: the teep from 3 m should whiff"
+	if find(miss[0], "stumble").is_empty():
+		return "a missed momentum teep should stumble"
+	var still_miss: Array = _walk_then(0, 3000, FightInput.TEEP_CHORD, 60)
+	if not find(still_miss[0], "stumble").is_empty():
+		return "a missed standing teep shouldn't stumble"
+	return ""
 
 
 static func test_teep_push_grows_with_momentum() -> String:
@@ -750,6 +854,95 @@ static func test_planted_feet_hit_harder() -> String:
 	var drifting: int = _jab_damage(FightInput.MOVE_RIGHT)
 	if planted <= drifting:
 		return "jab off planted feet (%d) should beat one thrown while drifting (%d)" % [planted, drifting]
+	return ""
+
+
+## Holds `hold` for 25 frames, then presses `strike` (still holding `hold2` from then on) and
+## returns how far P1 travelled (mm along y, + = toward P2) over the strike's next 20 frames.
+static func _travel_during(strike: int, hold: int, hold2: int) -> int:
+	var sim: FightSim = make_sim(3000)
+	for k: int in 25:
+		sim.step(hold, 0)
+	sim.step(strike | hold2, 0)
+	var y0: int = sim.fighter(0).pos_y
+	for k: int in 20:
+		sim.step(hold2, 0)
+	return y0 - sim.fighter(0).pos_y
+
+
+static func test_punches_keep_the_feet_moving() -> String:
+	var fwd: int = FightInput.MOVE_FWD
+	var walking: int = _travel_during(FightInput.REAR, fwd, fwd)
+	var plain: int = _travel_during(0, fwd, fwd) # just walking, for scale
+	if walking < plain * 45 / 100 or walking > plain * 75 / 100:
+		return "walking through a cross should go ~60%% of walking speed (%d vs %d mm)" % [walking, plain]
+	var still: int = _travel_during(FightInput.REAR, 0, 0)
+	if absi(still - int(MoveDB.get_move(MoveDB.CROSS)["lunge_mm"])) > 5: # only the keyed step-in
+		return "a cross from a standstill shouldn't move the feet (%d mm)" % still
+	var stops: int = _travel_during(FightInput.REAR, fwd, 0)
+	if stops >= walking / 2:
+		return "letting go of the stick during a punch should plant the feet (%d vs %d mm)" % [stops, walking]
+	var kick: int = _travel_during(FightInput.KICK_REAR, fwd, fwd)
+	if kick >= walking / 2:
+		return "kicks should still plant (%d mm vs %d punching)" % [kick, walking]
+	# Change direction mid-punch: the stick steers.
+	var sim: FightSim = make_sim(3000)
+	for k: int in 20:
+		sim.step(FightInput.MOVE_LEFT, 0)
+	sim.step(FightInput.REAR | FightInput.MOVE_RIGHT, 0)
+	var x0: int = sim.fighter(0).pos_x
+	for k: int in 20:
+		sim.step(FightInput.MOVE_RIGHT, 0)
+	var x1: int = sim.fighter(0).pos_x
+	var sim2: FightSim = make_sim(3000)
+	for k: int in 20:
+		sim2.step(FightInput.MOVE_LEFT, 0)
+	sim2.step(FightInput.REAR | FightInput.MOVE_LEFT, 0)
+	var x2: int = sim2.fighter(0).pos_x
+	for k: int in 20:
+		sim2.step(FightInput.MOVE_LEFT, 0)
+	if signi(x1 - x0) == signi(sim2.fighter(0).pos_x - x2) or x1 == x0:
+		return "turning the stick during a punch should change direction (%d vs %d)" % [x1 - x0, sim2.fighter(0).pos_x - x2]
+	return ""
+
+
+static func test_punching_backing_away_is_slower() -> String:
+	var back: int = -_travel_during(FightInput.REAR, FightInput.MOVE_BACK, FightInput.MOVE_BACK)
+	var fwd: int = _travel_during(FightInput.REAR, FightInput.MOVE_FWD, FightInput.MOVE_FWD)
+	var plain_back: int = -_travel_during(0, FightInput.MOVE_BACK, FightInput.MOVE_BACK)
+	if back <= 0:
+		return "you can still back off while punching (%d mm)" % back
+	if back > plain_back * 40 / 100:
+		return "backing off while punching should be ~30%% of backing-off speed (%d vs %d mm)" % [back, plain_back]
+	if back * 1000 / maxi(1, plain_back) >= fwd * 1000 / maxi(1, _travel_during(0, FightInput.MOVE_FWD, FightInput.MOVE_FWD)):
+		return "punching while backing off should lose more speed than punching forward"
+	return ""
+
+
+## Damage of a cross thrown after 30 frames standing still, holding `during` from the press on.
+static func _cross_damage(during: int) -> int:
+	var sim: FightSim = make_sim(900)
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, 60):
+		var b: int = FightInput.REAR if k == 30 else 0
+		if k >= 30:
+			b |= during
+		ev.append_array(sim.step(b, 0))
+	return int(find(ev, "hit").get("damage", 0))
+
+
+static func test_walking_off_a_planted_punch_loses_power() -> String:
+	var planted: int = _cross_damage(0)
+	var walked_off: int = _cross_damage(FightInput.MOVE_RIGHT)
+	var backed_off: int = _cross_damage(FightInput.MOVE_BACK)
+	if planted == 0 or walked_off == 0 or backed_off == 0:
+		return "setup: all three crosses should land (%d / %d / %d)" % [planted, walked_off, backed_off]
+	if walked_off >= planted:
+		return "stepping off during a planted cross should lose the planted power (%d vs %d)" % [walked_off, planted]
+	if backed_off >= planted:
+		return "backing off during a planted cross should lose power (%d vs %d)" % [backed_off, planted]
+	if planted * 1000 / walked_off > 1500:
+		return "planted shouldn't be overwhelmingly stronger than moving (%d vs %d)" % [planted, walked_off]
 	return ""
 
 
@@ -874,8 +1067,9 @@ static func test_feint_pulls_the_strike_back() -> String:
 	if find(ev, "feint").is_empty() or f.move_id != MoveDB.NONE:
 		return "the guard early in the cross's wind-up should pull it back"
 	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
-	if full - f.stamina >= cost or full - f.stamina < cost / 2:
-		return "a feint should cost most of the strike's stamina, not all (%d of %d)" % [full - f.stamina, cost]
+	# Phase 4: paid in full when the strike started, nothing back for pulling it.
+	if full - f.stamina < cost:
+		return "a feint should keep the strike's full stamina cost (%d of %d)" % [full - f.stamina, cost]
 	# Not a free escape: no guard straight away, no strike until the hands are back.
 	if f.blocking != 0:
 		return "no guard on the frame of the feint"
@@ -905,7 +1099,7 @@ static func test_feint_limits() -> String:
 	run(g, Cfg.FEINT_GUARD_FRAMES + 1, {}, {}, FightInput.BLOCK)
 	if g.fighter(0).blocking == 0:
 		return "the guard should come up a moment after the feint"
-	# Feint spam: the second feint inside a second gets no stamina back.
+	# Feint spam: the second feint inside a second costs the full strike too (as every feint now).
 	var sp: FightSim = make_sim(850)
 	var f: FighterState = sp.fighter(0)
 	run(sp, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
@@ -918,6 +1112,128 @@ static func test_feint_limits() -> String:
 		return "a second feint inside a second should cost the full strike (%d of %d)" % [s2 - f.stamina, cost]
 	if s2 < s1:
 		return "setup: stamina should recover between the feints"
+	return ""
+
+
+# --------------------------------------------------------------------------- phase 4: stamina
+
+## A strike pressed while another is out waits in the queue for free; it pays when it starts.
+static func test_queued_strike_pays_when_it_starts() -> String:
+	var sim: FightSim = make_sim(2500)
+	var f: FighterState = sim.fighter(0)
+	var jab: int = int(MoveDB.get_move(MoveDB.JAB)["stamina_cost"])
+	var cross: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
+	run(sim, 3, {1: FightInput.LEAD, 3: FightInput.REAR}, {})
+	if f.buffered_move != MoveDB.CROSS:
+		return "setup: the cross should be waiting in the queue"
+	if f.stamina != Cfg.MAX_STAMINA - jab:
+		return "a queued cross must cost nothing yet (spent %d, jab is %d)" % [Cfg.MAX_STAMINA - f.stamina, jab]
+	var started_at: int = -1
+	for k: int in 80:
+		var before: int = f.stamina
+		var ev: Array[Dictionary] = sim.step(0, 0)
+		var st: Dictionary = find(ev, "strike_start")
+		if not st.is_empty() and int(st["move"]) == MoveDB.CROSS:
+			started_at = k
+			if before - f.stamina < cross:
+				return "the cross should pay its %d stamina the frame it starts (paid %d)" % [cross, before - f.stamina]
+			break
+	if started_at < 0:
+		return "the queued cross never came out"
+	return ""
+
+
+## Clearing the queue with the guard gives nothing back, and neither does being hit mid wind-up.
+static func test_no_stamina_back_on_cancel() -> String:
+	var sim: FightSim = make_sim(1000)
+	var f: FighterState = sim.fighter(0)
+	var hook: int = int(MoveDB.get_move(MoveDB.REAR_HOOK)["stamina_cost"])
+	# P1 winds up a rear hook (long wind-up); P2's jab lands first and interrupts it.
+	run(sim, 1, {1: FightInput.REAR | FightInput.MOD_HOOK}, {1: FightInput.LEAD})
+	if f.move_id != MoveDB.REAR_HOOK:
+		return "setup: the rear hook should be winding up"
+	for _k: int in 30:
+		for e: Dictionary in sim.step(0, 0):
+			if e["type"] == "hit" and int(e["defender"]) == 0:
+				# Checked on the frame it's interrupted (normal recovery starts again after).
+				if f.move_id != MoveDB.NONE:
+					return "setup: the hook should be interrupted"
+				if f.stamina > Cfg.MAX_STAMINA - hook:
+					return "an interrupted hook keeps its full cost (stamina %d, should be at most %d)" % [f.stamina, Cfg.MAX_STAMINA - hook]
+				return ""
+	return "setup: the jab should interrupt the hook"
+
+
+## Moving while punching: costs more stamina and lands softer. Kicks aren't affected.
+static func _moving_strike(btn: int, hold: int, dist_mm: int) -> Dictionary:
+	var sim: FightSim = make_sim(dist_mm)
+	var f: FighterState = sim.fighter(0)
+	var ev: Array[Dictionary] = []
+	var paid: int = 0
+	for k: int in range(1, 70):
+		var before: int = f.stamina
+		var step_ev: Array[Dictionary] = sim.step((btn if k == 30 else 0) | (hold if k <= 30 else 0), 0)
+		if not find(step_ev, "strike_start").is_empty():
+			paid = before - f.stamina
+		ev.append_array(step_ev)
+	var hit: Dictionary = find(ev, "hit")
+	return {"paid": paid, "damage": int(hit.get("damage", 0)), "moving": f.move_moving_pm}
+
+
+static func test_moving_punch_costs_more_and_hits_softer() -> String:
+	var still: Dictionary = _moving_strike(FightInput.REAR, 0, 900)
+	var moving: Dictionary = _moving_strike(FightInput.REAR, FightInput.MOVE_RIGHT, 900)
+	var cross: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
+	if int(still["paid"]) != cross:
+		return "a cross off still feet costs its normal %d (paid %d)" % [cross, int(still["paid"])]
+	if int(moving["paid"]) <= cross * 1150 / 1000:
+		return "a cross thrown while circling should cost clearly more (%d vs %d)" % [int(moving["paid"]), cross]
+	if int(still["damage"]) == 0 or int(moving["damage"]) == 0:
+		return "setup: both crosses should land (%d / %d)" % [int(still["damage"]), int(moving["damage"])]
+	# Loses the planted bonus (12%) and the moving cut on top: well under 85% of the still one.
+	if int(moving["damage"]) * 1000 > int(still["damage"]) * 850:
+		return "a cross thrown while circling should hit clearly softer (%d vs %d)" % [int(moving["damage"]), int(still["damage"])]
+	# Kicks pay their normal price on the move.
+	var kick: Dictionary = _moving_strike(FightInput.KICK_REAR, FightInput.MOVE_RIGHT, 900)
+	var kc: int = int(MoveDB.get_move(MoveDB.REAR_LEG_KICK)["stamina_cost"])
+	if int(kick["paid"]) != kc:
+		return "a leg kick on the move should cost its normal %d (paid %d)" % [kc, int(kick["paid"])]
+	return ""
+
+
+## A stagger costs stamina, more the worse it is; a plain flinch costs none.
+static func test_stagger_drains_stamina_by_severity() -> String:
+	var drops: Array[int] = []
+	for dmg: int in [20, 90, 150, 400]:
+		var sim: FightSim = make_sim(900)
+		var ev: Array[Dictionary] = []
+		var before: int = sim.fighter(1).stamina
+		sim._balance_check(0, 1, dmg, ev)
+		drops.append(before - sim.fighter(1).stamina)
+	if drops[0] != 0:
+		return "a light flinch should cost no stamina (cost %d)" % drops[0]
+	if drops[1] < Cfg.STAGGER_STAMINA_MIN or drops[2] <= drops[1] or drops[3] < drops[2]:
+		return "stagger stamina should grow with how bad it is: %s" % str(drops)
+	if drops[3] < Cfg.STAGGER_FALL_STAMINA:
+		return "being knocked off balance should cost the most (%d)" % drops[3]
+	return ""
+
+
+## Lasting stamina loss is 2.5x what it was before phase 4 (body shots, whiffed kicks, overwork).
+static func test_lasting_stamina_loss_is_heavier() -> String:
+	var sim: FightSim = make_sim(900)
+	var ev: Array[Dictionary] = run(sim, 40, {1: FightInput.REAR | FightInput.MOD_BODY}, {})
+	if find(ev, "hit").is_empty():
+		return "setup: the body cross should land"
+	var drain: int = int(MoveDB.get_move(MoveDB.BODY_CROSS)["max_stamina_drain"])
+	var lost: int = Cfg.MAX_STAMINA - sim.fighter(1).max_stamina
+	if lost < drain * 2 or lost > drain * 3:
+		return "a body cross should take 2-3x its old %d off max stamina (took %d)" % [drain, lost]
+	var whiff: FightSim = make_sim(3000)
+	run(whiff, 60, {1: FightInput.KICK_REAR}, {})
+	var wl: int = Cfg.MAX_STAMINA - whiff.fighter(0).max_stamina
+	if wl < 120 or wl > 180:
+		return "a whiffed kick should cost 2-3x the old 60 max stamina (cost %d)" % wl
 	return ""
 
 
@@ -1303,10 +1619,21 @@ static func test_ai_backs_off_when_hurt() -> String:
 	return ""
 
 
+## Summed over seeds 21-32: one 90 s spar is mostly luck (phase 4 check: even before phase 4 the
+## Champion out-landed the Amateur on only 4 of 6 single seeds), twelve of them show the level.
 static func _level_stats(level: int) -> Dictionary:
+	var total: Dictionary = {"defended": 0, "landed_on_ai": 0, "ai_landed": 0}
+	for s: int in range(21, 33):
+		var one: Dictionary = _level_stats_seed(level, s)
+		for key: String in total.keys():
+			total[key] = int(total[key]) + int(one[key])
+	return total
+
+
+static func _level_stats_seed(level: int, seed_value: int) -> Dictionary:
 	# Same busy player against each level.
-	var sim: FightSim = FightSim.new(21)
-	var ai: DummyAI = DummyAI.new(21)
+	var sim: FightSim = FightSim.new(seed_value)
+	var ai: DummyAI = DummyAI.new(seed_value)
 	ai.level = level
 	var stats: Dictionary = {"defended": 0, "landed_on_ai": 0, "ai_landed": 0}
 	for k: int in 5400:
@@ -1323,7 +1650,7 @@ static func _level_stats(level: int) -> Dictionary:
 			if e["type"] == "hit" and int(e["defender"]) == 0:
 				stats["ai_landed"] = int(stats["ai_landed"]) + 1
 		if sim.state.winner != -1:
-			sim = FightSim.new(21 + k)
+			sim = FightSim.new(seed_value + k)
 	return stats
 
 
@@ -2147,20 +2474,20 @@ static func test_momentum_carries_after_release() -> String:
 
 
 static func test_stepping_in_hits_harder() -> String:
+	# Phase 4: punching while YOU move is now weaker (test_moving_punch_costs_more_and_hits_softer),
+	# so this checks the other half of momentum: the opponent stepping into your shot.
 	var still: FightSim = make_sim(900)
-	var walking: FightSim = make_sim(1400)
-	var h_still: Dictionary = find(run(still, 40, {1: FightInput.REAR}, {}), "hit")
-	# Walk forward, throw the cross while still moving in.
-	var presses: Dictionary = {}
-	for k: int in range(1, 21):
-		presses[k] = FightInput.MOVE_FWD
-	presses[21] = FightInput.MOVE_FWD | FightInput.REAR
-	var h_walk: Dictionary = find(run(walking, 70, presses, {}), "hit")
+	var walking: FightSim = make_sim(STEP_IN_START_MM)
+	var h_still: Dictionary = find(run(still, 60, {15: FightInput.REAR}, {}), "hit")
+	var h_walk: Dictionary = find(run(walking, 60, {STEP_IN_PRESS: FightInput.REAR}, {}, 0, FightInput.MOVE_FWD), "hit")
 	if h_still.is_empty() or h_walk.is_empty():
-		return "both crosses should land"
+		return "both crosses should land (%s / %s)" % [str(h_still), str(h_walk)]
 	if int(h_walk["damage"]) <= int(h_still["damage"]):
-		return "stepping in should hit harder (%d vs %d)" % [int(h_walk["damage"]), int(h_still["damage"])]
+		return "walking into a cross should hurt more (%d vs %d)" % [int(h_walk["damage"]), int(h_still["damage"])]
 	return ""
+
+const STEP_IN_START_MM: int = 1500
+const STEP_IN_PRESS: int = 15
 
 
 static func test_moving_away_softens_hits() -> String:

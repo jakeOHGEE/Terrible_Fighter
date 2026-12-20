@@ -44,6 +44,8 @@ var move_ticks: int = 0        # sim frames since the move started (move_frame l
 var move_momentum: int = 0     # forward momentum when the strike was thrown (1/16 mm per frame)
 var still_frames: int = 0      # frames standing (nearly) still, for the planted-feet bonus
 var move_planted: int = 0      # 1 if this strike was thrown off planted feet
+var move_surge: int = 0        # 1 = momentum teep: a teep thrown walking forward, not planted (steps through it)
+var move_moving_pm: int = 0    # how fast he was moving when he threw this punch (0..1000; 0 for kicks)
 var move_windup_pm: int = 1000 # wind-up length (per mille): combo flow x gassed
 var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if thrown fresh
 var last_move: int = MoveDB.NONE # previous strike (for combo flow)
@@ -68,9 +70,10 @@ var head_regen_delay: int = 0  # head health starts recovering when this reaches
 var guard_age: int = 999       # frames since the guard was last tapped up (checks / catches)
 var check_cd: int = 0          # frames until the next leg check can happen
 var caught_leg: int = 0        # frames left with the kicking leg held by the opponent
+var landed_last: int = 0       # 1 if his current / last strike landed clean (punch -> kick flow)
 var stumble: int = 0           # frames left of a stumble on damaged legs
 var feint_lock: int = 0        # frames after a feint before he can strike again
-var since_feint: int = 999     # frames since the last feint (refund only for occasional ones)
+var since_feint: int = 999     # frames since the last feint
 var slip_timer: int = 0        # frames left on the canvas after a leg kick swept him (not a knockdown)
 
 var push_x: int = 0            # remaining knockback (mm)
@@ -103,7 +106,9 @@ func copy_from(o: Object) -> void:
 	head_regen_delay = o.head_regen_delay
 	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; slip_timer = o.slip_timer
 	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
+	landed_last = o.landed_last
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
+	move_moving_pm = o.move_moving_pm; move_surge = o.move_surge
 	hitstun = o.hitstun; blockstun = o.blockstun
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
@@ -121,7 +126,8 @@ func to_ints() -> PackedInt64Array:
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
-		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble,
+		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
+		move_moving_pm, move_surge,
 	])
 
 

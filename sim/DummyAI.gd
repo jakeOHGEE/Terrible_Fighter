@@ -48,15 +48,15 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # check: % of leg kicks it sees in time and checks; catch: % of body kicks / teeps it tries to catch
 # feint: per mille of combos it opens with a feint (pulls the first strike back, then throws it)
 const LEVELS: Array[Dictionary] = [
-	{"react": 10, "react_rand": 7, "defense": 400, "wrong": 50, "punish": 350, "whiff": 15,
+	{"react": 10, "react_rand": 7, "defense": 470, "wrong": 50, "punish": 380, "whiff": 50,
 		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0},
-	{"react": 9, "react_rand": 6, "defense": 600, "wrong": 44, "punish": 445, "whiff": 21,
-		"counter": 36, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 100, "check": 12, "catch": 5, "feint": 0},
-	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 600, "whiff": 30,
-		"counter": 45, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30},
-	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 750, "whiff": 40,
-		"counter": 55, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60},
-	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 75,
+	{"react": 9, "react_rand": 6, "defense": 760, "wrong": 40, "punish": 620, "whiff": 82,
+		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0},
+	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 650, "whiff": 84,
+		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30},
+	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 800, "whiff": 88,
+		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60},
+	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 90,
 		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90},
 ]
 
@@ -70,6 +70,7 @@ const RU: int = FightInput.REAR | FightInput.MOD_CLOSE
 const BJ: int = FightInput.LEAD | FightInput.MOD_BODY
 const BC: int = FightInput.REAR | FightInput.MOD_BODY
 const TEEP: int = FightInput.TEEP_CHORD
+const RTEEP: int = FightInput.REAR_TEEP_CHORD
 const LLK: int = FightInput.KICK_LEAD
 const LBK: int = FightInput.KICK_LEAD | FightInput.MOD_BODY
 const LHK: int = FightInput.KICK_LEAD | FightInput.MOD_HOOK
@@ -92,6 +93,8 @@ const COMBOS: Array = [
 	[[LEGK], 7],
 	[[J, LEGK], 5],
 	[[TEEP], 2],
+	[[RTEEP], 1],
+	[[J, RTEEP], 2],
 	[[LU, C], 4],
 	[[J, RU, LH], 4],
 	[[RH], 4],
@@ -258,7 +261,7 @@ func _uppers() -> int:
 func _kicks() -> int:
 	return (_strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK] + _strikes[MoveDB.HEAD_KICK]
 		+ _strikes[MoveDB.BODY_KICK] + _strikes[MoveDB.LEAD_LEG_KICK] + _strikes[MoveDB.LEAD_BODY_KICK]
-		+ _strikes[MoveDB.LEAD_HEAD_KICK])
+		+ _strikes[MoveDB.LEAD_HEAD_KICK] + _strikes[MoveDB.REAR_TEEP])
 
 
 ## How much of their offence goes to the body and legs (vs the head), from what it has seen.
@@ -374,7 +377,7 @@ func _spar(st: Object, me: int) -> int:
 	var in_teep_range: bool = d >= PUNCH_RANGE_MM and d <= _reach(TEEP) + 50
 	if (in_teep_range and not _was_in_teep_range and o.vel_fwd >= Cfg.PRESSURE_VEL and f.is_free()
 			and _plan.is_empty() and _roll(100) < _lv("counter") / 2):
-		_start_plan([TEEP], 20)
+		_start_plan([TEEP if _roll(3) < 2 else RTEEP], 20) # rear teep a third of the time
 	_was_in_teep_range = in_teep_range
 
 	# ---- caught their kick: hit them while they hop (straight right or a hook, maybe two)
@@ -687,7 +690,7 @@ func _weight(c: Array, d: int) -> int:
 	var has_rh: bool = buttons.has(RH)
 	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE)
 	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK) \
-		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK)
+		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK) or buttons.has(RTEEP)
 	# Set traps for their favourite head movement.
 	if has_lh:
 		w += w * mini(3000, _evades[FightInput.EVADE_SLIP_LEFT]) / 1000
@@ -699,7 +702,7 @@ func _weight(c: Array, d: int) -> int:
 	if _turtle() and (has_lh or has_rh or has_up):
 		w *= 3
 	# Pressure fighter: teeps and single jabs to keep them off.
-	if _pressure() and (buttons == [TEEP] or buttons == [J]):
+	if _pressure() and (buttons == [TEEP] or buttons == [RTEEP] or buttons == [J]):
 		w *= 3
 	# Runner: chop the legs.
 	if _runner() and (buttons.has(LEGK) or buttons.has(LLK)):

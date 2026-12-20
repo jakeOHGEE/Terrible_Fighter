@@ -52,7 +52,7 @@ func _init() -> void:
 	scene.ai_mode = 0
 	var moves := {"jab": FI.LEAD, "cross": FI.REAR, "lhook": FI.LEAD | FI.MOD_HOOK, "rhook": FI.REAR | FI.MOD_HOOK,
 		"lupper": FI.LEAD | FI.MOD_CLOSE, "rupper": FI.REAR | FI.MOD_CLOSE, "bjab": FI.LEAD | FI.MOD_BODY,
-		"bcross": FI.REAR | FI.MOD_BODY, "teep": FI.TEEP_CHORD, "legkick": FI.KICK_REAR, "llegkick": FI.KICK_LEAD,
+		"bcross": FI.REAR | FI.MOD_BODY, "teep": FI.TEEP_CHORD, "rteep": FI.REAR_TEEP_CHORD, "legkick": FI.KICK_REAR, "llegkick": FI.KICK_LEAD,
 		"lbodykick": FI.KICK_LEAD | FI.MOD_BODY, "lheadkick": FI.KICK_LEAD | FI.MOD_HOOK,
 		"knee": FI.KICK_REAR | FI.MOD_CLOSE, "bodykick": FI.KICK_REAR | FI.MOD_BODY, "headkick": FI.KICK_REAR | FI.MOD_HOOK}
 	for name in moves:

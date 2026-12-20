@@ -22,6 +22,7 @@ const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
 const Blood := preload("res://world/Blood.gd")
+const MainMenu := preload("res://world/MainMenu.gd")
 ## Blood and cuts (priority 12). False = none.
 const ENABLE_BLOOD: bool = true
 const ENABLE_SOUND: bool = false
@@ -42,9 +43,26 @@ var ai_mode: int = DummyAI.MODE_SPAR
 var _ai: DummyAI
 var ai_level: int = DummyAI.LEVEL_AMATEUR
 var weight_classes: Array[int] = [1, 1] # Middle / Middle
-var broadcast_cam: bool = false
+## Cameras (C / right-stick click cycles them). Movement always follows the camera on screen.
+const CAM_SIDE: int = 0   # default: side-on broadcast view, both fighters across the screen
+const CAM_BEHIND: int = 1 # over P1's right shoulder, Fight Night style (the old default)
+const CAM_NAMES: Array[String] = ["Camera: side", "Camera: behind"]
+var cam_mode: int = CAM_SIDE
+var stick_override: Array = [null, null] # a Vector2 replaces that player's stick (tests)
 var paused: bool = false
+## Main menu (world/MainMenu.gd). The game opens on it; the automated tests run without a window
+## and go straight into a fight, as before. Set this false before adding the scene to skip it.
+var start_in_menu: bool = true
+var menu_open: bool = false # the main menu is up: the fight behind it is frozen
+var _menu: MainMenu
+var _menu_mask_pending: bool = false # a menu button just started / resumed the fight
+var _menu_held: int = 0 # fight buttons still held from that press: ignored until let go
+const MENU_CAM_SHIFT: float = -1.05 # slides the picture right while the menu covers the left side
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
+var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
+var p1_cpu: bool = false  # CPU vs CPU: P1 is played by its own DummyAI (V / D-pad right / HUD button)
+var _ai1: DummyAI          # P1's CPU when p1_cpu
+var _cpu_btn: Button
 var pads_override: Array[int] = [] # non-empty replaces the connected-controller list (tests)
 
 var _rigs: Array[FighterRig] = []
@@ -79,6 +97,21 @@ var updater: Updater
 var _update_label: Label
 var _prev_update_key: bool = false
 var _fov_kick: float = 0.0 # degrees the camera zooms in on a power shot (decays fast)
+# Side camera: horizontal direction from the action out to the camera. It turns smoothly to stay
+# side-on and keeps whichever side it is on, so fighters swap screen sides like on TV.
+var _side_dir: Vector3 = Vector3(0, 0, 1)
+var _side_turn_v: float = 0.0 # its turning speed (rad/s)
+var _cam_vel: Vector3 = Vector3.ZERO # camera follow speed (m/s)
+var _side_need: float = 4.6 # how far back the side camera wants to be to frame both fighters
+var _fov_kick_prev: float = 0.0 # last frame's punch-in, taken off before easing to the goal fov
+# Movement sector per player (PadInput.screen_move_sector), for its hysteresis.
+var _move_sector: Array[int] = [-1, -1]
+# On a camera switch a held stick keeps the old camera's directions until it is released.
+var _move_latch: Array[bool] = [false, false]
+var _latched_cam: Transform3D = Transform3D.IDENTITY
+var _latched_fov: float = 34.0
+var _view_xf: Transform3D = Transform3D.IDENTITY # where the camera is settling (see _camera_goal)
+var _view_fov: float = 34.0
 var _prev_mute_key: bool = false
 var _prev_hide_key: bool = false
 var ui_hidden: bool = false # "hide all": every on-screen element except the end-of-fight summary
@@ -108,7 +141,10 @@ func _ready() -> void:
 	# The arena has loaded and drawn a frame: this version starts fine, keep it (see updater/Boot.gd).
 	# Marked right away, so closing the game straight after a restart isn't mistaken for a crash.
 	get_tree().process_frame.connect(Updater.mark_running, CONNECT_ONE_SHOT)
-	get_tree().create_timer(3.0).timeout.connect(updater.check)
+	# Not when run without a window (the automated tests): hundreds of test launches used up
+	# GitHub's 60 checks an hour for the whole connection, so the real game got "HTTP 403".
+	if DisplayServer.get_name() != "headless":
+		get_tree().create_timer(3.0).timeout.connect(updater.check)
 	# All sound is off for now (user's request, v0.2.22). Set ENABLE_SOUND to true to bring it back.
 	if ENABLE_SOUND:
 		_audio = FightAudio.new()
@@ -134,6 +170,59 @@ func _ready() -> void:
 	add_child(_camera)
 	_build_hud()
 	_restart()
+	_menu = MainMenu.new()
+	_menu.name = "MainMenu"
+	add_child(_menu)
+	_menu.setup(self)
+	if DisplayServer.get_name() != "headless":
+		_menu.persist = true
+		_menu.load_settings()
+		_message("", Color.WHITE)
+		if start_in_menu:
+			open_menu()
+
+
+## Main menu up: a fresh fight stands frozen behind it and the fight HUD is put away.
+func open_menu() -> void:
+	menu_open = true
+	paused = false
+	_restart()
+	_message("", Color.WHITE)
+	_hud_layer.visible = false
+	_camera.h_offset = MENU_CAM_SHIFT
+	_menu.open("home")
+
+
+## "Fight" in the menu: close it and start from round 1 with the chosen settings.
+func start_fight() -> void:
+	menu_open = false
+	_hud_layer.visible = true
+	_menu.close()
+	_camera.h_offset = 0.0
+	_prev_debug_buttons = -1 # nothing held on the way out counts as a fresh press
+	_menu_mask_pending = true
+	_restart()
+
+
+func set_paused(p: bool) -> void:
+	paused = p
+	_message("PAUSED" if paused else "", Color.WHITE)
+	if ui_hidden:
+		_message_label.visible = paused # pausing always says so, even with the UI hidden
+	if _menu != null and not menu_open:
+		_hud_layer.visible = not paused # the pause menu covers it (and shows the update line itself)
+		if paused:
+			_menu.open("pause")
+		else:
+			_menu.close()
+
+
+## Resume picked in the pause menu: the button that picked it (A, Space, B ...) is also a
+## fight button, so it is ignored until it is let go.
+func resume_from_menu() -> void:
+	_prev_debug_buttons = -1
+	_menu_mask_pending = true
+	set_paused(false)
 
 
 func _restart() -> void:
@@ -141,6 +230,8 @@ func _restart() -> void:
 	sim = FightSim.new(seed_value)
 	_ai = DummyAI.new(seed_value ^ 0x5EED)
 	_ai.level = ai_level
+	_ai1 = DummyAI.new(seed_value ^ 0xC0DE)
+	_ai1.level = ai_level
 	for i: int in 2:
 		sim.fighter(i).weight_class = weight_classes[i]
 	_snap_fighters()
@@ -166,19 +257,56 @@ func _snap_fighters() -> void:
 # --------------------------------------------------------------------------- frame loop
 
 func _physics_process(_delta: float) -> void:
+	if menu_open:
+		_update_devices() # pads can still claim P1 / join as P2 while the menu is up
+		return
 	_handle_debug_buttons()
-	if paused:
+	if paused or menu_open:
 		return
 	var p1: int = PadInput.read_keyboard()
+	var sticks: Array[Vector2] = [PadInput.keyboard_stick(), Vector2.ZERO]
 	for d: int in _p1_pads:
 		p1 |= PadInput.read_pad(d)
-	if p1_override >= 0:
-		p1 = p1_override
+		sticks[0] += PadInput.pad_stick(d)
+	if _menu_mask_pending:
+		_menu_mask_pending = false
+		_menu_held = p1
+	_menu_held &= p1
+	p1 &= ~_menu_held
 	var p2: int
 	if _p2_pad >= 0:
 		p2 = PadInput.read_pad(_p2_pad)
+		sticks[1] = PadInput.pad_stick(_p2_pad)
+	elif stick_override[1] != null:
+		p2 = 0 # a test drives P2's stick: the AI stays out
 	else:
 		p2 = _ai.think(sim.state, 1, ai_mode)
+	# Movement is camera-relative: the stick's screen direction becomes the sim's
+	# toward / away / circle bits here, so the sim never sees the camera.
+	var human: Array[bool] = [true, _p2_pad >= 0 or stick_override[1] != null]
+	if p1_cpu and stick_override[0] == null:
+		# CPU vs CPU: P1's own AI plays (same level); the pads / keyboard only drive the menus.
+		p1 = _ai1.think(sim.state, 0, DummyAI.MODE_SPAR)
+		human[0] = false
+	for i: int in 2:
+		if stick_override[i] != null:
+			sticks[i] = stick_override[i]
+		if not human[i]:
+			_move_sector[i] = -1
+			continue
+		if sticks[i].length() < PadInput.STICK_DEADZONE:
+			_move_latch[i] = false # stick back to neutral: follow the camera again
+		var cam_xf: Transform3D = _latched_cam if _move_latch[i] else _view_xf
+		var fov: float = _latched_fov if _move_latch[i] else _view_fov
+		var ref: Vector3 = (_curr_pos[0] + _curr_pos[1]) * 0.5
+		_move_sector[i] = PadInput.screen_move_sector(sticks[i], cam_xf, fov, _curr_pos[i], _curr_pos[1 - i], ref, _move_sector[i])
+	p1 |= PadInput.sector_bits(_move_sector[0])
+	if human[1]:
+		p2 |= PadInput.sector_bits(_move_sector[1])
+	if p1_override >= 0:
+		p1 = p1_override
+	if p2_override >= 0:
+		p2 = p2_override
 	for i: int in 2:
 		_prev_pos[i] = _curr_pos[i]
 	var events: Array[Dictionary] = sim.step(p1, p2)
@@ -200,7 +328,7 @@ func _process(delta: float) -> void:
 		return
 	# Hold the exact pose during the impact freeze (no interpolation back and forth).
 	var frozen: bool = sim.state.hitstop > 0
-	var alpha: float = 1.0 if paused or frozen else Engine.get_physics_interpolation_fraction()
+	var alpha: float = 1.0 if paused or menu_open or frozen else Engine.get_physics_interpolation_fraction()
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
 	for i: int in 2:
@@ -278,9 +406,11 @@ func _handle_debug_buttons() -> void:
 	# Bit 0 restart, 1 dummy mode, 2 camera, 3 pause. Pad: Start pauses, Share / View (the
 	# "Back" button) restarts, D-pad left = dummy mode, D-pad up = hide all UI.
 	var b: int = 0
+	# While the pause menu is up the D-pad moves through it, so its shortcuts are off.
+	var dpad: bool = not (paused and _menu != null and _menu.visible)
 	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_BACK):
 		b |= 1
-	if Input.is_physical_key_pressed(KEY_TAB) or _p1_pad_button(JOY_BUTTON_DPAD_LEFT):
+	if Input.is_physical_key_pressed(KEY_TAB) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_LEFT)):
 		b |= 2
 	if Input.is_physical_key_pressed(KEY_C) or _p1_pad_button(JOY_BUTTON_RIGHT_STICK):
 		b |= 4
@@ -290,6 +420,10 @@ func _handle_debug_buttons() -> void:
 		b |= 16
 	if Input.is_physical_key_pressed(KEY_M):
 		b |= 32
+	if Input.is_physical_key_pressed(KEY_V) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_RIGHT)):
+		b |= 64 << 8 # after the level keys 1-5
+	if (b & ~_prev_debug_buttons) & (64 << 8):
+		set_cpu_vs_cpu(not p1_cpu)
 	for k: int in DummyAI.LEVEL_NAMES.size():
 		if Input.is_physical_key_pressed(KEY_1 + k):
 			b |= 64 << k
@@ -301,10 +435,10 @@ func _handle_debug_buttons() -> void:
 		ai_mode = (ai_mode + 1) % DummyAI.MODE_COUNT
 		_message("Dummy: " + DummyAI.MODE_NAMES[ai_mode], Color.WHITE)
 	if pressed & 4:
-		broadcast_cam = not broadcast_cam
+		set_camera_mode((cam_mode + 1) % CAM_NAMES.size())
 	if pressed & 16:
 		_set_controls_open(not _controls_open)
-	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or _p1_pad_button(JOY_BUTTON_DPAD_UP)
+	var hide_key: bool = Input.is_physical_key_pressed(KEY_U) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_UP))
 	if hide_key and not _prev_hide_key:
 		set_ui_hidden(not ui_hidden)
 	_prev_hide_key = hide_key
@@ -325,10 +459,7 @@ func _handle_debug_buttons() -> void:
 		if pressed & (64 << k):
 			_set_ai_level(k)
 	if pressed & 8:
-		paused = not paused
-		_message("PAUSED" if paused else "", Color.WHITE)
-		if ui_hidden:
-			_message_label.visible = paused # pausing always says so, even with the UI hidden
+		set_paused(not paused)
 
 
 func _on_event(e: Dictionary) -> void:
@@ -392,6 +523,8 @@ func _on_event(e: Dictionary) -> void:
 				_message("SMOTHERED", Color(0.75, 0.75, 0.75), 30)
 			elif int(e.get("chain_hits", 0)) >= 3:
 				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
+			elif bool(e.get("surge", false)):
+				_message("MOMENTUM TEEP", Color(0.9, 0.9, 0.9), 30)
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -432,6 +565,7 @@ func _on_event(e: Dictionary) -> void:
 				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
 		"round_start":
 			_snap_fighters()
+			_snap_camera()
 			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
 		"tko":
 			_message("TKO!", Color(1, 0.2, 0.2))
@@ -610,9 +744,38 @@ func _world_pos(f: FighterState) -> Vector3:
 	return Vector3(float(f.pos_x) * MM_TO_M, 0.0, float(f.pos_y) * MM_TO_M)
 
 
-func _update_camera(delta: float) -> void:
-	var p1: Vector3 = _render_pos[0]
-	var p2: Vector3 = _render_pos[1]
+## Side camera framing (UFC-style broadcast angle).
+const SIDE_FOV: float = 34.0     # long lens from further back, like TV: little perspective warp
+const SIDE_MAX_FOV: float = 70.0   # widest it opens up when a wall pulls it in (wider looks warped)
+const SIDE_MIN_DIST: float = 4.6   # closest it sits to the fighters' midpoint (m)
+const SIDE_MAX_DIST: float = 7.5
+const SIDE_EDGE_M: float = 0.95    # room left beside each fighter for kicks and lean
+const SIDE_HEIGHT: float = 2.0     # lens height; looks down at the fighters so footwork and depth read
+const SIDE_LOOK_Y: float = 1.0
+const SIDE_DEPTH_DEG: float = 4.0  # turned slightly off square, toward the left fighter's back
+const SIDE_TURN_TIME: float = 0.2  # how quickly it swings to stay side-on (s, critically damped)
+const SIDE_SLIDE_DEG: float = 20.0 # how far round it may slide along a wall to keep its distance
+const SIDE_MAX_TURN: float = 1.4  # fastest swing (rad/s, ~80 deg/s): close fighters pivoting can't whip it
+const BEHIND_FOV: float = 55.0
+const CAMERA_STOP_SLACK: float = 0.25 # see the last-resort stop in _update_camera
+const CAMERA_FOLLOW_TIME: float = 0.3 # how quickly the camera catches up with where it wants to be (s)
+
+
+func set_camera_mode(mode: int) -> void:
+	if mode == cam_mode:
+		return
+	# A stick already held keeps moving the way it was going until it is let go.
+	_latched_cam = _view_xf
+	_latched_fov = _view_fov
+	_move_latch = [true, true]
+	cam_mode = mode
+	_message(CAM_NAMES[cam_mode], Color.WHITE, 60)
+	_snap_camera()
+
+
+## Where the camera wants to be: [position, look-at point, fov]. `delta` < 0 snaps the side
+## camera's direction straight to its target (fight start, new round, camera switch).
+func _camera_goal(p1: Vector3, p2: Vector3, delta: float) -> Array:
 	var mid: Vector3 = (p1 + p2) * 0.5
 	var fwd: Vector3 = p2 - p1
 	fwd.y = 0
@@ -620,23 +783,107 @@ func _update_camera(delta: float) -> void:
 		fwd = Vector3(0, 0, -1)
 	fwd = fwd.normalized()
 	var right: Vector3 = fwd.cross(Vector3.UP)
-	var gap: float = p1.distance_to(p2)
+	var gap: float = Vector2(p2.x - p1.x, p2.z - p1.z).length()
 	var desired: Vector3
-	var look: Vector3 = mid + Vector3.UP * 1.2
-	if broadcast_cam:
-		desired = mid - right * (4.6 + gap * 0.7) + Vector3.UP * 2.0
+	var look: Vector3
+	var fov: float = BEHIND_FOV
+	if cam_mode == CAM_SIDE:
+		# Square to the line between the fighters, on whichever side the camera already is, so it
+		# never whips around; when they trade places it lets them swap sides on screen. At the
+		# start of a fight / round P1 is on the left (camera on P1's right-hand side).
+		var perp: Vector3 = right
+		if delta >= 0.0 and perp.dot(_side_dir) < 0.0:
+			perp = -perp
+		var screen_right: Vector3 = (-perp).cross(Vector3.UP)
+		var goal: Vector3 = (perp - screen_right * tan(deg_to_rad(SIDE_DEPTH_DEG))).normalized()
+		look = mid + Vector3.UP * SIDE_LOOK_Y
+		var lens: Vector3 = Vector3(look.x, SIDE_HEIGHT, look.z)
+		# Back off just enough to fit both fighters across the screen.
+		var vp: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16, 9)
+		var aspect: float = vp.x / maxf(vp.y, 1.0)
+		var tan_h: float = tan(deg_to_rad(SIDE_FOV) * 0.5) * aspect
+		var dist: float = clampf((gap * 0.5 + SIDE_EDGE_M) / tan_h, SIDE_MIN_DIST, SIDE_MAX_DIST)
+		# Walls and heavy bags: if the square-on spot is blocked, slide around along the wall to the
+		# nearest angle (up to SIDE_SLIDE_DEG either way) that has the room, like a camera operator
+		# stepping along the barrier. Only if none has, it pulls in and widens the lens (below).
+		if _arena != null and GymArena.camera_room(lens, goal) < dist:
+			var best_dir: Vector3 = goal
+			var best_room: float = GymArena.camera_room(lens, goal)
+			for step: int in range(1, int(SIDE_SLIDE_DEG / 5.0) + 1):
+				var found: bool = false
+				for sgn: float in [1.0, -1.0]:
+					var d: Vector3 = goal.rotated(Vector3.UP, deg_to_rad(5.0 * step) * sgn)
+					var rm: float = GymArena.camera_room(lens, d)
+					if rm > best_room + 0.05:
+						best_room = rm
+						best_dir = d
+					if rm >= dist:
+						found = true
+				if found:
+					break
+			goal = best_dir
+		if delta < 0.0:
+			_side_dir = goal
+			_side_turn_v = 0.0
+		elif delta > 0.0:
+			# Critically damped turn (eases in and out, so neither a new goal nor the wall slide's
+			# steps ever kick it), slower when they stand nearly on one spot (the line between them
+			# is noisy there), and never faster than SIDE_MAX_TURN.
+			var t: float = SIDE_TURN_TIME / maxf(clampf((gap - 0.3) / 0.6, 0.0, 1.0), 0.15)
+			var a: float = atan2(_side_dir.x, _side_dir.z)
+			var change: float = -wrapf(atan2(goal.x, goal.z) - a, -PI, PI)
+			var omega: float = 2.0 / t
+			var x: float = omega * delta
+			var ex: float = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+			var temp: float = (_side_turn_v + omega * change) * delta
+			_side_turn_v = clampf((_side_turn_v - omega * temp) * ex, -SIDE_MAX_TURN, SIDE_MAX_TURN)
+			# goal + (change + temp) * ex, written relative to a so the angle wrap can't bite.
+			var na: float = a - change + (change + temp) * ex
+			if absf(na - a) > SIDE_MAX_TURN * delta:
+				na = a + signf(na - a) * SIDE_MAX_TURN * delta
+			_side_dir = Vector3(sin(na), 0.0, cos(na))
+		var room: float = GymArena.camera_room(lens, _side_dir) if _arena != null else 99.0
+		desired = lens + _side_dir * clampf(room, 1.4, dist)
+		# The lens is set from where the camera really ends up (_update_camera), so a camera
+		# pulled in by a wall widens just enough to keep the same framing.
+		fov = SIDE_FOV
+		_side_need = dist
 	else: # over P1's right shoulder, Fight Night style
 		desired = p1 - fwd * (2.4 + gap * 0.3) + right * 1.05 + Vector3.UP * 2.1
 		look = p1.lerp(p2, 0.62) + Vector3.UP * 1.1
-	# No clamp: the camera may go outside the cage; the fence shader clears the view.
+	# The camera may go outside the cage; the fence shader clears the view.
 	# Aim a little left of the action so the fighters sit right of the controls panel.
 	if _controls_panel != null and _controls_open:
-		var screen_right: Vector3 = (look - desired).cross(Vector3.UP).normalized()
-		look -= screen_right * 0.55
+		var sr: Vector3 = (look - desired).cross(Vector3.UP).normalized()
+		look -= sr * 0.55
 	if _arena != null:
 		desired = GymArena.clamp_camera(desired) # stay inside the gym's walls
+	# The view the camera is settling into (no hit shake). Movement is read through this, not the
+	# camera's eased in-between position: while a fighter circles the camera trails him a little,
+	# and reading the stick through that lag would bend "down" into "back" and spiral him outward.
+	if desired.distance_to(look) > 0.01:
+		_view_xf = Transform3D(Basis(), desired).looking_at(look, Vector3.UP)
+		_view_fov = fov
+		if cam_mode == CAM_SIDE:
+			_view_fov = _side_fov(Vector2(desired.x - mid.x, desired.z - mid.z).length())
+	return [desired, look, fov]
+
+
+func _update_camera(delta: float) -> void:
+	var goal: Array = _camera_goal(_render_pos[0], _render_pos[1], delta)
+	var desired: Vector3 = goal[0]
+	var look: Vector3 = goal[1]
 	var k: float = 1.0 - exp(-6.0 * delta)
-	_camera.position = _camera.position.lerp(desired, k)
+	# Critically damped follow (eases in and out), so a bend in the goal's path, such as a wall
+	# starting to pull it in, never jolts the picture.
+	if delta > 0.0:
+		var omega: float = 2.0 / CAMERA_FOLLOW_TIME
+		var x: float = omega * delta
+		var ex: float = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+		var change: Vector3 = _camera.position - desired
+		var temp: Vector3 = (_cam_vel + change * omega) * delta
+		_cam_vel = (_cam_vel - temp * omega) * ex
+		_camera.position = desired + (change + temp) * ex
 	# Camera kick spring (natural frequency 18 rad/s, damping ratio 0.5), substepped for stability.
 	var steps: int = clampi(int(ceil(delta * 240.0)), 1, 8)
 	var h: float = delta / float(steps)
@@ -645,9 +892,38 @@ func _update_camera(delta: float) -> void:
 		_cam_kick += _cam_kick_v * h
 	_camera.look_at(look + _cam_kick * 0.6, Vector3.UP)
 	_camera.position += _cam_kick * 0.4
+	if _arena != null:
+		_camera.position = GymArena.clamp_camera(_camera.position, CAMERA_STOP_SLACK) # a hit kick can't push it into a wall
+		# Last-resort stop on where the camera really is (not just where it is heading): while it eases
+		# toward its goal it could otherwise trail through a wall or a heavy bag. It allows a little
+		# (CAMERA_STOP_SLACK) into the margins its goal keeps, so it rarely has to shove the camera.
+		var anchor: Vector3 = (_render_pos[0] + _render_pos[1]) * 0.5
+		anchor.y = _camera.position.y
+		var v: Vector3 = _camera.position - anchor
+		var reach: float = v.length()
+		if reach > 0.01:
+			var allowed: float = GymArena.camera_room(anchor, v / reach, CAMERA_STOP_SLACK)
+			if reach > allowed:
+				_camera.position = anchor + v / reach * allowed
+	# Lens: the side camera widens only as far as a wall has pulled it in, so the fighters keep the
+	# same size on screen (it follows the camera's own smooth movement, so no extra easing).
+	var base_fov: float = lerpf(_camera.fov + _fov_kick_prev, float(goal[2]), k)
+	if cam_mode == CAM_SIDE:
+		var mid: Vector3 = (_render_pos[0] + _render_pos[1]) * 0.5
+		var actual: float = Vector2(_camera.position.x - mid.x, _camera.position.z - mid.z).length()
+		base_fov = _side_fov(actual)
 	# Camera punch: a quick zoom-in on power shots, gone in ~0.2 s.
 	_fov_kick *= exp(-delta * 11.0)
-	_camera.fov = 55.0 - _fov_kick
+	_camera.fov = base_fov - _fov_kick
+	_fov_kick_prev = _fov_kick
+
+
+## Side camera lens for a camera `dist` metres from the fighters' midpoint: the normal long lens,
+## opened up (to SIDE_MAX_FOV at most) when a wall holds it closer than it wants to be.
+func _side_fov(dist: float) -> float:
+	if dist >= _side_need or dist < 0.1:
+		return SIDE_FOV
+	return minf(rad_to_deg(2.0 * atan(tan(deg_to_rad(SIDE_FOV) * 0.5) * _side_need / dist)), SIDE_MAX_FOV)
 
 
 ## Knock the camera along the hit direction (attacker -> defender), sized by the hit.
@@ -660,11 +936,15 @@ func _kick_camera(defender: int, power: float) -> void:
 
 
 func _snap_camera() -> void:
-	var p1: Vector3 = _world_pos(sim.fighter(0))
-	var p2: Vector3 = _world_pos(sim.fighter(1))
-	var fwd: Vector3 = (p2 - p1).normalized()
-	_camera.position = p1 - fwd * 3.0 + Vector3.UP * 1.85
-	_camera.look_at((p1 + p2) * 0.5 + Vector3.UP * 1.25, Vector3.UP)
+	var goal: Array = _camera_goal(_world_pos(sim.fighter(0)), _world_pos(sim.fighter(1)), -1.0)
+	_camera.position = goal[0]
+	_camera.look_at(goal[1], Vector3.UP)
+	_camera.fov = goal[2]
+	_fov_kick = 0.0
+	_fov_kick_prev = 0.0
+	_cam_kick = Vector3.ZERO
+	_cam_kick_v = Vector3.ZERO
+	_cam_vel = Vector3.ZERO
 
 
 # --------------------------------------------------------------------------- physics world (ragdolls only)
@@ -746,6 +1026,11 @@ func _build_hud() -> void:
 		box.add_child(status)
 		box.add_child(_build_weight_picker(i))
 		if i == 0:
+			_cpu_btn = _toggle_button("CPU vs CPU (V)", null, 3)
+			_cpu_btn.tooltip_text = "P1 is played by the CPU too (V / D-pad right)"
+			_cpu_btn.button_pressed = p1_cpu
+			_cpu_btn.pressed.connect(func() -> void: set_cpu_vs_cpu(_cpu_btn.button_pressed))
+			box.add_child(_cpu_btn)
 			box.add_child(_build_controls_panel())
 		else:
 			box.add_child(_build_level_picker())
@@ -837,7 +1122,7 @@ const SECTION_COLOR: Color = Color(0.55, 0.75, 1.0)
 # [section, [[pad input, keyboard input, action], ...]]
 const CONTROLS: Array = [
 	["MOVEMENT", [
-		["Left stick", "W A S D", "Move in / out, circle"],
+		["Left stick", "W A S D", "Move the way you push on screen"],
 	]],
 	["DEFENSE", [
 		["RT (hold)", "Space (hold)", "High guard (head)"],
@@ -866,6 +1151,8 @@ const CONTROLS: Array = [
 		["LB + B", "Q + L", "Rear head kick"],
 		["RB + A / B", "Shift + K / L", "Knee"],
 		["LB + RB + A", "Q + Shift + K", "Teep (push kick)"],
+		["LB + RB + B", "Q + Shift + L", "Rear teep (harder push)"],
+		["Teep walking in", "Teep walking in", "Momentum teep: big shove"],
 	]],
 	["COUNTERS", [
 		["They slip left", "They slip left", "Left hook (x2)"],
@@ -886,6 +1173,7 @@ const CONTROLS: Array = [
 		["Start", "P", "Pause"],
 		["Back", "R", "Restart"],
 		["D-pad left", "Tab", "Dummy mode"],
+		["D-pad right", "V", "CPU vs CPU on / off"],
 		["D-pad up", "U", "Hide all on-screen text (again to show)"],
 		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
 		["RS click", "C", "Camera"],
@@ -1032,10 +1320,22 @@ func _build_level_picker() -> Control:
 	return row
 
 
+## CPU vs CPU on / off: P1 is handed to its own CPU (same level as P2's) or back to you.
+func set_cpu_vs_cpu(on: bool) -> void:
+	p1_cpu = on
+	if on:
+		ai_mode = DummyAI.MODE_SPAR # an idle / blocking P2 would just get beaten up
+	if _cpu_btn != null:
+		_cpu_btn.set_pressed_no_signal(on)
+	_message("CPU vs CPU" if on else "P1: you", Color.WHITE)
+
+
 func _set_ai_level(k: int) -> void:
 	ai_level = k
 	if _ai != null:
 		_ai.level = k
+	if _ai1 != null:
+		_ai1.level = k
 	for i: int in _level_buttons.size():
 		_level_buttons[i].set_pressed_no_signal(i == k)
 	_message("AI: " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
@@ -1228,6 +1528,8 @@ func _update_hud() -> void:
 			inj.append("BODY: stamina recovers %d%% slower" % (body / 10))
 		if not inj.is_empty():
 			s += "\n" + "   ".join(inj)
+		if i == 0 and p1_cpu:
+			s += "\nP1: CPU  " + DummyAI.LEVEL_NAMES[ai_level] + "   V = take over"
 		if i == 1 and _p2_pad >= 0:
 			s += "\nP2: PLAYER (controller)   Back on that pad = hand back to the AI"
 		elif i == 1:
