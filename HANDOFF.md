@@ -57,7 +57,8 @@ CPU punishes missed strikes more so button-mashing no longer beats every level.
 `godot --headless --path . -s res://test/run_sim_tests.gd` (119 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
-`check_menu_buttons.gd`. Also parse-check every script (`--check-only`): the sim tests never load
+`check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`
+(`--fixed-fps 144`), `check_ragdoll_weight.gd` and `check_strike_contact.gd` (`--fixed-fps 60`). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 
 ## Owner's standing rules

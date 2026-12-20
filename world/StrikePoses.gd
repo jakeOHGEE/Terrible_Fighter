@@ -245,6 +245,46 @@ const MOVES: Dictionary = {
 }
 
 
+## ---- Feet on every strike (handoff 4 phase 3) ------------------------------------------------
+## The feet drive a strike: the heel of the foot that pushes comes up and the foot pivots on the
+## ball, which is what lets the hips turn over. Per move and side: Vector2(heel lift in metres,
+## foot turn in radians; + turns the toe toward the lead side, - toward the rear side). Played on
+## the body clock with ENVELOPE (in by the impact, held through the active frames, back by s = 3).
+##   straight rear hand: rear heel up, rear foot turns in ("squash the bug")
+##   lead hook:          lead foot pivots, heel out
+##   round kicks:        the standing foot turns out so the heel points at the opponent
+##   teep / knee:        up on the ball of the standing foot
+const PIVOTS: Dictionary = {
+	MoveDB.JAB: {"rear": Vector2(0.02, 0.15)},
+	MoveDB.BODY_JAB: {"rear": Vector2(0.02, 0.15)},
+	MoveDB.CROSS: {"rear": Vector2(0.06, 0.6)},
+	MoveDB.BODY_CROSS: {"rear": Vector2(0.06, 0.6)},
+	MoveDB.REAR_HOOK: {"rear": Vector2(0.05, 0.7)},
+	MoveDB.REAR_UPPERCUT: {"rear": Vector2(0.05, 0.5)},
+	MoveDB.LEAD_HOOK: {"lead": Vector2(0.025, -0.6), "rear": Vector2(0.0, -0.1)},
+	MoveDB.LEAD_UPPERCUT: {"lead": Vector2(0.02, -0.3)},
+	MoveDB.TEEP: {"rear": Vector2(0.03, 0.0)},
+	MoveDB.REAR_KNEE: {"lead": Vector2(0.05, 0.3)},
+	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.03, 1.0)},
+	MoveDB.BODY_KICK: {"lead": Vector2(0.04, 1.1)},
+	MoveDB.HEAD_KICK: {"lead": Vector2(0.06, 1.2)},
+	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.03, -0.8)},
+	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.04, -0.9)},
+	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.06, -1.0)},
+}
+## 0 -> 1 by the impact (punch timing), held through the active frames, back to 0 by s = 3.
+const ENVELOPE: Array = [{"s": 1.0, "p": Vector3(1, 0, 0), "ease": "snap"}]
+
+
+static func pivot(move_id: int, side: String) -> Vector2:
+	var p: Dictionary = PIVOTS.get(move_id, {})
+	return p.get(side, Vector2.ZERO)
+
+
+static func envelope(s: float) -> float:
+	return sample(ENVELOPE, s, Vector3.ZERO, 0.0).x
+
+
 ## Strike clock from the move's fractional frame (0 = press .. 3 = back in guard).
 static func clock(frame: float, windup: float, active: float, recovery: float) -> float:
 	if frame <= windup:

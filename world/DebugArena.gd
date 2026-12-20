@@ -45,6 +45,7 @@ var weight_classes: Array[int] = [1, 1] # Middle / Middle
 var broadcast_cam: bool = false
 var paused: bool = false
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
+var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
 var pads_override: Array[int] = [] # non-empty replaces the connected-controller list (tests)
 
 var _rigs: Array[FighterRig] = []
@@ -179,6 +180,8 @@ func _physics_process(_delta: float) -> void:
 		p2 = PadInput.read_pad(_p2_pad)
 	else:
 		p2 = _ai.think(sim.state, 1, ai_mode)
+	if p2_override >= 0:
+		p2 = p2_override
 	for i: int in 2:
 		_prev_pos[i] = _curr_pos[i]
 	var events: Array[Dictionary] = sim.step(p1, p2)

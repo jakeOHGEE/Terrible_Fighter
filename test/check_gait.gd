@@ -4,9 +4,9 @@ extends SceneTree
 ## (144 fps exercises the render interpolation between 60 Hz sim frames, like a real monitor.)
 const FI := preload("res://sim/FightInput.gd")
 
-const MIN_AVG_STEP_M: float = 0.3      # average step length while walking / circling
+const MIN_AVG_STEP_M: float = 0.35     # average step length while walking / circling
 const MAX_TINY: int = 1                # steps under 10 cm (one settling step is fine)
-const MAX_STEPS_PER_S: float = 4.5     # cadence while walking at full speed
+const MAX_STEPS_PER_S: float = 6.5     # cadence at full speed (step-and-follow footwork: ~3 pairs/s)
 
 
 func _init() -> void:
