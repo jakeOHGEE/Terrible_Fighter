@@ -312,6 +312,15 @@ const REACTION_DAMAGE_NORMAL_PERMILLE: int = 1000
 const REACTION_DAMAGE_STAGGERED_PERMILLE: int = 1000 # in hit-stun (raise to punish being rocked)
 const REACTION_DAMAGE_STUMBLING_PERMILLE: int = 1000 # legs gave way / overran a teep
 const REACTION_DAMAGE_RECOVERING_PERMILLE: int = KD_PROTECT_DAMAGE_PERMILLE # just got up
+const REACTION_DAMAGE_KNEELING_PERMILLE: int = 1000 # hurt on a knee: wide open (raise to punish it)
+# Body-shot kneel (reaction phase 2): enough body damage in a short burst (BURST_FLASH_BODY) and he
+# clutches his body and takes a knee. Not a knockdown: no count, no clock stop, no neutral corner,
+# nothing on the cards. He has no guard and no controls and can be hit; a hard shot drops him for
+# a real (counted) knockdown. Light shots just add damage.
+const KNEEL_MIN_FRAMES: int = 90        # 1.5 s ...
+const KNEEL_MAX_FRAMES: int = 150       # ... to 2.5 s on the knee (rolled per kneel)
+const KNEEL_DROP_DAMAGE: int = 80       # a clean hit doing this much (after modifiers) while he's on the knee drops him
+const KNEEL_PROTECT_FRAMES: int = 45    # regaining footing after standing up (no instant second kneel)
 const TKO_KNOCKDOWNS_PER_ROUND: int = 3 # third knockdown in the same round ends the fight
 const FLASH_KD_HEAD_PERMILLE: int = 300 # counters can flash-drop below 30% head health
 const FLASH_KD_CHANCE_PERMILLE: int = 250

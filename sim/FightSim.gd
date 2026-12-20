@@ -855,8 +855,10 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		d.burst_head += dmg
 	elif zone == MoveDB.ZONE_BODY:
 		d.burst_body += dmg
-	var burst: bool = (d.burst_head >= Cfg.BURST_FLASH_HEAD or d.burst_body >= Cfg.BURST_FLASH_BODY) \
-		and d.kd_protect == 0
+	var head_burst: bool = d.burst_head >= Cfg.BURST_FLASH_HEAD and d.kd_protect == 0
+	var body_burst: bool = d.burst_body >= Cfg.BURST_FLASH_BODY and d.kd_protect == 0
+	var burst: bool = head_burst or body_burst
+	var kneeling: bool = Reaction.of(d) == Reaction.State.KNEELING
 
 	# Knockdowns and finishes
 	var out_of_health: bool = d.hp_head <= 0 or d.hp_body <= 0
@@ -870,15 +872,42 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	# A leg kick doesn't knock anyone out: when it takes the legs it's a slip, not a knockdown.
 	# Never in the grace period after getting up (no sweeping him again the moment he's up).
 	if zone == MoveDB.ZONE_LEGS and not out_of_health and not flash and not burst:
-		if Reaction.in_grace(d):
+		if Reaction.in_grace(d) or kneeling: # on a knee his legs are already out from under him
 			return
 		if balance_drop or _slip_roll(d, bool(r.get("one_leg", false))):
 			_slip(d_idx, events)
 		return
-	if out_of_health or balance_drop:
+	# Hurt on a knee and caught with a hard one: down for a real count.
+	var hard_on_knee: bool = kneeling and dmg >= Cfg.KNEEL_DROP_DAMAGE
+	if out_of_health or balance_drop or hard_on_knee:
 		_knockdown(d_idx, flash, events, 0)   # collapses (ragdoll)
-	elif flash or burst:
-		_knockdown(d_idx, true, events, 1)    # flash knockdown: takes a knee
+	elif flash or head_burst:
+		_knockdown(d_idx, true, events, 1)    # flash knockdown: takes a knee, counted
+	elif body_burst and not kneeling:
+		_kneel(d_idx, events)                 # body shots: clutches his body, takes a knee (no count)
+
+
+## Body shots took his wind: he clutches his body and takes a knee for 1.5-2.5 s. Not a knockdown
+## (no count, the clock runs, no neutral corner). No guard, no controls, and he can be hit there.
+func _kneel(d_idx: int, events: Array[Dictionary]) -> void:
+	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.KNEELING):
+		return
+	d.kneel_timer = Cfg.KNEEL_MIN_FRAMES \
+		+ (Cfg.KNEEL_MAX_FRAMES - Cfg.KNEEL_MIN_FRAMES) * state.roll_permille() / 1000
+	d.burst_body = 0
+	d.burst_head = 0
+	d.move_id = MoveDB.NONE
+	d.move_frame = 0
+	d.buffered_move = MoveDB.NONE
+	d.buffered_move2 = MoveDB.NONE
+	d.buffer_frames = 0
+	d.caught_leg = 0
+	d.evade_type = 0
+	d.blocking = 0
+	d.vel_fwd = 0
+	d.vel_side = 0
+	events.append({"type": "kneel", "fighter": d_idx, "frames": d.kneel_timer})
 
 
 ## Does a leg kick sweep him? Only if he's on one leg or moving; more with momentum and the
@@ -980,9 +1009,10 @@ func _push(a: FighterState, d: FighterState, amount: int) -> void:
 
 func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 0) -> void:
 	var d: FighterState = fighter(d_idx)
-	if not Reaction.can_enter(d, Reaction.State.KNEELING if kind == 1 else Reaction.State.RAGDOLLED):
+	if not Reaction.can_enter(d, Reaction.State.KNEE_DOWN if kind == 1 else Reaction.State.RAGDOLLED):
 		return
 	d.kd_kind = kind
+	d.kneel_timer = 0
 	d.caught_leg = 0
 	d.kd_damage = d.recent_damage
 	d.kd_protect = 0
@@ -1187,6 +1217,12 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.kd_timer -= 1
 		if f.kd_timer == 0:
 			_recover_from_knockdown(i, events)
+	if f.kneel_timer > 0:
+		f.kneel_timer -= 1
+		if f.kneel_timer == 0 and f.is_ko == 0:
+			# Back on his feet: a moment of regaining footing (no second kneel straight away).
+			f.kd_protect = maxi(f.kd_protect, Cfg.KNEEL_PROTECT_FRAMES)
+			events.append({"type": "kneel_up", "fighter": i})
 	if f.slip_timer > 0:
 		f.slip_timer -= 1
 		if f.slip_timer == 0:
@@ -1286,6 +1322,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 	for ci: int in 2:
 		fighter(ci).caught_leg = 0
 		fighter(ci).slip_timer = 0
+		fighter(ci).kneel_timer = 0
 		fighter(ci).stumble = 0
 	events.append({"type": "round_end", "round": state.round})
 	_score_round(events)
