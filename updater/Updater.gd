@@ -34,6 +34,7 @@ var _manifest_bytes: PackedByteArray = PackedByteArray()
 var _sig: String = ""
 var _pack_url: String = ""
 var _http: HTTPRequest
+var last_error: String = ""        # why the last check / download stopped (shown on screen, logged)
 
 
 func _ready() -> void:
@@ -60,35 +61,45 @@ static func mark_running() -> void:
 
 func check() -> void:
 	if key == null:
-		_set_state("none", "") # no seal set up in this build: never accept updates
+		_none("this build has no update seal") # never accept updates
 		return
 	if state == "checking" or state == "downloading":
 		return
 	_set_state("checking", "")
+	print("[updater] running ", current_version, ", asking ", api_url)
 	var rel: Dictionary = await _get_json(api_url, ["Accept: application/vnd.github+json"])
 	if rel.is_empty():
-		_set_state("failed", "")
+		_fail("couldn't reach GitHub (" + last_error + ")")
 		return
 	var urls: Dictionary = {}
 	for a: Variant in rel.get("assets", []):
 		if a is Dictionary:
 			urls[String(a.get("name", ""))] = String(a.get("browser_download_url", ""))
 	for need: String in ["latest.json", "latest.sig", "game.pck"]:
-		if not urls.has(need) or not String(urls[need]).begins_with(asset_prefix):
-			_set_state("none", "")
+		if not urls.has(need):
+			_none("latest release has no " + need)
+			return
+		if not String(urls[need]).begins_with(asset_prefix):
+			_none(need + " isn't on this repo's releases")
 			return
 	var mb: PackedByteArray = await _get_bytes(urls["latest.json"], MAX_MANIFEST_BYTES)
 	var sb: PackedByteArray = await _get_bytes(urls["latest.sig"], MAX_MANIFEST_BYTES)
-	if mb.is_empty() or sb.is_empty() or not UpdateStore.seal_ok(mb, sb.get_string_from_utf8(), key):
-		_set_state("failed", "")
+	if mb.is_empty() or sb.is_empty():
+		_fail("couldn't download the release notes (" + last_error + ")")
+		return
+	if not UpdateStore.seal_ok(mb, sb.get_string_from_utf8(), key):
+		_fail("the release's seal doesn't match this game")
 		return
 	var m: Dictionary = UpdateStore.parse_manifest(mb)
-	if m.is_empty() or UpdateStore.compare(String(m["version"]), current_version) <= 0:
-		_set_state("none", "")
+	if m.is_empty():
+		_fail("the release notes are unreadable")
+		return
+	if UpdateStore.compare(String(m["version"]), current_version) <= 0:
+		_none("latest is %s, already up to date" % m["version"])
 		return
 	var st: Dictionary = UpdateStore.load_state()
 	if (st["bad"] as Array).has(String(m["version"])):
-		_set_state("none", "")
+		_none(String(m["version"]) + " crashed before, skipped")
 		return
 	if String(m["engine"]) != UpdateStore.engine_version():
 		latest = m
@@ -123,6 +134,7 @@ func download() -> void:
 	_http.download_file = ""
 	_http.body_size_limit = -1
 	if int(res[0]) != HTTPRequest.RESULT_SUCCESS or int(res[1]) != 200:
+		last_error = "network result %d, HTTP %d" % [int(res[0]), int(res[1])]
 		_fail_download(part)
 		return
 	# The pack must be exactly what the sealed manifest says.
@@ -131,6 +143,7 @@ func download() -> void:
 	if f != null:
 		f.close()
 	if size != int(latest["size"]) or UpdateStore.file_sha256(part) != String(latest["sha256"]).to_lower():
+		last_error = "downloaded file doesn't match its seal"
 		_fail_download(part)
 		return
 	# Manifest and seal next to it (Boot checks them again every launch), then the pack.
@@ -153,12 +166,24 @@ func _mark_pending(v: String) -> void:
 
 func _fail_download(part: String) -> void:
 	DirAccess.remove_absolute(part)
-	_set_state("failed", "Update download failed - your game is unchanged")
+	print("[updater] download failed: ", last_error)
+	_set_state("failed", "Update download failed (%s) - your game is unchanged" % last_error)
 
 
 func _set_state(s: String, text: String) -> void:
 	state = s
+	print("[updater] ", s, ("  " + text) if text != "" else "", ("  (" + last_error + ")") if last_error != "" and s in ["failed", "none"] else "")
 	status_changed.emit(text)
+
+
+func _fail(why: String) -> void:
+	last_error = why
+	_set_state("failed", "Update check failed: " + why)
+
+
+func _none(why: String) -> void:
+	last_error = why
+	_set_state("none", "")
 
 
 func _write(path: String, bytes: PackedByteArray) -> void:
@@ -173,10 +198,12 @@ func _get_bytes(url: String, limit: int) -> PackedByteArray:
 	var err: int = _http.request(url, ["User-Agent: TerribleFighter"])
 	if err != OK:
 		_http.body_size_limit = -1
+		last_error = "request error %d" % err
 		return PackedByteArray()
 	var res: Array = await _http.request_completed
 	_http.body_size_limit = -1
 	if int(res[0]) != HTTPRequest.RESULT_SUCCESS or int(res[1]) != 200:
+		last_error = "network result %d, HTTP %d" % [int(res[0]), int(res[1])]
 		return PackedByteArray()
 	return res[3]
 
@@ -188,10 +215,12 @@ func _get_json(url: String, headers: Array) -> Dictionary:
 	var err: int = _http.request(url, h)
 	if err != OK:
 		_http.body_size_limit = -1
+		last_error = "request error %d" % err
 		return {}
 	var res: Array = await _http.request_completed
 	_http.body_size_limit = -1
 	if int(res[0]) != HTTPRequest.RESULT_SUCCESS or int(res[1]) != 200:
+		last_error = "network result %d, HTTP %d" % [int(res[0]), int(res[1])]
 		return {}
 	var d: Variant = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
 	return d if d is Dictionary else {}

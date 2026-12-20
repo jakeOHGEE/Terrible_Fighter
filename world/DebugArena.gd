@@ -105,9 +105,10 @@ func _ready() -> void:
 	updater.current_version = GAME_VERSION
 	add_child(updater)
 	updater.status_changed.connect(_on_update_status)
-	get_tree().create_timer(3.0).timeout.connect(func() -> void:
-		Updater.mark_running() # got this far: this version works (see updater/Boot.gd)
-		updater.check())
+	# The arena has loaded and drawn a frame: this version starts fine, keep it (see updater/Boot.gd).
+	# Marked right away, so closing the game straight after a restart isn't mistaken for a crash.
+	get_tree().process_frame.connect(Updater.mark_running, CONNECT_ONE_SHOT)
+	get_tree().create_timer(3.0).timeout.connect(updater.check)
 	# All sound is off for now (user's request, v0.2.22). Set ENABLE_SOUND to true to bring it back.
 	if ENABLE_SOUND:
 		_audio = FightAudio.new()
@@ -807,7 +808,18 @@ func _on_update_status(text: String) -> void:
 		return
 	if updater.state == "available":
 		text += "  -  pause, then %s to download" % ("F" if _scheme == SCHEME_KEYS else "Y")
+	elif updater.state == "checking":
+		text = "Checking for updates..."
+	elif updater.state == "none":
+		text = "No update: " + updater.last_error
 	_update_label.text = text
+	_update_label.modulate = Color(1, 0.6, 0.5) if updater.state == "failed" else (
+		Color(0.75, 0.75, 0.8) if updater.state in ["none", "checking"] else Color.WHITE)
+	if updater.state == "none":
+		# Just so you know it looked; gone after a few seconds.
+		get_tree().create_timer(8.0).timeout.connect(func() -> void:
+			if updater.state == "none":
+				_update_label.text = "")
 
 
 # --------------------------------------------------------------------------- controls panel
