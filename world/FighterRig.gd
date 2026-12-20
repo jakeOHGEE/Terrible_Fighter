@@ -15,6 +15,20 @@ const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
 const HumanBody := preload("res://world/HumanBody.gd")
 const MotionClips := preload("res://world/MotionClips.gd")
+const Reaction := preload("res://sim/Reaction.gd")
+
+# Reaction events (sim/Reaction.gd). Signals: anything (animation, sound, UI) can connect to these
+# without the rig or the sim knowing about it, e.g.
+#     rig.knocked_down.connect(func(i: int, kneeling: bool) -> void: print(i, kneeling))
+# They fire from update_visual when the fighter's reaction state changes, so they follow the sim
+# exactly (also in replays) and fire once per change.
+signal reaction_changed(fighter: int, from_state: int, to_state: int)
+signal knocked_down(fighter: int, kneeling: bool)  # a counted knockdown: a knee or the canvas
+signal swept(fighter: int)                         # leg kick took his feet (not a knockdown)
+signal ko_started(fighter: int)                    # knocked out
+signal recovered(fighter: int)                     # back on his feet (grace period starts)
+## Print every reaction change to the Output panel (debugging; flip to true while testing).
+const LOG_REACTIONS: bool = false
 # Hips and shoulders (handoff 4 phase 1 part B). The torso turn of a strike or step is shared: the
 # hips take HIP_YAW_SHARE of it and the shoulders the rest on top, so a punch drives from the hips
 # with the shoulders turning further (the "separation" real strikers have), and the legs hang off
@@ -149,6 +163,7 @@ const LAYER_WORLD: int = 1
 const LAYER_RAGDOLL: int = 2
 
 var index: int = 0
+var _reaction: int = -1 # last reaction state seen (-1 = none yet: no signal on the first frame)
 var color: Color = Color.RED
 var reduced_motion: bool = false
 ## The other fighter's rig: punches aim at its actual head / ribs so a punch that lands is a
@@ -367,6 +382,7 @@ func _build() -> void:
 ## Snap everything to the current position (fight start, new round, teleports).
 func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	clear_ragdoll()
+	_reaction = -1 # restart / new round: start fresh, no stale "recovered"
 	_stag_t = 0.0
 	position = world_pos
 	_face(facing_target)
@@ -406,6 +422,7 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 	delta = minf(delta, MAX_FRAME_DELTA)
 	_time += delta
 	sim_state = f
+	_track_reaction(f)
 	_track_outcome(f)
 	position = world_pos
 	_face(opp_pos)
@@ -2394,3 +2411,30 @@ static func evade_curve(ef: float) -> float:
 	var e_in: float = 1.0 - pow(1.0 - clampf(ef / float(Cfg.EVADE_ACTIVE_START + 2), 0.0, 1.0), 2.5)
 	var e_out: float = 1.0 - smoothstep(float(Cfg.EVADE_ACTIVE_END), float(Cfg.EVADE_TOTAL_FRAMES), ef)
 	return e_in * e_out
+
+
+## Sends the reaction signals when the sim's reaction state changes (see the signals at the top).
+func _track_reaction(f: FighterState) -> void:
+	var now: int = Reaction.of(f)
+	var was: int = _reaction
+	_reaction = now
+	if was == -1 or was == now:
+		return
+	if LOG_REACTIONS:
+		print("[reaction] P%d %s -> %s" % [index + 1, Reaction.name_of(was), Reaction.name_of(now)])
+	reaction_changed.emit(index, was, now)
+	match now:
+		Reaction.State.KNEELING:
+			knocked_down.emit(index, true)
+		Reaction.State.RAGDOLLED:
+			if f.slip_timer > 0:
+				swept.emit(index)
+			else:
+				knocked_down.emit(index, false)
+		Reaction.State.KO_STUMBLING, Reaction.State.KO_DOWN:
+			if was != Reaction.State.KO_STUMBLING:
+				ko_started.emit(index)
+		Reaction.State.RECOVERING, Reaction.State.NORMAL:
+			if was >= Reaction.State.KNEELING and was <= Reaction.State.RAGDOLLED:
+				recovered.emit(index)
+

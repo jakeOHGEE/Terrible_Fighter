@@ -302,6 +302,16 @@ const KD_RECOVER_MAX: int = 260         # ...and at most this much (head and bod
 const KD_PROTECT_FRAMES: int = 90       # then 1.5 s of regaining footing:
 const KD_PROTECT_DAMAGE_PERMILLE: int = 750 # clean hits do 75%, no flash knockdowns,
 const KD_PROTECT_BALANCE_PERMILLE: int = 1300 # and 30% more balance (still knockdownable)
+# Getting up from a sweep (leg-kick slip) gets the same regaining-footing protection as a
+# knockdown (less damage, no flash knockdowns, steadier balance) for this long, and no sweep can
+# land during it, so a fighter can't be swept again the moment he is up (no chain-locking).
+const SLIP_PROTECT_FRAMES: int = 60     # 1 s
+# Hit reactions (sim/Reaction.gd): damage a clean hit does per reaction state (per mille), on top
+# of everything else. 1000 = normal. States that can't be hit at all have no entry here.
+const REACTION_DAMAGE_NORMAL_PERMILLE: int = 1000
+const REACTION_DAMAGE_STAGGERED_PERMILLE: int = 1000 # in hit-stun (raise to punish being rocked)
+const REACTION_DAMAGE_STUMBLING_PERMILLE: int = 1000 # legs gave way / overran a teep
+const REACTION_DAMAGE_RECOVERING_PERMILLE: int = KD_PROTECT_DAMAGE_PERMILLE # just got up
 const TKO_KNOCKDOWNS_PER_ROUND: int = 3 # third knockdown in the same round ends the fight
 const FLASH_KD_HEAD_PERMILLE: int = 300 # counters can flash-drop below 30% head health
 const FLASH_KD_CHANCE_PERMILLE: int = 250

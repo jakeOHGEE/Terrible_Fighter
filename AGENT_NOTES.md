@@ -35,6 +35,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/FightSim.gd` | `step(p1_input, p2_input) -> events` |
 | `sim/CombatMath.gd`, `sim/SimRng.gd` | Integer sqrt, multipliers, RNG, hashing |
 | `sim/Scoring.gd` | Fight stats layout, the three judges, 10-point must, decisions |
+| `sim/Reaction.gd` | Hit-reaction state machine: derived state (NORMAL / RECOVERING / STUMBLING / STAGGERED / KNEELING / RAGDOLLED / KO_STUMBLING / KO_DOWN), priority, per-state rules (move / attack / block / hittable / damage) |
 | `sim/DummyAI.gd` | Sparring AI (Idle / Block / Spar). Reads the player (strike and evade habits, blocking, pressure/retreat, whiffs) and adapts; movement follows the fight (presses when winning, backs off and pivots off the cage when losing, in-and-out rhythm when even); seeded and deterministic |
 | `world/PadInput.gd` | Controller/keyboard → input int (the only place analog values exist); screen-relative stick → MOVE bits through the camera |
 | `world/FighterRig.gd` | Mannequin fighter: IK limbs, shuffle footwork, spring hit reactions, Jolt ragdoll (presentation only) |
@@ -263,6 +264,12 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Tests: `test_punches_keep_the_feet_moving` (~45-75% of walking through a cross, standstill = only the cross's own 60 mm step-in, let go = plants, kicks still plant, stick steers mid-punch), `test_punching_backing_away_is_slower`, `test_walking_off_a_planted_punch_loses_power` (and planted no more than 1.5x moving). 131 sim tests.
   - Not done / not felt: the owner hasn't played it. CPU (DummyAI) is unchanged: it now keeps walking when its plans hold a move bit through a punch; no CPU-vs-CPU balance measurement. Backing-off punches move so slowly (~6 mm/frame) that the rig shows them as planted punches. No separate MotionClips animation: the moving look is a blend on the existing key poses plus the walking gait.
 
+- **Reaction rework, phase 1 - hit-reaction state machine (contributor branch `feature/reaction-states`, off 0.0.7.3):**
+  - `sim/Reaction.gd`: one enum of reaction states, derived every time from the existing timers (`is_ko`, `slip_timer`, `kd_timer` + `kd_kind`, `hitstun`, `stumble`, `kd_protect`), strongest wins. No new FighterState fields (copy_from / to_ints / checksums unchanged). `RULES` per state: move, attack, block, hittable, damage taken (per mille, numbers in FightConfig `REACTION_DAMAGE_*`). `can_enter(f, state)`: only an equal or stronger reaction may start.
+  - FightSim routed through it, same results as before: the controls gate (`Reaction.is_down`), the can-be-hit gate (`Reaction.is_hittable`), the regaining-footing damage (`Reaction.damage_taken_pm`, grace counts in hit-stun too). `_knockdown`, `_slip` and the stagger in `_balance_check` check `can_enter` first (not reachable today: downed fighters can't be hit; it matters once kneeling becomes hittable in phase 2).
+  - Gameplay change: getting up from a sweep now gives the regaining-footing grace (`SLIP_PROTECT_FRAMES` 60: 75% damage, no flash knockdowns, steadier balance, HUD REGAINING FOOTING) and no sweep can land during any grace period. Before: swept again the moment he was up.
+  - Rig signals (`FighterRig`): `reaction_changed(fighter, from, to)`, `knocked_down(fighter, kneeling)`, `swept`, `ko_started`, `recovered`, sent from `update_visual` when the sim's reaction state changes; none on restart. `FighterRig.LOG_REACTIONS = true` prints every change to Output.
+  - Tests: sim `test_reaction_state_follows_the_timers`, `test_reaction_priority`, `test_down_fighters_have_no_controls_and_cant_be_hit`, `test_grace_after_a_sweep` (with a no-grace control) - 135 / 135; new `test/check_reaction_signals.gd` (`--fixed-fps 60`, 8 checks).
 
 ## Presentation (not part of the deterministic sim)
 

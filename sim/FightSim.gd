@@ -16,6 +16,7 @@ const FighterState := preload("res://sim/FighterState.gd")
 const FightState := preload("res://sim/FightState.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
+const Reaction := preload("res://sim/Reaction.gd")
 
 var state: FightState = FightState.new()
 
@@ -70,7 +71,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 	var pressed: int = buttons & ~f.prev_buttons
 	f.prev_buttons = buttons
 
-	if f.kd_timer > 0 or f.is_ko == 1 or f.slip_timer > 0:
+	if Reaction.is_down(f): # kneeling, down or out: no controls at all
 		f.blocking = 0
 		return
 	if state.kd_reset > 0:
@@ -583,7 +584,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		return {}
 	if not MoveDB.is_active(a.move_id, a.move_frame):
 		return {}
-	if d.kd_timer > 0 or d.is_ko == 1 or d.slip_timer > 0:
+	if not Reaction.is_hittable(d):
 		return {}
 	var m: Dictionary = MoveDB.get_move(a.move_id)
 	var reach: int = m["range_mm"]
@@ -662,8 +663,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * moving_pm / 1000) / 1000
 		if a.chain_len >= 2:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
-		if d.kd_protect > 0:
-			dmg = dmg * Cfg.KD_PROTECT_DAMAGE_PERMILLE / 1000 # just got up: regaining footing
+		# Per reaction state (sim/Reaction.gd), incl. the grace period after getting up.
+		dmg = dmg * Reaction.damage_taken_pm(d) / 1000
 	if a.guard_broken > 0:
 		dmg = dmg * Cfg.GUARD_BROKEN_POWER_PERMILLE / 1000 # arms are gone
 	else:
@@ -867,7 +868,10 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			and d.hp_head * 1000 < Cfg.MAX_HP_HEAD * Cfg.FLASH_KD_HEAD_PERMILLE):
 		flash = state.roll_permille() < Cfg.FLASH_KD_CHANCE_PERMILLE
 	# A leg kick doesn't knock anyone out: when it takes the legs it's a slip, not a knockdown.
+	# Never in the grace period after getting up (no sweeping him again the moment he's up).
 	if zone == MoveDB.ZONE_LEGS and not out_of_health and not flash and not burst:
+		if Reaction.in_grace(d):
+			return
 		if balance_drop or _slip_roll(d, bool(r.get("one_leg", false))):
 			_slip(d_idx, events)
 		return
@@ -893,6 +897,8 @@ func _slip_roll(d: FighterState, one_leg: bool) -> bool:
 ## Swept off his feet by a leg kick: down for a moment, then up. No count, no knockdown rules.
 func _slip(d_idx: int, events: Array[Dictionary]) -> void:
 	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.RAGDOLLED):
+		return
 	d.slip_timer = Cfg.SLIP_FRAMES
 	d.move_id = MoveDB.NONE
 	d.move_frame = 0
@@ -927,7 +933,7 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 		_spend_stamina(d, Cfg.STAGGER_FALL_STAMINA)
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff, "save": true, "fall": true})
 		return true
-	if eff >= Cfg.BALANCE_FLINCH:
+	if eff >= Cfg.BALANCE_FLINCH and Reaction.can_enter(d, Reaction.State.STAGGERED):
 		# Stagger: extra stun and pushed further, scaled by how far over the flinch line it was.
 		var over: int = (eff - Cfg.BALANCE_FLINCH) * 1000 / (Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH)
 		d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * over / 1000
@@ -974,6 +980,8 @@ func _push(a: FighterState, d: FighterState, amount: int) -> void:
 
 func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 0) -> void:
 	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.KNEELING if kind == 1 else Reaction.State.RAGDOLLED):
+		return
 	d.kd_kind = kind
 	d.caught_leg = 0
 	d.kd_damage = d.recent_damage
@@ -1182,6 +1190,8 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 	if f.slip_timer > 0:
 		f.slip_timer -= 1
 		if f.slip_timer == 0:
+			# Up again: the same regaining-footing grace as after a knockdown, shorter.
+			f.kd_protect = maxi(f.kd_protect, Cfg.SLIP_PROTECT_FRAMES)
 			events.append({"type": "slip_up", "fighter": i})
 
 

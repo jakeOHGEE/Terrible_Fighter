@@ -12,6 +12,7 @@ const FighterState := preload("res://sim/FighterState.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
 const Scoring := preload("res://sim/Scoring.gd")
+const Reaction := preload("res://sim/Reaction.gd")
 
 
 static func all_tests() -> Array[String]:
@@ -2600,3 +2601,103 @@ static func test_seed_changes_rng_only() -> String:
 	if a.state.rng_state == b.state.rng_state:
 		return "different seeds should give different RNG states"
 	return ""
+
+
+# --------------------------------------------------------------------------- reaction states
+
+static func test_reaction_state_follows_the_timers() -> String:
+	var f: FighterState = FighterState.new()
+	var cases: Array = [
+		[{}, Reaction.State.NORMAL],
+		[{"kd_protect": 30}, Reaction.State.RECOVERING],
+		[{"stumble": 5, "kd_protect": 30}, Reaction.State.STUMBLING],
+		[{"hitstun": 5, "stumble": 5}, Reaction.State.STAGGERED],
+		[{"kd_timer": 50, "kd_kind": 1, "hitstun": 5}, Reaction.State.KNEELING],
+		[{"kd_timer": 50, "kd_kind": 0}, Reaction.State.RAGDOLLED],
+		[{"slip_timer": 50}, Reaction.State.RAGDOLLED],
+		[{"is_ko": 1, "slip_timer": 50}, Reaction.State.KO_DOWN],
+	]
+	for c: Array in cases:
+		var g: FighterState = FighterState.new()
+		for key: String in (c[0] as Dictionary):
+			g.set(key, (c[0] as Dictionary)[key])
+		if Reaction.of(g) != int(c[1]):
+			return "%s should be %s, got %s" % [c[0], Reaction.name_of(int(c[1])), Reaction.name_of(Reaction.of(g))]
+	if Reaction.of(f) != Reaction.State.NORMAL:
+		return "a fresh fighter should be NORMAL"
+	return ""
+
+
+static func test_reaction_priority() -> String:
+	var f: FighterState = FighterState.new()
+	f.hitstun = 10
+	if not Reaction.can_enter(f, Reaction.State.RAGDOLLED):
+		return "a ragdoll must override a stagger"
+	f.slip_timer = 50
+	if Reaction.can_enter(f, Reaction.State.STAGGERED):
+		return "a stagger must not override a ragdoll"
+	f.is_ko = 1
+	if Reaction.can_enter(f, Reaction.State.RAGDOLLED) or Reaction.can_enter(f, Reaction.State.KNEELING):
+		return "nothing overrides a knockout"
+	for st: int in Reaction.State.values():
+		var r: Dictionary = Reaction.RULES[st]
+		for key: String in ["move", "attack", "block", "hittable", "damage"]:
+			if not r.has(key):
+				return "%s has no '%s' rule" % [Reaction.name_of(st), key]
+	return ""
+
+
+static func test_down_fighters_have_no_controls_and_cant_be_hit() -> String:
+	# Kneeling: no guard, no strikes, and a punch thrown at him doesn't land.
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	d.kd_timer = 100
+	d.kd_kind = 1
+	var ev: Array[Dictionary] = run(sim, 25, {1: FightInput.LEAD}, {1: FightInput.REAR}, 0, FightInput.BLOCK)
+	if Reaction.of(d) != Reaction.State.KNEELING:
+		return "should still be kneeling"
+	if d.blocking != 0 or d.move_id != MoveDB.NONE:
+		return "a kneeling fighter can't guard or strike"
+	if not find(ev, "hit").is_empty():
+		return "a kneeling fighter can't be hit"
+	return ""
+
+
+static func test_grace_after_a_sweep() -> String:
+	# Swept, back up: he gets the regaining-footing grace, and a leg kick in it can't sweep him.
+	var sim: FightSim = make_sim(650)
+	var d: FighterState = sim.fighter(1)
+	d.slip_timer = 2
+	var ev: Array[Dictionary] = run(sim, 3, {}, {})
+	if find(ev, "slip_up").is_empty():
+		return "he should be up"
+	if Reaction.of(d) != Reaction.State.RECOVERING or d.kd_protect != Cfg.SLIP_PROTECT_FRAMES - 1:
+		return "getting up from a sweep should start the grace period (%s, %d)" % [Reaction.name_of(Reaction.of(d)), d.kd_protect]
+	# Legs gone, on one leg-ish (moving in): normally a likely sweep. Not during the grace.
+	d.hp_legs = 60
+	d.cap_legs = 60
+	var swept: int = 0
+	for sd: int in 30:
+		var s2: FightSim = make_sim(1300)
+		s2.state.rng_state = SimRng.next(sd * 7919 + 1)
+		var d2: FighterState = s2.fighter(1)
+		d2.hp_legs = 60
+		d2.cap_legs = 60
+		d2.kd_protect = Cfg.SLIP_PROTECT_FRAMES
+		if not find(run(s2, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+			swept += 1
+	if swept != 0:
+		return "no sweeps in the grace period (%d of 30)" % swept
+	# Control: the same kicks without the grace do sweep him (so the check above means something).
+	var control: int = 0
+	for sd3: int in 30:
+		var s3: FightSim = make_sim(1300)
+		s3.state.rng_state = SimRng.next(sd3 * 7919 + 1)
+		s3.fighter(1).hp_legs = 60
+		s3.fighter(1).cap_legs = 60
+		if not find(run(s3, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+			control += 1
+	if control == 0:
+		return "control: the same leg kicks without the grace should sweep him sometimes"
+	return ""
+
