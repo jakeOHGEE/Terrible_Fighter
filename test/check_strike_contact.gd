@@ -14,6 +14,7 @@ extends SceneTree
 const FI := preload("res://sim/FightInput.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const Reach := preload("res://test/check_reach.gd")
+const Rig := preload("res://world/FighterRig.gd")
 const TOUCH_CM: float = 3.0
 const MISS_CM: float = 1.0
 const GUARD_CM: float = 5.0
@@ -240,8 +241,9 @@ func _shape(input: int, dist: int) -> Dictionary:
 			out["lead_step"] = -((lead_leg[2] as Vector3).z - lead0.z)
 			var mods: Dictionary = a.get("_foot_mod")
 			out["rear_heel"] = (mods["rear"] as Vector3).x
-			out["rear_turn"] = (mods["rear"] as Vector3).y
-			out["lead_turn"] = (mods["lead"] as Vector3).y
+			# Turn measured from the stance angle (the rear foot stands turned out, the lead toes a touch in).
+			out["rear_turn"] = (mods["rear"] as Vector3).y - Rig.REAR_TOE_OUT
+			out["lead_turn"] = (mods["lead"] as Vector3).y - Rig.LEAD_TOE_IN
 			# Wait for the full impact pose (second active frame).
 			if f.move_frame >= int(MoveDB.get_move(f.move_id)["windup"]) + 2:
 				break

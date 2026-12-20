@@ -6,7 +6,7 @@ A 3D stand-up striking game (Fight Night / UFC style: punches, kicks, knees, no 
 gym. Player vs CPU (5 difficulty levels), CPU vs CPU, or two players. Windows exe.
 
 - Repo: https://github.com/jakeOHGEE/Terrible_Fighter (public). The owner commits with GitHub Desktop.
-- Current version: see `updater/BuildInfo.gd` (`VERSION`, v0.2.32 after phase 5 + the punching rework).
+- Current version: see `updater/BuildInfo.gd` (`VERSION`, v0.2.33 after phase 5, the punching rework and the footwork pass).
 - Detailed per-version change log and design notes: `AGENT_NOTES.md` (read this first).
 - Release / update steps: `README.md`.
 
@@ -77,6 +77,11 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   held a punch keeps walking at ~60% speed (backing away half that again), with less hip / shoulder
   turn; standing still is a planted punch with a little more hip. Walking off a planted punch loses
   its bonus. Kicks still plant. No new buttons. Not yet played by the owner. See AGENT_NOTES.
+- Footwork pass (done, v0.2.33, rig only, from the owner's reference fight video): walking no longer
+  stretches into lunges (the back foot drags up sooner, steps land under where the hips are going,
+  hips ride over the feet), knees stay bent, rear foot turned out and up on its ball, hips turn into
+  sideways steps with the shoulders a beat behind. Sim speeds / balance untouched. Not yet seen by
+  the owner. See AGENT_NOTES "Footwork pass".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
