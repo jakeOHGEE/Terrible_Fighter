@@ -13,10 +13,20 @@ set OUT=%ROOT%\build\release
 if exist "%OUT%" rmdir /s /q "%OUT%"
 mkdir "%OUT%"
 "%GODOT%" --headless --path "%ROOT%" --export-pack "Windows Desktop" "%OUT%\game.pck" || goto :fail
-"%GODOT%" --headless --path "%ROOT%" --export-release "Windows Desktop" "%OUT%\StandUpFighter.exe" || goto :fail
+rem The full exe is only for new players (updates only need game.pck). It needs Godot's export
+rem templates; without them, skip it instead of failing the release.
+"%GODOT%" --headless --path "%ROOT%" --export-release "Windows Desktop" "%OUT%\StandUpFighter.exe"
+if errorlevel 1 (
+  echo.
+  echo NOTE: skipped StandUpFighter.exe - Godot's export templates aren't installed.
+  echo       That's fine: updates only need game.pck, latest.json and latest.sig.
+  echo       To build the exe too: Godot editor - Editor - Manage Export Templates - Download and Install.
+  echo.
+  if exist "%OUT%\StandUpFighter.exe" del "%OUT%\StandUpFighter.exe"
+)
 "%GODOT%" --headless --path "%ROOT%" -s res://tools/make_release.gd -- "%OUT%" || goto :fail
 echo.
-echo Done. Upload these 4 files to a new GitHub release:
+echo Done. Upload these files to a new GitHub release:
 dir /b "%OUT%"
 exit /b 0
 :fail
