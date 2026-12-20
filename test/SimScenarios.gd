@@ -12,6 +12,7 @@ const FighterState := preload("res://sim/FighterState.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
 const Scoring := preload("res://sim/Scoring.gd")
+const Reaction := preload("res://sim/Reaction.gd")
 
 
 static func all_tests() -> Array[String]:
@@ -2599,4 +2600,238 @@ static func test_seed_changes_rng_only() -> String:
 	var b: FightSim = FightSim.new(2)
 	if a.state.rng_state == b.state.rng_state:
 		return "different seeds should give different RNG states"
+	return ""
+
+
+# --------------------------------------------------------------------------- reaction states
+
+static func test_reaction_state_follows_the_timers() -> String:
+	var f: FighterState = FighterState.new()
+	var cases: Array = [
+		[{}, Reaction.State.NORMAL],
+		[{"kd_protect": 30}, Reaction.State.RECOVERING],
+		[{"stumble": 5, "kd_protect": 30}, Reaction.State.STUMBLING],
+		[{"hitstun": 5, "stumble": 5}, Reaction.State.STAGGERED],
+		[{"kneel_timer": 50, "hitstun": 5, "kd_protect": 30}, Reaction.State.KNEELING],
+		[{"kd_timer": 50, "kd_kind": 1, "kneel_timer": 50}, Reaction.State.KNEE_DOWN],
+		[{"kd_timer": 50, "kd_kind": 0}, Reaction.State.RAGDOLLED],
+		[{"slip_timer": 50}, Reaction.State.RAGDOLLED],
+		[{"is_ko": 1, "slip_timer": 50}, Reaction.State.KO_DOWN],
+	]
+	for c: Array in cases:
+		var g: FighterState = FighterState.new()
+		for key: String in (c[0] as Dictionary):
+			g.set(key, (c[0] as Dictionary)[key])
+		if Reaction.of(g) != int(c[1]):
+			return "%s should be %s, got %s" % [c[0], Reaction.name_of(int(c[1])), Reaction.name_of(Reaction.of(g))]
+	if Reaction.of(f) != Reaction.State.NORMAL:
+		return "a fresh fighter should be NORMAL"
+	return ""
+
+
+static func test_reaction_priority() -> String:
+	var f: FighterState = FighterState.new()
+	f.hitstun = 10
+	if not Reaction.can_enter(f, Reaction.State.RAGDOLLED):
+		return "a ragdoll must override a stagger"
+	f.slip_timer = 50
+	if Reaction.can_enter(f, Reaction.State.STAGGERED):
+		return "a stagger must not override a ragdoll"
+	f.is_ko = 1
+	if Reaction.can_enter(f, Reaction.State.RAGDOLLED) or Reaction.can_enter(f, Reaction.State.KNEELING):
+		return "nothing overrides a knockout"
+	for st: int in Reaction.State.values():
+		var r: Dictionary = Reaction.RULES[st]
+		for key: String in ["move", "attack", "block", "hittable", "damage"]:
+			if not r.has(key):
+				return "%s has no '%s' rule" % [Reaction.name_of(st), key]
+	return ""
+
+
+static func test_down_fighters_have_no_controls_and_cant_be_hit() -> String:
+	# Down on a knee for a count: no guard, no strikes, and a punch thrown at him doesn't land.
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	d.kd_timer = 100
+	d.kd_kind = 1
+	var ev: Array[Dictionary] = run(sim, 25, {1: FightInput.LEAD}, {1: FightInput.REAR}, 0, FightInput.BLOCK)
+	if Reaction.of(d) != Reaction.State.KNEE_DOWN:
+		return "should still be down on the knee"
+	if d.blocking != 0 or d.move_id != MoveDB.NONE:
+		return "a kneeling fighter can't guard or strike"
+	if not find(ev, "hit").is_empty():
+		return "a kneeling fighter can't be hit"
+	return ""
+
+
+static func test_grace_after_a_sweep() -> String:
+	# Swept, back up: he gets the regaining-footing grace, and a leg kick in it can't sweep him.
+	var sim: FightSim = make_sim(650)
+	var d: FighterState = sim.fighter(1)
+	d.slip_timer = 2
+	var ev: Array[Dictionary] = run(sim, 3, {}, {})
+	if find(ev, "slip_up").is_empty():
+		return "he should be up"
+	if Reaction.of(d) != Reaction.State.RECOVERING or d.kd_protect != Cfg.SLIP_PROTECT_FRAMES - 1:
+		return "getting up from a sweep should start the grace period (%s, %d)" % [Reaction.name_of(Reaction.of(d)), d.kd_protect]
+	# Legs gone, on one leg-ish (moving in): normally a likely sweep. Not during the grace.
+	d.hp_legs = 60
+	d.cap_legs = 60
+	var swept: int = 0
+	for sd: int in 30:
+		var s2: FightSim = make_sim(1300)
+		s2.state.rng_state = SimRng.next(sd * 7919 + 1)
+		var d2: FighterState = s2.fighter(1)
+		d2.hp_legs = 60
+		d2.cap_legs = 60
+		d2.kd_protect = Cfg.SLIP_PROTECT_FRAMES
+		if not find(run(s2, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+			swept += 1
+	if swept != 0:
+		return "no sweeps in the grace period (%d of 30)" % swept
+	# Control: the same kicks without the grace do sweep him (so the check above means something).
+	var control: int = 0
+	for sd3: int in 30:
+		var s3: FightSim = make_sim(1300)
+		s3.state.rng_state = SimRng.next(sd3 * 7919 + 1)
+		s3.fighter(1).hp_legs = 60
+		s3.fighter(1).cap_legs = 60
+		if not find(run(s3, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+			control += 1
+	if control == 0:
+		return "control: the same leg kicks without the grace should sweep him sometimes"
+	return ""
+
+
+# --------------------------------------------------------------------------- reaction phase 2: body-shot kneel
+
+## A body fighter whose body burst is one punch short of the line (one body jab tips it).
+static func _near_body_burst(distance: int) -> FightSim:
+	var sim: FightSim = make_sim(distance)
+	sim.fighter(1).burst_body = Cfg.BURST_FLASH_BODY - 10
+	return sim
+
+
+static func test_body_burst_takes_a_hurt_knee() -> String:
+	var sim: FightSim = _near_body_burst(850)
+	var d: FighterState = sim.fighter(1)
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD | FightInput.MOD_BODY}, {})
+	var kn: Dictionary = find(ev, "kneel")
+	if kn.is_empty():
+		return "a body burst over the line should put him on a knee"
+	if not find(ev, "knockdown").is_empty() or d.knockdowns != 0 or d.round_knockdowns != 0:
+		return "the body-shot knee is not a knockdown (no count)"
+	if Reaction.of(d) != Reaction.State.KNEELING:
+		return "should be KNEELING, is %s" % Reaction.name_of(Reaction.of(d))
+	if int(kn["frames"]) < Cfg.KNEEL_MIN_FRAMES or int(kn["frames"]) > Cfg.KNEEL_MAX_FRAMES:
+		return "kneel length %d outside %d-%d" % [int(kn["frames"]), Cfg.KNEEL_MIN_FRAMES, Cfg.KNEEL_MAX_FRAMES]
+	if sim.state.kd_reset != 0 or d.kd_timer != 0:
+		return "the clock keeps running (no knockdown reset)"
+	# On the knee: no guard, no strikes.
+	run(sim, 5, {}, {1: FightInput.REAR}, 0, FightInput.BLOCK)
+	if d.blocking != 0 or d.move_id != MoveDB.NONE:
+		return "kneeling: no guard and no strikes"
+	# Back up after the kneel, with a moment of regaining footing.
+	var up_frames: int = 0
+	while d.kneel_timer > 0 and up_frames < Cfg.KNEEL_MAX_FRAMES + 5:
+		run(sim, 1, {}, {})
+		up_frames += 1
+	if d.kneel_timer != 0:
+		return "he should stand up after the kneel"
+	if d.kd_protect < Cfg.KNEEL_PROTECT_FRAMES - 1:
+		return "standing up starts a moment of regaining footing (%d)" % d.kd_protect
+	if Reaction.is_down(d):
+		return "standing again: controls back"
+	return ""
+
+
+static func test_kneel_length_varies() -> String:
+	var lengths: Dictionary = {}
+	for sd: int in 12:
+		var sim: FightSim = _near_body_burst(850)
+		sim.state.rng_state = SimRng.next(sd * 104729 + 3)
+		var kn: Dictionary = find(run(sim, 20, {1: FightInput.LEAD | FightInput.MOD_BODY}, {}), "kneel")
+		if kn.is_empty():
+			return "seed %d: no kneel" % sd
+		lengths[int(kn["frames"])] = true
+	if lengths.size() < 4:
+		return "the kneel should vary between 1.5 and 2.5 s (got %s)" % [lengths.keys()]
+	return ""
+
+
+static func test_kneeling_fighter_can_be_hit_light_shots_keep_him_there() -> String:
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	d.kneel_timer = 120
+	var hp: int = d.hp_head
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {})
+	var h: Dictionary = find(ev, "hit")
+	if h.is_empty():
+		return "a kneeling fighter can be hit"
+	if int(h["damage"]) >= Cfg.KNEEL_DROP_DAMAGE:
+		return "test needs a light shot (jab did %d)" % int(h["damage"])
+	if d.hp_head >= hp:
+		return "the jab should do damage"
+	if Reaction.of(d) != Reaction.State.KNEELING or not find(ev, "knockdown").is_empty():
+		return "a light shot leaves him on the knee (%s)" % Reaction.name_of(Reaction.of(d))
+	return ""
+
+
+static func test_hard_shot_on_the_knee_drops_him() -> String:
+	var sim: FightSim = make_sim(900)
+	var d: FighterState = sim.fighter(1)
+	d.kneel_timer = 120
+	var ev: Array[Dictionary] = run(sim, 25, {1: FightInput.REAR}, {})
+	var h: Dictionary = find(ev, "hit")
+	if h.is_empty() or int(h["damage"]) < Cfg.KNEEL_DROP_DAMAGE:
+		return "test needs a hard shot (cross did %s)" % [h.get("damage", "no hit")]
+	var kd: Dictionary = find(ev, "knockdown")
+	if kd.is_empty() or int(kd["kind"]) != 0:
+		return "a hard shot on the knee should drop him for a full count"
+	if d.knockdowns != 1 or d.kneel_timer != 0 or Reaction.of(d) != Reaction.State.RAGDOLLED:
+		return "counted knockdown, kneel over (%d, %d, %s)" % [d.knockdowns, d.kneel_timer, Reaction.name_of(Reaction.of(d))]
+	return ""
+
+
+static func test_no_sweep_on_the_knee() -> String:
+	# A leg kick on a kneeling fighter doesn't "sweep" him: his legs are already gone.
+	for sd: int in 15:
+		var sim: FightSim = make_sim(1250)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 11)
+		var d: FighterState = sim.fighter(1)
+		d.kneel_timer = 140
+		d.hp_legs = 60
+		d.cap_legs = 60
+		var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {})
+		if not find(ev, "slipped_down").is_empty():
+			return "seed %d: swept while kneeling" % sd
+	return ""
+
+
+static func test_head_burst_is_still_a_counted_knee() -> String:
+	# The flash knockdown (head) keeps its count; only the body-shot knee changed.
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	d.burst_head = Cfg.BURST_FLASH_HEAD - 20
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.REAR}, {})
+	if find(ev, "knockdown").is_empty() or d.knockdowns != 1 or Reaction.of(d) != Reaction.State.KNEE_DOWN:
+		return "a head burst is a counted knee knockdown (%s)" % Reaction.name_of(Reaction.of(d))
+	if not find(ev, "kneel").is_empty():
+		return "a head burst isn't the body-shot kneel"
+	return ""
+
+
+static func test_kneel_is_saved_in_the_state() -> String:
+	# Rollback / replays: the kneel is part of the copied, checksummed state.
+	var a: FightSim = make_sim(850)
+	a.fighter(1).kneel_timer = 77
+	var b: FighterState = FighterState.new()
+	b.copy_from(a.fighter(1))
+	if b.kneel_timer != 77:
+		return "copy_from must copy kneel_timer"
+	var c: FighterState = FighterState.new()
+	c.copy_from(a.fighter(1))
+	c.kneel_timer = 76
+	if c.to_ints() == b.to_ints():
+		return "to_ints must include kneel_timer"
 	return ""
