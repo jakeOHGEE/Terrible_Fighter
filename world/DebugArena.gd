@@ -562,6 +562,8 @@ func _on_event(e: Dictionary) -> void:
 			_kick_camera(int(e["fighter"]), 1.0)
 		"ko":
 			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
+			# A delayed KO stays on his feet a moment: hold the summary back until he's down.
+			_summary_delay = float(e.get("delayed", 0)) / 60.0
 			_kick_camera(int(e["fighter"]), 2.2)
 			_drop(int(e["fighter"]))
 		"round_end":
@@ -1573,6 +1575,9 @@ func _state_text(f: FighterState) -> String:
 
 ## Post-fight screen with the result, stats and the judges' cards (shown a moment after the end
 ## so the finish itself can be seen).
+var _summary_delay: float = 0.0 # extra wait before the fight summary (a delayed KO still on his feet)
+
+
 func _show_summary() -> void:
 	if _summary != null:
 		_summary.queue_free()
@@ -1583,7 +1588,8 @@ func _show_summary() -> void:
 	_hud_layer.add_child(p)
 	_summary = p
 	var tw: Tween = create_tween()
-	tw.tween_property(p, "modulate:a", 1.0, 0.4).set_delay(1.6)
+	tw.tween_property(p, "modulate:a", 1.0, 0.4).set_delay(1.6 + _summary_delay)
+	_summary_delay = 0.0
 
 
 func _message(text: String, col: Color, frames: int = MESSAGE_FRAMES) -> void:

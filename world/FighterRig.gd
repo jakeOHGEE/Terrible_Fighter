@@ -264,6 +264,7 @@ var _stumble_wobble_hz: float = 2.0
 var _stand_h: float = 0.0          # pelvis height when he was hit
 var _fall_dir: Vector3 = Vector3.ZERO # horizontal direction the hit drove him
 var _stumble_from: Vector3 = Vector3.ZERO # where the stumble started (pelvis, world)
+var _ko_long: bool = false          # delayed KO (phase 3): out on his feet for the sim's ko_stumble
 var _rag_rest: Dictionary = {}      # [parent, child] -> child's rotation the muscles pull toward
 # His normal standing guard (joint rotations + pelvis height), kept up to date while he stands
 # normally. A knockdown's stumble fights to get back to this, not to the crouched hit reaction
@@ -1992,17 +1993,24 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 	_stumble_rng.seed = hash([index, _stumble_count, damage, zone])
 	var swept_down: bool = sim_state != null and sim_state.slip_timer > 0 and sim_state.kd_timer == 0
 	var out_cold: bool = sim_state != null and sim_state.is_ko == 1
+	_ko_long = false
 	if swept_down or zone == MoveDB.ZONE_LEGS or not stumble_knockdowns or from_knee:
 		_stumble_dur = 0.0 # (already on a knee: nothing left to fight for, he just goes)
+	elif out_cold and sim_state.ko_stumble > 0:
+		# Delayed KO: out on his feet for as long as the sim says, then he falls.
+		_ko_long = true
+		_stumble_dur = float(sim_state.ko_stumble) / 60.0
 	elif out_cold:
 		_stumble_dur = _stumble_rng.randf_range(STUMBLE_KO_MIN, STUMBLE_KO_MAX)
 	else:
 		var hard: float = clampf((power - 0.8) / 1.2, 0.0, 1.0)
 		_stumble_dur = lerpf(STUMBLE_KD_MAX, STUMBLE_KD_MIN, hard) * _stumble_rng.randf_range(0.85, 1.1)
-	if reduced_motion:
+	if reduced_motion and not _ko_long: # (the delayed KO is timed by the sim)
 		_stumble_dur *= 0.6
 	_stumble_phase = _stumble_rng.randf_range(0.0, TAU)
 	_stumble_wobble_hz = _stumble_rng.randf_range(1.6, 2.6)
+	if _ko_long:
+		_stumble_wobble_hz = _stumble_rng.randf_range(KO_SWAY_HZ_MIN, KO_SWAY_HZ_MAX)
 	_stand_h = maxf((_rag_bodies["pelvis"] as RigidBody3D).global_position.y, _stand_pose_h)
 	_fall_dir = away
 	_stumble_from = (_rag_bodies["pelvis"] as RigidBody3D).global_position
@@ -2013,6 +2021,8 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 		_plant[side_p] = _foot_point(side_p)
 	stumble_debug = {"steps": 0, "dur": _stumble_dur}
 	var share: float = STUMBLE_IMPULSE_SHARE if _stumble_dur > 0.0 else 1.0
+	if _ko_long:
+		share = KO_IMPULSE_SHARE
 	for part: String in _rag_bodies:
 		var rb: RigidBody3D = _rag_bodies[part]
 		var carried: Vector3 = _velocity * 0.8
@@ -2022,7 +2032,9 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 			carried = (_part_vel[part] as Vector3).limit_length(RAG_CARRY_MAX)
 		if _stumble_dur > 0.0:
 			carried.y = maxf(carried.y, -0.2) # the flinch's dip isn't a fall: he's still on his legs
-		rb.linear_velocity = carried + away * (0.35 if _stumble_dur > 0.0 else 0.6)
+		if _ko_long:
+			carried *= 0.5 # out on his feet: the shot rocks him, it doesn't launch him
+		rb.linear_velocity = carried + away * (0.35 if _stumble_dur > 0.0 else 0.6) * (0.5 if _ko_long else 1.0)
 	var struck: String = ["head", "chest", "lead_shin"][clampi(zone, 0, 2)]
 	var impulse: Vector3 = (away * 9.0 + Vector3.UP * 1.5) * power * share
 	if zone == MoveDB.ZONE_LEGS:
@@ -2071,6 +2083,19 @@ const STUMBLE_SUPPORT_K: float = 1600.0   # legs holding the pelvis up (N per m,
 const STUMBLE_SUPPORT_C: float = 260.0
 const STUMBLE_SUPPORT_WEIGHT: float = 0.8 # share of his weight the legs carry while he fights for balance
 const STUMBLE_SAG: float = 0.28           # ...at a height that sags this much as the knees go
+# Delayed KO, out on his feet (reaction phase 3; how long comes from the sim's ko_stumble).
+const KO_HOLD_UNTIL: float = 0.6          # share of it his legs still mostly hold...
+const KO_LEGS_GO: float = 0.72            # ...his knees go from here
+const KO_ARMS: float = 0.12               # hands hang (arm tone)
+const KO_SWAY: float = 1.9                # sway x the knockdown's, and slower:
+const KO_SWAY_HZ_MIN: float = 0.7
+const KO_SWAY_HZ_MAX: float = 1.2
+const KO_STEP_GAP: float = 0.3            # s between lurching steps
+const KO_MAX_TRAVEL: float = 1.0
+const KO_BRAKE: float = 4.0              # 1/s: how hard his legs brake his hips and chest while they hold
+const KO_STEP_LEN: float = 0.1            # short shuffles that put a foot back under him
+const KO_IMPULSE_SHARE: float = 0.15      # the KO shot's shove while he's still on his feet (he takes it, then sways)
+const KO_SUPPORT_WEIGHT: float = 0.85     # his legs carry this much of him while they hold (up to standing height)
 const STUMBLE_STEP_TIME: float = 0.28     # one catch step
 const STUMBLE_STEP_LEN: float = 0.26
 const STUMBLE_STEP_LIFT: float = 0.09
@@ -2324,9 +2349,22 @@ func _drive_stumble(delta: float) -> void:
 	var wob: float = sin(_rag_time * TAU * _stumble_wobble_hz + _stumble_phase)
 	var s: float = (1.0 - smoothstep(0.15, 1.0, u)) * (1.0 - 0.25 * u * (0.5 + 0.5 * wob))
 	var legs: float = 1.0 - 0.75 * smoothstep(0.5, 0.95, u)   # the knees give way late
+	var arms: float = 0.7
+	var sway: float = STUMBLE_WOBBLE
+	var topple_from: Vector2 = Vector2(0.45, 0.85)
+	if _ko_long:
+		# Out on his feet: legs mostly hold, hands hanging, a slow drunken sway with dips where the
+		# knees nearly go; then they do, and he topples.
+		s = (1.0 - smoothstep(KO_HOLD_UNTIL, 1.0, u)) * (1.0 - 0.3 * (0.5 + 0.5 * wob) * (0.4 + 0.6 * u))
+		legs = 1.0 - 0.8 * smoothstep(KO_LEGS_GO, 0.97, u)
+		arms = KO_ARMS
+		sway = STUMBLE_WOBBLE * KO_SWAY
+		topple_from = Vector2(KO_LEGS_GO, 0.95)
 	var up_s: float = s * s                                   # upright goes first
+	if _ko_long:
+		up_s = s * smoothstep(1.0, KO_LEGS_GO, u) # stays up until his legs go
 	stumble_debug["strength"] = s
-	_drive_posture(s, legs)
+	_drive_posture(s, legs, 1.0, arms)
 
 	var pelvis: RigidBody3D = _rag_bodies["pelvis"]
 	var chest: RigidBody3D = _rag_bodies["chest"]
@@ -2337,9 +2375,9 @@ func _drive_stumble(delta: float) -> void:
 		var tilt: Vector3 = up_b.cross(Vector3.UP)   # axis that rights it, length = sin(angle)
 		var w_perp: Vector3 = rb.angular_velocity - Vector3.UP * rb.angular_velocity.dot(Vector3.UP)
 		var tq: Vector3 = (tilt * STUMBLE_UPRIGHT_P - w_perp * STUMBLE_UPRIGHT_D) * rb.mass * up_s
-		tq += _fall_dir * (STUMBLE_WOBBLE * wob * s * rb.mass) # roll about the fall line: sways
+		tq += _fall_dir * (sway * wob * s * rb.mass) # roll about the fall line: sways
 		# Losing it: tips toward the fall instead of sinking straight down onto his backside.
-		tq += Vector3.UP.cross(_fall_dir) * (STUMBLE_TOPPLE * rb.mass * smoothstep(0.45, 0.85, u))
+		tq += Vector3.UP.cross(_fall_dir) * (STUMBLE_TOPPLE * rb.mass * smoothstep(topple_from.x, topple_from.y, u))
 		rb.apply_torque(tq.limit_length(STUMBLE_TORQUE_PER_KG * rb.mass))
 	# Legs holding the hips up, only while he's still roughly upright and a foot is under him.
 	var total: float = 0.0
@@ -2355,10 +2393,21 @@ func _drive_stumble(delta: float) -> void:
 	var h_t: float = _stand_h - STUMBLE_SAG * smoothstep(0.35, 1.0, u)
 	# Most of his weight is carried (the legs are still under him), plus a spring to his standing
 	# height; never more than 1.15x his weight (he can't float), and only with a foot under him.
-	var lift: float = total * 9.8 * STUMBLE_SUPPORT_WEIGHT \
+	# (The leg muscles push too, so the carried share fades out at standing height: without that the
+	# two add up and he floats onto his toes and slides.)
+	var carry: float = STUMBLE_SUPPORT_WEIGHT
+	if _ko_long: # (the long stand: the short knockdown stumble is over before it matters)
+		carry = KO_SUPPORT_WEIGHT * clampf(1.0 - (pelvis.global_position.y - h_t) / 0.04, 0.0, 1.0)
+	var lift: float = total * 9.8 * carry \
 		+ STUMBLE_SUPPORT_K * (h_t - pelvis.global_position.y) - STUMBLE_SUPPORT_C * pelvis.linear_velocity.y
 	lift = clampf(lift, 0.0, total * 9.8 * 1.15) * s * upright * under
 	pelvis.apply_central_force(Vector3.UP * lift)
+	if _ko_long:
+		# Out on his feet his legs brake him: the shot rocks him, it doesn't slide him across the cage.
+		for part_b: String in ["pelvis", "chest"]:
+			var rbb: RigidBody3D = _rag_bodies[part_b]
+			var hv: Vector3 = Vector3(rbb.linear_velocity.x, 0.0, rbb.linear_velocity.z)
+			rbb.apply_central_force(-hv * KO_BRAKE * rbb.mass * s * under)
 
 	# Catch steps: the foot that's furthest behind where he's falling steps under him.
 	var com: Vector3 = (pelvis.global_position * pelvis.mass + chest.global_position * chest.mass) / (pelvis.mass + chest.mass)
@@ -2367,7 +2416,8 @@ func _drive_stumble(delta: float) -> void:
 	var dir: Vector3 = fall * 0.6 + lean * 4.0 + _fall_dir * 0.3
 	dir = dir.normalized() if dir.length() > 0.05 else _fall_dir
 	var travelled: float = Vector2(pelvis.global_position.x - _stumble_from.x, pelvis.global_position.z - _stumble_from.z).length()
-	if _step.is_empty() and _rag_time >= _step_next and s > 0.25 and travelled < STUMBLE_MAX_TRAVEL:
+	var max_travel: float = KO_MAX_TRAVEL if _ko_long else STUMBLE_MAX_TRAVEL
+	if _step.is_empty() and _rag_time >= _step_next and s > 0.25 and travelled < max_travel:
 		var best: String = "lead"
 		var best_d: float = INF
 		for leg: String in ["lead", "rear"]:
@@ -2377,7 +2427,7 @@ func _drive_stumble(delta: float) -> void:
 				best = leg
 		var hip_side: float = -0.11 if best == "lead" else 0.11
 		var hip_off: Vector3 = (global_transform.basis.x * hip_side)
-		var to: Vector3 = Vector3(com.x, 0.05, com.z) + dir * STUMBLE_STEP_LEN * _stumble_rng.randf_range(0.8, 1.25) + hip_off
+		var to: Vector3 = Vector3(com.x, 0.05, com.z) + dir * (KO_STEP_LEN if _ko_long else STUMBLE_STEP_LEN) * _stumble_rng.randf_range(0.8, 1.25) + hip_off
 		_step = {"leg": best, "from": _foot_point(best), "to": to, "t": 0.0}
 		stumble_debug["steps"] = int(stumble_debug.get("steps", 0)) + 1
 	for leg: String in ["lead", "rear"]:
@@ -2392,7 +2442,7 @@ func _drive_stumble(delta: float) -> void:
 			if ph >= 1.0:
 				_plant[leg] = _step["to"]
 				_step = {}
-				_step_next = _rag_time + 0.02
+				_step_next = _rag_time + (KO_STEP_GAP if _ko_long else 0.02)
 		else:
 			want = _plant.get(leg, fp)   # stance foot holds its spot (it's the one taking the weight)
 			k *= 0.5

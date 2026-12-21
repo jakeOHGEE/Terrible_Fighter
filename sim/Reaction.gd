@@ -13,7 +13,7 @@
 ##
 ## States, strongest first (only one at a time):
 ##   KO_DOWN       knocked out, the fight is over (is_ko)
-##   KO_STUMBLING  knocked out but still on his feet for a moment (phase 3; not used yet)
+##   KO_STUMBLING  knocked out but still on his feet for a moment (ko_stumble; the KO already counts)
 ##   RAGDOLLED     a full knockdown (kd_kind 0) or swept off his feet (slip_timer)
 ##   KNEE_DOWN     a counted knockdown on one knee (kd_kind 1: flash knockdown); can't be hit
 ##   KNEELING      hurt by body shots: clutching the body on one knee (kneel_timer). Not a
@@ -59,7 +59,7 @@ const RULES: Dictionary = {
 ## The fighter's reaction state right now (f: FighterState). Strongest state wins.
 static func of(f: Object) -> int:
 	if f.is_ko == 1:
-		return State.KO_DOWN
+		return State.KO_STUMBLING if f.ko_stumble > 0 else State.KO_DOWN
 	if f.slip_timer > 0 or (f.kd_timer > 0 and f.kd_kind == 0):
 		return State.RAGDOLLED
 	if f.kd_timer > 0:
