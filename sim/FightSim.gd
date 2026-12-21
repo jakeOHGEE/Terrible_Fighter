@@ -33,6 +33,7 @@ func fighter(i: int) -> FighterState:
 func step(p1_input: int, p2_input: int) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 	if state.winner != -1:
+		_phase_ko_stumble(events) # the result is final; only a delayed KO's fall plays out
 		return events
 	state.frame += 1
 
@@ -863,6 +864,12 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	# Knockdowns and finishes
 	var out_of_health: bool = d.hp_head <= 0 or d.hp_body <= 0
 	if out_of_health and zone == MoveDB.ZONE_HEAD and mult > 1000:
+		# Now and then he's out on his feet for a moment before he falls (never from a knee).
+		var standing: bool = Reaction.of(d) < Reaction.State.KNEELING
+		if standing and state.roll_permille() < Cfg.KO_STUMBLE_CHANCE_PERMILLE:
+			d.ko_stumble = Cfg.KO_STUMBLE_MIN_FRAMES \
+				+ (Cfg.KO_STUMBLE_MAX_FRAMES - Cfg.KO_STUMBLE_MIN_FRAMES) * state.roll_permille() / 1000
+		d.kneel_timer = 0
 		_finish(d_idx, FightState.RESULT_KO, events)
 		return
 	var flash: bool = false
@@ -1049,6 +1056,17 @@ func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 
 	events.append({"type": "clock_stopped", "fighter": d_idx})
 
 
+## After a knockout: a delayed KO's time on his feet counts down, then he falls (the result was
+## final the moment the shot landed; nothing else moves).
+func _phase_ko_stumble(events: Array[Dictionary]) -> void:
+	for i: int in 2:
+		var f: FighterState = fighter(i)
+		if f.ko_stumble > 0:
+			f.ko_stumble -= 1
+			if f.ko_stumble == 0:
+				events.append({"type": "ko_fall", "fighter": i})
+
+
 func _finish(loser: int, result: int, events: Array[Dictionary]) -> void:
 	_add_hitstop(Cfg.HITSTOP_KNOCKDOWN)
 	_score_round(events) # the stoppage round goes on the cards too (for the summary)
@@ -1058,7 +1076,8 @@ func _finish(loser: int, result: int, events: Array[Dictionary]) -> void:
 	d.blocking = 0
 	# Winner is decided after both hits are applied (see _check_finish_simultaneous).
 	state.result = result
-	events.append({"type": "ko" if result == FightState.RESULT_KO else "tko", "fighter": loser})
+	events.append({"type": "ko" if result == FightState.RESULT_KO else "tko", "fighter": loser,
+		"delayed": d.ko_stumble}) # frames he stays on his feet first (0 = drops at once)
 
 
 func _check_finish_simultaneous(events: Array[Dictionary]) -> void:
@@ -1323,6 +1342,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 		fighter(ci).caught_leg = 0
 		fighter(ci).slip_timer = 0
 		fighter(ci).kneel_timer = 0
+		fighter(ci).ko_stumble = 0
 		fighter(ci).stumble = 0
 	events.append({"type": "round_end", "round": state.round})
 	_score_round(events)

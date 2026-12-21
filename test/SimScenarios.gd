@@ -2835,3 +2835,89 @@ static func test_kneel_is_saved_in_the_state() -> String:
 	if c.to_ints() == b.to_ints():
 		return "to_ints must include kneel_timer"
 	return ""
+
+
+# --------------------------------------------------------------------------- reaction phase 3: delayed KO
+
+## The counter KO from test_counter_on_empty_head_is_ko, with RNG seed `sd`.
+static func _counter_ko(sd: int) -> Array:
+	var sim: FightSim = make_sim(850)
+	sim.state.rng_state = SimRng.next(sd * 7919 + 5)
+	sim.fighter(1).hp_head = 30
+	var ev: Array[Dictionary] = run(sim, 20, {1: FightInput.LEAD}, {1: FightInput.KICK_REAR})
+	return [sim, ev]
+
+
+static func test_delayed_ko_is_rare_and_counts_at_once() -> String:
+	var delayed: int = 0
+	var kos: int = 0
+	for sd: int in 200:
+		var r: Array = _counter_ko(sd)
+		var sim: FightSim = r[0]
+		var ko: Dictionary = find(r[1], "ko")
+		if ko.is_empty():
+			continue
+		kos += 1
+		var d: FighterState = sim.fighter(1)
+		if sim.state.winner != 0 or sim.state.result != FightState.RESULT_KO or d.is_ko != 1:
+			return "seed %d: the KO must count the moment it lands" % sd
+		var on_feet: int = int(ko["delayed"]) # (the countdown has run a few frames since)
+		if on_feet > 0:
+			delayed += 1
+			if on_feet < Cfg.KO_STUMBLE_MIN_FRAMES or on_feet > Cfg.KO_STUMBLE_MAX_FRAMES:
+				return "seed %d: on his feet %d frames, outside %d-%d" % [sd, on_feet, Cfg.KO_STUMBLE_MIN_FRAMES, Cfg.KO_STUMBLE_MAX_FRAMES]
+			if d.ko_stumble <= 0 or d.ko_stumble >= on_feet:
+				return "seed %d: his time on his feet should be counting down (%d of %d)" % [sd, d.ko_stumble, on_feet]
+			if Reaction.of(d) != Reaction.State.KO_STUMBLING:
+				return "seed %d: should be KO_STUMBLING" % sd
+		elif Reaction.of(d) != Reaction.State.KO_DOWN:
+			return "seed %d: a plain KO is KO_DOWN at once" % sd
+	if kos < 190:
+		return "the counter should KO (%d of 200)" % kos
+	# 12.5%: expect ~25 of 200; allow plenty of room for the RNG.
+	if delayed < 10 or delayed > 45:
+		return "delayed KOs should be rare, about 1 in 8 (%d of %d)" % [delayed, kos]
+	return ""
+
+
+static func test_delayed_ko_falls_and_nothing_else_moves() -> String:
+	for sd: int in 200:
+		var r: Array = _counter_ko(sd)
+		var sim: FightSim = r[0]
+		var d: FighterState = sim.fighter(1)
+		if d.ko_stumble == 0:
+			continue
+		var frame: int = sim.state.frame
+		var hp: Array[int] = [sim.fighter(0).hp_head, d.hp_head, d.hp_body]
+		var t: int = d.ko_stumble
+		var ev: Array[Dictionary] = run(sim, t + 10, {1: FightInput.REAR}, {1: FightInput.REAR})
+		if find(ev, "ko_fall").is_empty() or d.ko_stumble != 0:
+			return "he should fall when his time on his feet runs out"
+		if Reaction.of(d) != Reaction.State.KO_DOWN:
+			return "then KO_DOWN"
+		if not find(ev, "hit").is_empty() or [sim.fighter(0).hp_head, d.hp_head, d.hp_body] != hp:
+			return "nothing else happens after the KO (no hits while he stands there)"
+		if sim.state.frame != frame or sim.state.winner != 0:
+			return "the fight stays over (frame %d -> %d)" % [frame, sim.state.frame]
+		return ""
+	return "no delayed KO in 200 seeds"
+
+
+static func test_ko_stumble_is_saved_in_the_state() -> String:
+	var a: FighterState = FighterState.new()
+	a.ko_stumble = 99
+	var b: FighterState = FighterState.new()
+	b.copy_from(a)
+	if b.ko_stumble != 99:
+		return "copy_from must copy ko_stumble"
+	b.ko_stumble = 98
+	var c: FighterState = FighterState.new()
+	c.copy_from(a)
+	if c.to_ints() == b.to_ints():
+		return "to_ints must include ko_stumble"
+	var f: FighterState = FighterState.new()
+	f.is_ko = 1
+	f.ko_stumble = 5
+	if Reaction.of(f) != Reaction.State.KO_STUMBLING or Reaction.is_hittable(f):
+		return "KO_STUMBLING: out (can't be hit)"
+	return ""

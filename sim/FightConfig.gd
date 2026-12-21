@@ -320,7 +320,13 @@ const REACTION_DAMAGE_KNEELING_PERMILLE: int = 1000 # hurt on a knee: wide open 
 const KNEEL_MIN_FRAMES: int = 90        # 1.5 s ...
 const KNEEL_MAX_FRAMES: int = 150       # ... to 2.5 s on the knee (rolled per kneel)
 const KNEEL_DROP_DAMAGE: int = 80       # a clean hit doing this much (after modifiers) while he's on the knee drops him
-const KNEEL_PROTECT_FRAMES: int = 45    # regaining footing after standing up (no instant second kneel)
+const KNEEL_PROTECT_FRAMES: int = 45
+# Delayed KO (reaction phase 3): now and then a knockout leaves him out on his feet for a moment
+# before he falls. He is KO'd the moment the shot lands (the result is final at once); this is
+# only how long he stays up. Rolled with the sim RNG, so replays match. Not from a knee.
+const KO_STUMBLE_CHANCE_PERMILLE: int = 125 # 12.5% of knockouts
+const KO_STUMBLE_MIN_FRAMES: int = 90       # 1.5 s ...
+const KO_STUMBLE_MAX_FRAMES: int = 180      # ... to 3 s on his feet    # regaining footing after standing up (no instant second kneel)
 const TKO_KNOCKDOWNS_PER_ROUND: int = 3 # third knockdown in the same round ends the fight
 const FLASH_KD_HEAD_PERMILLE: int = 300 # counters can flash-drop below 30% head health
 const FLASH_KD_CHANCE_PERMILLE: int = 250
