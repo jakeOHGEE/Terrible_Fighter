@@ -11,6 +11,7 @@ const FightState := preload("res://sim/FightState.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
+const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 
@@ -1679,6 +1680,136 @@ static func test_ai_level_numbers_only_get_better() -> String:
 				else int(b[key]) < int(a[key])
 			if worse:
 				return "%s is easier than %s on '%s'" % [DummyAI.LEVEL_NAMES[lv], DummyAI.LEVEL_NAMES[lv - 1], key]
+	return ""
+
+
+# --------------------------------------------------------------------------- AI stamina awareness
+
+## Two lines: starts saving energy around 30%, stops around 60%, and holds its mode in between.
+static func test_ai_saves_energy_between_two_lines() -> String:
+	var low: int = DummyAI.CONSERVE_BELOW_PM
+	var high: int = DummyAI.CONSERVE_UNTIL_PM
+	var j: int = DummyAI.CONSERVE_JITTER_PM
+	if low + j >= high - j:
+		return "the two lines must not overlap"
+	var ons: Dictionary = {}
+	for s: int in range(1, 21):
+		var sim: FightSim = FightSim.new(s)
+		var ai: DummyAI = DummyAI.new(s)
+		var f: FighterState = sim.fighter(1)
+		var on_at: int = -1
+		for cycle: int in 2: # the lines are re-rolled each switch
+			for pm: int in range(1000, 0, -10):
+				f.stamina = f.max_stamina * pm / 1000
+				ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+				if ai.is_conserving():
+					on_at = pm
+					break
+			if on_at < low - j - 10 or on_at > low + j:
+				return "seed %d: started saving energy at %d per mille" % [s, on_at]
+			var off_at: int = -1
+			for pm: int in range(on_at, 1001, 10):
+				f.stamina = f.max_stamina * pm / 1000
+				ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+				if not ai.is_conserving():
+					off_at = pm
+					break
+			if off_at < high - j or off_at > high + j + 10:
+				return "seed %d: stopped saving energy at %d per mille" % [s, off_at]
+			ons[on_at] = true
+	if ons.size() < 4:
+		return "the switching point should vary (%d different)" % ons.size()
+	return ""
+
+
+## Real fights, every level: it never starts a strike it can't pay for, so it never gasses itself.
+static func test_ai_never_throws_what_it_cant_afford() -> String:
+	for lv: int in DummyAI.LEVELS.size():
+		for s: int in 4:
+			var sim: FightSim = FightSim.new(300 + s)
+			var ais: Array[DummyAI] = [DummyAI.new(s + 1), DummyAI.new(s + 50)]
+			ais[0].level = lv
+			ais[1].level = lv
+			for i: int in 2: # start worn down, so it comes up often
+				sim.fighter(i).max_stamina = 6000
+				sim.fighter(i).stamina = 2500
+			for k: int in 3600:
+				var before: Array[int] = [sim.fighter(0).stamina, sim.fighter(1).stamina]
+				for e: Dictionary in sim.step(ais[0].think(sim.state, 0, DummyAI.MODE_SPAR),
+						ais[1].think(sim.state, 1, DummyAI.MODE_SPAR)):
+					if e["type"] == "gassed":
+						return "level %d seed %d: gassed itself out" % [lv, s]
+					if e["type"] == "strike_start" and before[int(e["fighter"])] \
+							< int(MoveDB.get_move(int(e["move"]))["stamina_cost"]):
+						return "level %d seed %d: threw a strike it couldn't pay for" % [lv, s]
+				if sim.state.winner != -1:
+					break
+	return ""
+
+
+## Held at one stamina level against a player who stands there, summed over 6 seeds.
+static func _ai_at_stamina(pm: int, p1_pm: int, level: int, frames: int) -> Dictionary:
+	var r: Dictionary = {"strikes": 0, "cost": 0, "dist": 0, "frames": 0, "noticed": 0, "strafe": 0}
+	for s: int in 6:
+		var sim: FightSim = FightSim.new(60 + s)
+		var ai: DummyAI = DummyAI.new(60 + s)
+		ai.level = level
+		for k: int in frames:
+			for i: int in 2:
+				var f: FighterState = sim.fighter(i)
+				f.stamina = f.max_stamina * (pm if i == 1 else p1_pm) / 1000
+				f.hp_head = f.cap_head # keep the fight even: only stamina differs
+				f.hp_body = f.cap_body
+				f.hp_legs = f.cap_legs
+			var b: int = ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+			for e: Dictionary in sim.step(0, b):
+				if e["type"] == "strike_start" and int(e["fighter"]) == 1:
+					r["strikes"] = int(r["strikes"]) + 1
+					r["cost"] = int(r["cost"]) + int(MoveDB.get_move(int(e["move"]))["stamina_cost"])
+			if b & (FightInput.MOVE_LEFT | FightInput.MOVE_RIGHT):
+				r["strafe"] = int(r["strafe"]) + 1
+			if bool(ai.get("_opp_tired")):
+				r["noticed"] = int(r["noticed"]) + 1
+			r["dist"] = int(r["dist"]) + CombatMath.isqrt(CombatMath.dist_sq(sim.fighter(0).pos_x,
+				sim.fighter(0).pos_y, sim.fighter(1).pos_x, sim.fighter(1).pos_y))
+			r["frames"] = int(r["frames"]) + 1
+			if sim.state.winner != -1:
+				break
+	return r
+
+
+static func test_tired_ai_backs_off_and_throws_cheap() -> String:
+	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200)
+	var tired: Dictionary = _ai_at_stamina(220, 900, DummyAI.LEVEL_RANKED, 1200)
+	if int(tired["strikes"]) == 0:
+		return "a tired AI should still throw now and then"
+	if int(tired["strikes"]) * 10 > int(fresh["strikes"]) * 7:
+		return "a tired AI should throw a lot less (%d vs %d)" % [tired["strikes"], fresh["strikes"]]
+	var ct: int = int(tired["cost"]) / int(tired["strikes"])
+	var cf: int = int(fresh["cost"]) / int(fresh["strikes"])
+	if ct >= cf:
+		return "a tired AI should throw cheaper strikes (%d vs %d)" % [ct, cf]
+	if int(tired["dist"]) / int(tired["frames"]) < int(fresh["dist"]) / int(fresh["frames"]) + 150:
+		return "a tired AI should keep its distance (%d vs %d mm)" % [
+			int(tired["dist"]) / int(tired["frames"]), int(fresh["dist"]) / int(fresh["frames"])]
+	if int(tired["strafe"]) * 4 < int(tired["frames"]):
+		return "a tired AI should circle"
+	return ""
+
+
+static func test_ai_presses_a_tired_player() -> String:
+	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200)
+	var tired: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_RANKED, 1200)
+	if int(fresh["noticed"]) > 0:
+		return "it should not think a fresh player is tired"
+	if int(tired["strikes"]) <= int(fresh["strikes"]):
+		return "it should throw more at a tired player (%d vs %d)" % [tired["strikes"], fresh["strikes"]]
+	var am: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_AMATEUR, 300)
+	var ch: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_CHAMPION, 300)
+	if int(ch["noticed"]) <= int(am["noticed"]):
+		return "a Champion should notice sooner than an Amateur (%d vs %d)" % [ch["noticed"], am["noticed"]]
+	if int(_ai_at_stamina(220, 200, DummyAI.LEVEL_CHAMPION, 300)["noticed"]) > 0:
+		return "it should not go after a tired player while it is saving energy itself"
 	return ""
 
 
