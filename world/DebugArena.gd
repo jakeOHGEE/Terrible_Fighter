@@ -614,9 +614,15 @@ func _on_event(e: Dictionary) -> void:
 			if int(e["fighter"]) == 0:
 				_message("FEINT", Color(0.8, 0.8, 0.85), 20)
 		"stumble":
-			_message("STUMBLES", Color(0.9, 0.75, 0.5), 25)
+			if bool(e.get("sweep", false)):
+				_message("LEG SWEPT  -  LOSES HIS FOOTING", Color(1, 0.8, 0.4), 50)
+			else:
+				_message("STUMBLES", Color(0.9, 0.75, 0.5), 25)
+		"swept":
+			_rigs[int(e["fighter"])].on_swept(int(e["outcome"]))
+			_kick_camera(int(e["fighter"]), 0.6)
 		"slipped_down":
-			_message("SWEPT OFF HIS FEET\nSlip - not a knockdown", Color(1, 0.8, 0.4), 75)
+			_message("SWEPT OFF HIS FEET\nSweep - not a knockdown", Color(1, 0.8, 0.4), 75)
 			_drop(int(e["fighter"]))
 		"fight_resumed":
 			if sim.state.winner == -1:
@@ -689,9 +695,12 @@ func _on_event(e: Dictionary) -> void:
 			if not knee:
 				_drop(int(e["fighter"]))
 		"kneel":
-			# Body shots: on a knee, hurt, but not a knockdown (no count, the clock runs).
-			_message("HURT  -  TAKES A KNEE", Color(1, 0.6, 0.25))
-			_kick_camera(int(e["fighter"]), 1.0)
+			# On a knee, but not a knockdown (no count, the clock runs): body shots, or a leg sweep.
+			if bool(e.get("sweep", false)):
+				_message("LEG SWEPT  -  DROPS TO A KNEE", Color(1, 0.8, 0.4), 60)
+			else:
+				_message("HURT  -  TAKES A KNEE", Color(1, 0.6, 0.25))
+				_kick_camera(int(e["fighter"]), 1.0)
 		"ko":
 			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
 			# A delayed KO stays on his feet a moment: hold the summary back until he's down.

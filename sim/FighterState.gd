@@ -77,6 +77,10 @@ var since_feint: int = 999     # frames since the last feint
 var ko_stumble: int = 0        # knocked out but still on his feet: frames until he falls (phase 3)
 var kneel_timer: int = 0       # frames left on one knee after a body-shot burst (not a knockdown)
 var slip_timer: int = 0        # frames left on the canvas after a leg kick swept him (not a knockdown)
+var kneel_sweep: int = 0       # 1 if the current kneel is a leg sweep's (not body shots) (phase 4)
+var sweep_build: int = 0       # sweep meter: leg kicks taken lately (a sweep needs SWEEP_THRESHOLD)
+var sweep_immune: int = 0      # frames on his feet left with no sweep possible after one
+var leg_heat: int = 0          # leg kicks HE threw lately (anti-spam: less build, more stamina)
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -109,6 +113,7 @@ func copy_from(o: Object) -> void:
 	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; slip_timer = o.slip_timer
 	kneel_timer = o.kneel_timer
 	ko_stumble = o.ko_stumble
+	kneel_sweep = o.kneel_sweep; sweep_build = o.sweep_build; sweep_immune = o.sweep_immune; leg_heat = o.leg_heat
 	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
 	landed_last = o.landed_last
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
@@ -131,7 +136,7 @@ func to_ints() -> PackedInt64Array:
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
-		move_moving_pm, move_surge, kneel_timer, ko_stumble,
+		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
 	])
 
 
