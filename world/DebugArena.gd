@@ -688,6 +688,10 @@ func _on_event(e: Dictionary) -> void:
 			_kick_camera(int(e["fighter"]), 1.8)
 			if not knee:
 				_drop(int(e["fighter"]))
+		"kneel":
+			# Body shots: on a knee, hurt, but not a knockdown (no count, the clock runs).
+			_message("HURT  -  TAKES A KNEE", Color(1, 0.6, 0.25))
+			_kick_camera(int(e["fighter"]), 1.0)
 		"ko":
 			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
 			_kick_camera(int(e["fighter"]), 2.2)

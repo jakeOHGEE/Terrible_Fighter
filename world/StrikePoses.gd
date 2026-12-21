@@ -47,8 +47,8 @@ const REST_EASE: String = "inout"
 
 const CHIN_LEAD: Vector3 = Vector3(-0.1, 0.72, -0.2)   # off hand tucked to the chin
 const CHIN_REAR: Vector3 = Vector3(0.09, 0.71, -0.17)
-const FOOT_LEAD: Vector3 = Vector3(-0.17, 0.07, -0.26)
-const FOOT_REAR: Vector3 = Vector3(0.19, 0.07, 0.26)
+const FOOT_LEAD: Vector3 = Vector3(-0.18, 0.07, -0.29)
+const FOOT_REAR: Vector3 = Vector3(0.19, 0.07, 0.31)
 
 ## Off hand covers the chin for the whole strike.
 const COVER_REAR: Array = [{"s": 0.15, "p": CHIN_REAR, "mix": 0.8, "ease": "out"},
@@ -169,7 +169,8 @@ const MOVES: Dictionary = {
 			{"s": 2.4, "p": Vector3(0.38, 0.5, 0.12), "ease": "inout"}],
 		"rear_hand": [{"s": 1.0, "p": Vector3(0.5, 0.35, 0.2), "ease": "snap"}], # counterbalance
 		"rot": [{"s": 0.4, "p": Vector3(0, 0.12, 0)}, {"s": 1.0, "p": Vector3(0, 0.85, 0.22), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(-0.06, 0, 0), "ease": "snap"}],
+		# Weight goes onto the front leg first: it bends, then the hips turn over on top of it.
+		"off": [{"s": 0.4, "p": Vector3(-0.05, -0.05, -0.04)}, {"s": 1.0, "p": Vector3(-0.08, -0.06, -0.05), "ease": "out"}],
 		"poles": {"rear_knee": Vector3(1, 0.5, -0.5)},
 	},
 	MoveDB.BODY_KICK: {
@@ -182,7 +183,7 @@ const MOVES: Dictionary = {
 		"rear_hand": [{"s": 1.0, "p": Vector3(0.55, 0.3, 0.25), "ease": "snap"}],
 		"lead_hand": [{"s": 0.2, "p": Vector3(-0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.4, "p": Vector3(0, 0.12, 0)}, {"s": 1.0, "p": Vector3(0, 0.95, 0.32), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(-0.07, 0.04, 0), "ease": "snap"}],
+		"off": [{"s": 0.4, "p": Vector3(-0.05, -0.05, -0.03)}, {"s": 1.0, "p": Vector3(-0.09, 0.0, -0.04), "ease": "out"}],
 		"poles": {"rear_knee": Vector3(1, 0.6, -0.4)},
 	},
 	MoveDB.HEAD_KICK: {
@@ -198,7 +199,7 @@ const MOVES: Dictionary = {
 		"rear_hand": [{"s": 1.0, "p": Vector3(0.55, 0.3, 0.25), "ease": "snap"}],
 		"lead_hand": [{"s": 0.2, "p": Vector3(-0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.45, "p": Vector3(0, 0.15, 0)}, {"s": 1.0, "p": Vector3(0, 0.95, 0.5), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(-0.12, 0.2, -0.06), "ease": "snap"}], # up on the toes, hips forward
+		"off": [{"s": 0.4, "p": Vector3(-0.06, -0.05, -0.03)}, {"s": 1.0, "p": Vector3(-0.12, 0.18, -0.06), "ease": "snap"}], # up on the toes, hips forward
 		"poles": {"rear_knee": Vector3(0.6, 0.6, -1)},
 	},
 	# ---- lead (left) leg kicks: mirror images of the rear-leg ones, thrown off the front foot.
@@ -212,7 +213,7 @@ const MOVES: Dictionary = {
 		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
 		"rear_hand": COVER_REAR,
 		"rot": [{"s": 0.4, "p": Vector3(0, -0.1, 0)}, {"s": 1.0, "p": Vector3(0, -0.7, -0.18), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(0.06, 0, 0), "ease": "snap"}],
+		"off": [{"s": 0.4, "p": Vector3(0.05, -0.05, 0.03)}, {"s": 1.0, "p": Vector3(0.08, -0.05, 0), "ease": "out"}],
 		"poles": {"lead_knee": Vector3(-0.8, 0.5, -0.6)},
 	},
 	MoveDB.LEAD_BODY_KICK: {
@@ -225,7 +226,7 @@ const MOVES: Dictionary = {
 		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
 		"rear_hand": [{"s": 0.2, "p": Vector3(0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.4, "p": Vector3(0, -0.12, 0)}, {"s": 1.0, "p": Vector3(0, -0.8, -0.28), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(0.07, 0.04, 0), "ease": "snap"}],
+		"off": [{"s": 0.4, "p": Vector3(0.05, -0.05, 0.03)}, {"s": 1.0, "p": Vector3(0.09, 0.01, 0), "ease": "out"}],
 		"poles": {"lead_knee": Vector3(-0.8, 0.6, -0.5)},
 	},
 	MoveDB.LEAD_HEAD_KICK: {
@@ -239,7 +240,7 @@ const MOVES: Dictionary = {
 		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
 		"rear_hand": [{"s": 0.2, "p": Vector3(0.08, 0.74, -0.18), "mix": 0.6, "ease": "out"}],
 		"rot": [{"s": 0.45, "p": Vector3(0, -0.12, 0)}, {"s": 1.0, "p": Vector3(0, -0.85, -0.42), "ease": "out3"}],
-		"off": [{"s": 1.0, "p": Vector3(0.11, 0.2, -0.06), "ease": "snap"}], # up on the toes, hips forward
+		"off": [{"s": 0.4, "p": Vector3(0.06, -0.05, 0.02)}, {"s": 1.0, "p": Vector3(0.11, 0.18, -0.06), "ease": "snap"}], # up on the toes, hips forward
 		"poles": {"lead_knee": Vector3(-0.6, 0.6, -1)},
 	},
 	MoveDB.REAR_KNEE: {
@@ -277,12 +278,12 @@ const PIVOTS: Dictionary = {
 	MoveDB.TEEP: {"rear": Vector2(0.03, 0.0)},
 	MoveDB.REAR_TEEP: {"lead": Vector2(0.04, 0.35)},
 	MoveDB.REAR_KNEE: {"lead": Vector2(0.05, 0.3)},
-	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.03, 1.0)},
-	MoveDB.BODY_KICK: {"lead": Vector2(0.04, 1.1)},
-	MoveDB.HEAD_KICK: {"lead": Vector2(0.06, 1.2)},
-	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.03, -0.8)},
-	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.04, -0.9)},
-	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.06, -1.0)},
+	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.01, 1.0)},
+	MoveDB.BODY_KICK: {"lead": Vector2(0.02, 1.1)},
+	MoveDB.HEAD_KICK: {"lead": Vector2(0.09, 1.2)},
+	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.01, -0.8)},
+	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.02, -0.9)},
+	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.09, -1.0)},
 }
 ## 0 -> 1 by the impact (punch timing), held through the active frames, back to 0 by s = 3.
 const ENVELOPE: Array = [{"s": 1.0, "p": Vector3(1, 0, 0), "ease": "snap"}]

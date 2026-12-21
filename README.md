@@ -58,7 +58,7 @@ can push code to players.
 
 **One-time setup**
 1. In the repo folder run: `"C:\path\to\Godot_v4.8-stable_win64.exe" --headless --path . -s res://tools/make_keys.gd`
-2. It makes `%USERPROFILE%\TerribleFighter-keys\private.key` (your seal - **never commit or
+2. It makes `%USERPROFILE%\OneDrive\Documents\key\private.key` (your seal - **never commit or
    share it, back it up**) and writes the public key into `updater/BuildInfo.gd`.
 3. Commit and push `updater/BuildInfo.gd`, then build and share a new exe once. Builds made
    before this step never update.

@@ -16,6 +16,7 @@ const FighterState := preload("res://sim/FighterState.gd")
 const FightState := preload("res://sim/FightState.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
+const Reaction := preload("res://sim/Reaction.gd")
 
 var state: FightState = FightState.new()
 
@@ -70,7 +71,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 	var pressed: int = buttons & ~f.prev_buttons
 	f.prev_buttons = buttons
 
-	if f.kd_timer > 0 or f.is_ko == 1 or f.slip_timer > 0:
+	if Reaction.is_down(f): # kneeling, down or out: no controls at all
 		f.blocking = 0
 		return
 	if state.kd_reset > 0:
@@ -583,7 +584,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		return {}
 	if not MoveDB.is_active(a.move_id, a.move_frame):
 		return {}
-	if d.kd_timer > 0 or d.is_ko == 1 or d.slip_timer > 0:
+	if not Reaction.is_hittable(d):
 		return {}
 	var m: Dictionary = MoveDB.get_move(a.move_id)
 	var reach: int = m["range_mm"]
@@ -662,8 +663,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * moving_pm / 1000) / 1000
 		if a.chain_len >= 2:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
-		if d.kd_protect > 0:
-			dmg = dmg * Cfg.KD_PROTECT_DAMAGE_PERMILLE / 1000 # just got up: regaining footing
+		# Per reaction state (sim/Reaction.gd), incl. the grace period after getting up.
+		dmg = dmg * Reaction.damage_taken_pm(d) / 1000
 	if a.guard_broken > 0:
 		dmg = dmg * Cfg.GUARD_BROKEN_POWER_PERMILLE / 1000 # arms are gone
 	else:
@@ -854,8 +855,10 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		d.burst_head += dmg
 	elif zone == MoveDB.ZONE_BODY:
 		d.burst_body += dmg
-	var burst: bool = (d.burst_head >= Cfg.BURST_FLASH_HEAD or d.burst_body >= Cfg.BURST_FLASH_BODY) \
-		and d.kd_protect == 0
+	var head_burst: bool = d.burst_head >= Cfg.BURST_FLASH_HEAD and d.kd_protect == 0
+	var body_burst: bool = d.burst_body >= Cfg.BURST_FLASH_BODY and d.kd_protect == 0
+	var burst: bool = head_burst or body_burst
+	var kneeling: bool = Reaction.of(d) == Reaction.State.KNEELING
 
 	# Knockdowns and finishes
 	var out_of_health: bool = d.hp_head <= 0 or d.hp_body <= 0
@@ -867,14 +870,44 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			and d.hp_head * 1000 < Cfg.MAX_HP_HEAD * Cfg.FLASH_KD_HEAD_PERMILLE):
 		flash = state.roll_permille() < Cfg.FLASH_KD_CHANCE_PERMILLE
 	# A leg kick doesn't knock anyone out: when it takes the legs it's a slip, not a knockdown.
+	# Never in the grace period after getting up (no sweeping him again the moment he's up).
 	if zone == MoveDB.ZONE_LEGS and not out_of_health and not flash and not burst:
+		if Reaction.in_grace(d) or kneeling: # on a knee his legs are already out from under him
+			return
 		if balance_drop or _slip_roll(d, bool(r.get("one_leg", false))):
 			_slip(d_idx, events)
 		return
-	if out_of_health or balance_drop:
+	# Hurt on a knee and caught with a hard one: down for a real count.
+	var hard_on_knee: bool = kneeling and dmg >= Cfg.KNEEL_DROP_DAMAGE
+	if out_of_health or balance_drop or hard_on_knee:
 		_knockdown(d_idx, flash, events, 0)   # collapses (ragdoll)
-	elif flash or burst:
-		_knockdown(d_idx, true, events, 1)    # flash knockdown: takes a knee
+	elif flash or head_burst:
+		_knockdown(d_idx, true, events, 1)    # flash knockdown: takes a knee, counted
+	elif body_burst and not kneeling:
+		_kneel(d_idx, events)                 # body shots: clutches his body, takes a knee (no count)
+
+
+## Body shots took his wind: he clutches his body and takes a knee for 1.5-2.5 s. Not a knockdown
+## (no count, the clock runs, no neutral corner). No guard, no controls, and he can be hit there.
+func _kneel(d_idx: int, events: Array[Dictionary]) -> void:
+	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.KNEELING):
+		return
+	d.kneel_timer = Cfg.KNEEL_MIN_FRAMES \
+		+ (Cfg.KNEEL_MAX_FRAMES - Cfg.KNEEL_MIN_FRAMES) * state.roll_permille() / 1000
+	d.burst_body = 0
+	d.burst_head = 0
+	d.move_id = MoveDB.NONE
+	d.move_frame = 0
+	d.buffered_move = MoveDB.NONE
+	d.buffered_move2 = MoveDB.NONE
+	d.buffer_frames = 0
+	d.caught_leg = 0
+	d.evade_type = 0
+	d.blocking = 0
+	d.vel_fwd = 0
+	d.vel_side = 0
+	events.append({"type": "kneel", "fighter": d_idx, "frames": d.kneel_timer})
 
 
 ## Does a leg kick sweep him? Only if he's on one leg or moving; more with momentum and the
@@ -893,6 +926,8 @@ func _slip_roll(d: FighterState, one_leg: bool) -> bool:
 ## Swept off his feet by a leg kick: down for a moment, then up. No count, no knockdown rules.
 func _slip(d_idx: int, events: Array[Dictionary]) -> void:
 	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.RAGDOLLED):
+		return
 	d.slip_timer = Cfg.SLIP_FRAMES
 	d.move_id = MoveDB.NONE
 	d.move_frame = 0
@@ -927,7 +962,7 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 		_spend_stamina(d, Cfg.STAGGER_FALL_STAMINA)
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff, "save": true, "fall": true})
 		return true
-	if eff >= Cfg.BALANCE_FLINCH:
+	if eff >= Cfg.BALANCE_FLINCH and Reaction.can_enter(d, Reaction.State.STAGGERED):
 		# Stagger: extra stun and pushed further, scaled by how far over the flinch line it was.
 		var over: int = (eff - Cfg.BALANCE_FLINCH) * 1000 / (Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH)
 		d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * over / 1000
@@ -974,7 +1009,10 @@ func _push(a: FighterState, d: FighterState, amount: int) -> void:
 
 func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 0) -> void:
 	var d: FighterState = fighter(d_idx)
+	if not Reaction.can_enter(d, Reaction.State.KNEE_DOWN if kind == 1 else Reaction.State.RAGDOLLED):
+		return
 	d.kd_kind = kind
+	d.kneel_timer = 0
 	d.caught_leg = 0
 	d.kd_damage = d.recent_damage
 	d.kd_protect = 0
@@ -1179,9 +1217,17 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.kd_timer -= 1
 		if f.kd_timer == 0:
 			_recover_from_knockdown(i, events)
+	if f.kneel_timer > 0:
+		f.kneel_timer -= 1
+		if f.kneel_timer == 0 and f.is_ko == 0:
+			# Back on his feet: a moment of regaining footing (no second kneel straight away).
+			f.kd_protect = maxi(f.kd_protect, Cfg.KNEEL_PROTECT_FRAMES)
+			events.append({"type": "kneel_up", "fighter": i})
 	if f.slip_timer > 0:
 		f.slip_timer -= 1
 		if f.slip_timer == 0:
+			# Up again: the same regaining-footing grace as after a knockdown, shorter.
+			f.kd_protect = maxi(f.kd_protect, Cfg.SLIP_PROTECT_FRAMES)
 			events.append({"type": "slip_up", "fighter": i})
 
 
@@ -1276,6 +1322,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 	for ci: int in 2:
 		fighter(ci).caught_leg = 0
 		fighter(ci).slip_timer = 0
+		fighter(ci).kneel_timer = 0
 		fighter(ci).stumble = 0
 	events.append({"type": "round_end", "round": state.round})
 	_score_round(events)

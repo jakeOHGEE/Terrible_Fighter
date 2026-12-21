@@ -1,7 +1,7 @@
 extends SceneTree
 ## Run ONCE, on your own PC, to create the update seal:
 ##   godot --headless --path . -s res://tools/make_keys.gd
-## - Private key (the seal): %USERPROFILE%\TerribleFighter-keys\private.key  - outside the
+## - Private key (the seal): %USERPROFILE%\OneDrive\Documents\key\private.key  - outside the
 ##   repo. Never commit, share or upload it. Back it up (USB stick / password manager).
 ## - Public key (checks the seal): written into updater/BuildInfo.gd, which IS committed and
 ##   goes into every build.
@@ -10,7 +10,7 @@ extends SceneTree
 func _init() -> void:
 	var dir: String = OS.get_environment("TF_KEY_DIR")
 	if dir == "":
-		dir = OS.get_environment("USERPROFILE").replace("\\", "/") + "/TerribleFighter-keys"
+		dir = OS.get_environment("USERPROFILE").replace("\\", "/") + "/OneDrive/Documents/key"
 	var priv_path: String = dir + "/private.key"
 	if FileAccess.file_exists(priv_path):
 		printerr("A private key already exists at ", priv_path, " - not making a new one.")
