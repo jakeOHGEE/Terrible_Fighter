@@ -263,13 +263,8 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_moving_pm = 0
 	if MoveDB.is_punch(move_id):
 		f.move_moving_pm = _moving_pm(f)
-	var cost: int = int(m["stamina_cost"])
-	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * f.move_moving_pm / 1000
-	if f.move_surge != 0:
-		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
+	var cost: int = strike_cost(f, move_id, f.move_moving_pm, f.move_surge != 0)
 	if MoveDB.is_leg_kick(move_id):
-		# Leg-kick spam: each leg kick still "hot" from the last few seconds makes this one dearer.
-		cost += cost * Cfg.LEG_HEAT_COST_PERMILLE / 1000 * f.leg_heat / 1000
 		f.leg_heat += Cfg.LEG_HEAT_PER_KICK
 	_spend_stamina(f, cost)
 	if f.is_gassed() and not was_gassed:
@@ -280,6 +275,19 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.buffered_move2 = MoveDB.NONE
 	events.append({"type": "strike_start", "fighter": i, "move": move_id, "cancel": is_cancel,
 		"slow": was_gassed, "flow": f.move_flow, "chain": f.chain_len, "too_close": too_close})
+
+
+## What `move_id` costs this fighter to throw right now. The CPU asks this too, so it judges what
+## it can afford by the same rule it pays by.
+static func strike_cost(f: FighterState, move_id: int, moving_pm: int, surge: bool) -> int:
+	var cost: int = int(MoveDB.get_move(move_id)["stamina_cost"])
+	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * moving_pm / 1000
+	if surge:
+		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
+	if MoveDB.is_leg_kick(move_id):
+		# Leg-kick spam: each leg kick still "hot" from the last few seconds makes this one dearer.
+		cost += cost * Cfg.LEG_HEAT_COST_PERMILLE / 1000 * f.leg_heat / 1000
+	return cost
 
 
 ## Two-deep queue: while a strike is out and one is already waiting, a third press goes to

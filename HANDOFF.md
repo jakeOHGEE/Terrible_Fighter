@@ -86,12 +86,15 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   always on the canvas, first step comes at once, hips stand turned (never square) and square up into strikes,
   heel push-off, support knee bends on kicks. Sim speeds / balance untouched. Not yet seen by the owner. See
   AGENT_NOTES "Weight-transfer pass".
+- Contributor's reaction rework, phase 5 (done, branch `feature/ai-stamina`, not merged): the CPU manages its stamina -
+  saves energy under ~30% until ~60%, never throws what it can't pay for, presses a tired player. Contender and up are
+  harder to outlast. Not yet played. Its phase 6 (debug overlay, checklists, edge cases) is next. See AGENT_NOTES.
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (131 sim tests) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (156 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
