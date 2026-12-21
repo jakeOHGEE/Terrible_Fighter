@@ -1,5 +1,5 @@
 extends SceneTree
-## Main menu and pause menu (world/MainMenu.gd): the fight is frozen behind the main menu, the
+## Main menu and pause menu (world/MainMenu.gd): a CPU-vs-CPU demo runs behind the main menu with your fighter close up, the
 ## menu can be worked with ui actions (keyboard / pad), its choices reach the arena, Fight starts
 ## the fight, pause shows the pause menu, and nothing is saved to disk from a test.
 ## Run: godot --headless --fixed-fps 60 --path . -s res://test/check_main_menu.gd
@@ -20,6 +20,18 @@ func _act(action: String) -> void:
 	for down: bool in [true, false]:
 		var e: InputEventAction = InputEventAction.new()
 		e.action = action
+		e.pressed = down
+		Input.parse_input_event(e)
+		for i in 2:
+			await physics_frame
+
+
+## A real controller button (not the ui action): what a PlayStation / Xbox pad actually sends.
+func _pad(button: int) -> void:
+	for down: bool in [true, false]:
+		var e: InputEventJoypadButton = InputEventJoypadButton.new()
+		e.device = 0
+		e.button_index = button as JoyButton
 		e.pressed = down
 		Input.parse_input_event(e)
 		for i in 2:
@@ -49,7 +61,11 @@ func _init() -> void:
 	for i in 10:
 		await physics_frame
 	_check(scene.menu_open and menu.visible and menu.page == "home", "open_menu shows the home page")
-	_check(scene.sim.state.frame == f0, "the fight is frozen behind the menu")
+	_check(scene.sim.state.frame > f0, "a CPU-vs-CPU demo fight runs behind the menu")
+	_check(scene._show_root.visible and scene._camera.attributes != null, "your fighter is shown close up (showcase on)")
+	_check(not scene.p1_cpu and scene.ai_level == 0 and scene._demo_ai.size() == 2
+		and scene._demo_ai[0] != scene._ai1 and scene._demo_ai[1] != scene._ai, "the demo uses its own CPUs, your settings untouched")
+	_check(scene._menu.hint_text().contains("Enter"), "keyboard select / back hint")
 	_check(not scene._hud_layer.visible, "the fight HUD is put away")
 	_check(_focus_text() == "PLAY", "Play has focus first")
 
@@ -66,7 +82,8 @@ func _init() -> void:
 	_check(scene.weight_classes[1] == 2 and scene.sim.fighter(1).weight_class == 2, "opponent weight -> Heavy reaches the sim")
 	await _act("ui_up")
 	await _act("ui_left")
-	_check(scene.weight_classes[0] == 0 and scene._rigs[0].weight_class == 0, "your weight -> Light reaches the rig")
+	_check(scene.weight_classes[0] == 0 and scene._rigs[0].weight_class == 0 and scene._show_rig.weight_class == 0,
+		"your weight -> Light reaches the rig and the showcase fighter")
 	await _act("ui_up")
 	await _act("ui_right")
 	await _act("ui_right")
@@ -101,7 +118,12 @@ func _init() -> void:
 	# Fight.
 	await _act("ui_up")
 	await _act("ui_accept")
+	var demo_sim: Object = scene.sim
 	await _act("ui_accept")
+	_check(scene.sim != demo_sim and scene.sim.state.frame <= 6 and scene.sim.state.winner == -1,
+		"your fight is a fresh fight, not the demo")
+	_check(not scene._show_root.visible and scene._camera.attributes == null and scene._demo_ai.is_empty(),
+		"the showcase and demo are put away when your fight starts")
 	for i in 20:
 		await physics_frame
 	_check(not scene.menu_open and not menu.visible, "Fight closes the menu")
@@ -135,6 +157,21 @@ func _init() -> void:
 	_check(_focus_text() == "MAIN MENU", "pause menu ends with Main menu")
 	await _act("ui_accept")
 	_check(scene.menu_open and not scene.paused and menu.page == "home", "Main menu leaves the fight")
+	_check(scene._show_root.visible and scene._demo_ai.size() == 2, "back on the main menu the showcase returns")
+	# A finished demo fight starts again by itself.
+	scene.sim.state.winner = 0
+	for i in scene.DEMO_RESTART_FRAMES + 3:
+		await physics_frame
+	_check(scene.sim.state.winner == -1, "a finished demo fight restarts")
+
+	# Controller face buttons (not only the ui actions): A / Cross selects, B / Circle goes back.
+	scene._menu._first["home"].grab_focus()
+	await _pad(JOY_BUTTON_A)
+	_check(menu.page == "play", "pad A / Cross selects (Play opens fight setup)")
+	if menu.page != "play":
+		await _act("ui_accept") # so the back check stands on its own
+	await _pad(JOY_BUTTON_B)
+	_check(menu.page == "home", "pad B / Circle goes back")
 
 	print("%d / %d main menu checks passed" % [_count - _fails, _count])
 	quit(1 if _fails > 0 else 0)

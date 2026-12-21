@@ -155,7 +155,27 @@ func setup(owner_arena: Node) -> void:
 	_font_bold.font_weight = 700
 	_font = SystemFont.new()
 	_font.font_names = PackedStringArray(["Segoe UI", "Arial"])
+	add_pad_buttons()
 	_build()
+
+
+## Godot's built-in "ui_accept" / "ui_cancel" only have Enter / Space / Escape: no controller
+## button. Moving around the menu works on a pad (D-pad / stick are mapped), but select and back
+## did nothing. This adds the bottom face button (A on Xbox, Cross on PlayStation) to select and
+## the right one (B / Circle) to back, for every pad. Safe to call more than once.
+static func add_pad_buttons() -> void:
+	for pair: Array in [["ui_accept", JOY_BUTTON_A], ["ui_cancel", JOY_BUTTON_B]]:
+		var action: String = pair[0]
+		var button: int = pair[1]
+		var has: bool = false
+		for ev: InputEvent in InputMap.action_get_events(action):
+			if ev is InputEventJoypadButton and (ev as InputEventJoypadButton).button_index == button:
+				has = true
+		if not has:
+			var e: InputEventJoypadButton = InputEventJoypadButton.new()
+			e.button_index = button as JoyButton
+			e.device = -1 # any controller
+			InputMap.action_add_event(action, e)
 
 
 # --------------------------------------------------------------------------- open / close
@@ -395,6 +415,21 @@ func _build() -> void:
 func _process(_delta: float) -> void:
 	if visible and arena != null and arena._update_label != null:
 		_update.text = arena._update_label.text
+	if visible and _hint != null:
+		var h: String = hint_text()
+		if _hint.text != h:
+			_hint.text = h
+
+
+## The select / back prompt, named for the device in use (InputDevice: 0 keyboard, 1 Xbox, 2 PlayStation).
+func hint_text() -> String:
+	var dev: Node = arena.get("_input_dev") if arena != null else null
+	match int(dev.get("kind")) if dev != null else 0:
+		2:
+			return "D-pad / stick: move      Cross: select      Circle: back"
+		1:
+			return "D-pad / stick: move      A: select      B: back"
+	return "Arrows / WASD: move      Enter: select      Esc: back"
 
 
 func _page(parent: Control, p: String) -> VBoxContainer:
