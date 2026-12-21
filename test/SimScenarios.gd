@@ -1986,8 +1986,10 @@ static func test_knockdown_stops_clock_and_resets_to_corners() -> String:
 
 
 static func test_leg_kick_slip_is_not_a_knockdown() -> String:
-	# A fighter walking in on chopped-up legs: leg kicks should sweep him some of the time.
+	# A fighter walking in on chopped-up legs, sweep meter full: leg kicks should sweep him some of
+	# the time, and when it's the full fall it isn't a knockdown.
 	var slips: int = 0
+	var sweeps: int = 0
 	for sd: int in 40:
 		var sim: FightSim = FightSim.new(sd)
 		sim.state.fighters[0].pos_y = 650
@@ -1995,10 +1997,13 @@ static func test_leg_kick_slip_is_not_a_knockdown() -> String:
 		var d: FighterState = sim.fighter(1)
 		d.hp_legs = 150
 		d.cap_legs = 150
+		d.sweep_build = Cfg.SWEEP_THRESHOLD
 		var p2: Dictionary = {}
 		for k: int in range(1, 40):
 			p2[k] = FightInput.MOVE_FWD
 		var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD)
+		if not find(ev, "swept").is_empty():
+			sweeps += 1
 		if not find(ev, "slipped_down").is_empty():
 			slips += 1
 			if d.round_knockdowns != 0 or d.knockdowns != 0 or d.kd_timer != 0:
@@ -2014,15 +2019,15 @@ static func test_leg_kick_slip_is_not_a_knockdown() -> String:
 			ev2 = run(sim, Cfg.SLIP_FRAMES, {}, {})
 			if find(ev2, "slip_up").is_empty() or d.slip_timer != 0:
 				return "he should get up after the slip"
-	if slips < 5 or slips > 35:
-		return "a leg kick on a moving, damaged fighter should sweep him sometimes (%d of 40)" % slips
-	# Planted and healthy: never.
+	if sweeps < 5 or sweeps > 35 or slips == 0:
+		return "a leg kick on a moving, damaged fighter should sweep him sometimes (%d of 40, %d falls)" % [sweeps, slips]
+	# Meter empty: never, however he's standing.
 	for sd2: int in 20:
 		var calm: FightSim = FightSim.new(sd2)
 		calm.state.fighters[0].pos_y = 650
 		calm.state.fighters[1].pos_y = -650
-		if not find(run(calm, 30, {1: FightInput.KICK_REAR}, {}), "slipped_down").is_empty():
-			return "a planted fighter with healthy legs shouldn't be swept"
+		if not find(run(calm, 30, {1: FightInput.KICK_REAR}, {}), "swept").is_empty():
+			return "one leg kick on an empty sweep meter shouldn't sweep him"
 	return ""
 
 
@@ -2685,7 +2690,8 @@ static func test_grace_after_a_sweep() -> String:
 		d2.hp_legs = 60
 		d2.cap_legs = 60
 		d2.kd_protect = Cfg.SLIP_PROTECT_FRAMES
-		if not find(run(s2, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+		d2.sweep_build = Cfg.SWEEP_THRESHOLD
+		if not find(run(s2, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "swept").is_empty():
 			swept += 1
 	if swept != 0:
 		return "no sweeps in the grace period (%d of 30)" % swept
@@ -2696,7 +2702,8 @@ static func test_grace_after_a_sweep() -> String:
 		s3.state.rng_state = SimRng.next(sd3 * 7919 + 1)
 		s3.fighter(1).hp_legs = 60
 		s3.fighter(1).cap_legs = 60
-		if not find(run(s3, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "slipped_down").is_empty():
+		s3.fighter(1).sweep_build = Cfg.SWEEP_THRESHOLD
+		if not find(run(s3, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD), "swept").is_empty():
 			control += 1
 	if control == 0:
 		return "control: the same leg kicks without the grace should sweep him sometimes"
@@ -2802,8 +2809,9 @@ static func test_no_sweep_on_the_knee() -> String:
 		d.kneel_timer = 140
 		d.hp_legs = 60
 		d.cap_legs = 60
+		d.sweep_build = Cfg.SWEEP_THRESHOLD
 		var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {})
-		if not find(ev, "slipped_down").is_empty():
+		if not find(ev, "swept").is_empty():
 			return "seed %d: swept while kneeling" % sd
 	return ""
 
@@ -2920,4 +2928,239 @@ static func test_ko_stumble_is_saved_in_the_state() -> String:
 	f.ko_stumble = 5
 	if Reaction.of(f) != Reaction.State.KO_STUMBLING or Reaction.is_hittable(f):
 		return "KO_STUMBLING: out (can't be hit)"
+	return ""
+
+
+# --------------------------------------------------------------------------- reaction phase 4: sweep rework
+
+
+static func test_sweep_meter_builds_and_drains() -> String:
+	# One clean leg kick fills part of the meter and can't sweep; the meter drains again.
+	var sim: FightSim = make_sim(1300)
+	var d: FighterState = sim.fighter(1)
+	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {})
+	var hit: Dictionary = find(ev, "hit")
+	if hit.is_empty() or int(hit["zone"]) != MoveDB.ZONE_LEGS:
+		return "the leg kick should land on the legs"
+	if not find(ev, "swept").is_empty():
+		return "one leg kick on an empty meter must not sweep him"
+	if d.sweep_build <= 0 or d.sweep_build >= Cfg.SWEEP_THRESHOLD:
+		return "one leg kick should fill part of the meter (%d)" % d.sweep_build
+	var b: int = d.sweep_build
+	run(sim, 60, {}, {})
+	if d.sweep_build != maxi(0, b - 60 * Cfg.SWEEP_BUILD_DECAY):
+		return "the meter should drain %d a frame (%d -> %d)" % [Cfg.SWEEP_BUILD_DECAY, b, d.sweep_build]
+	return ""
+
+
+static func test_leg_kick_spam_builds_less_and_costs_more() -> String:
+	# Same leg kick, fresh kicker vs one who has thrown two in the last moment.
+	var fresh: FightSim = make_sim(1300)
+	var hot: FightSim = make_sim(1300)
+	hot.fighter(0).leg_heat = 2 * Cfg.LEG_HEAT_PER_KICK
+	var st0: int = fresh.fighter(0).stamina
+	run(fresh, 1, {1: FightInput.KICK_REAR}, {})
+	run(hot, 1, {1: FightInput.KICK_REAR}, {})
+	var cost_fresh: int = st0 - fresh.fighter(0).stamina
+	var cost_hot: int = st0 - hot.fighter(0).stamina
+	if cost_hot <= cost_fresh * 1400 / 1000:
+		return "a hot leg kick should cost more stamina (%d vs %d)" % [cost_hot, cost_fresh]
+	run(fresh, 29, {}, {})
+	run(hot, 29, {}, {})
+	var b_fresh: int = fresh.fighter(1).sweep_build
+	var b_hot: int = hot.fighter(1).sweep_build
+	if b_fresh <= 0 or b_hot <= 0:
+		return "both leg kicks should land and build (%d, %d)" % [b_fresh, b_hot]
+	if b_hot * 1000 > b_fresh * 650:
+		return "a leg kick thrown hot should build much less (%d vs %d)" % [b_hot, b_fresh]
+	if fresh.fighter(0).leg_heat <= 0 or fresh.fighter(0).leg_heat >= Cfg.LEG_HEAT_PER_KICK:
+		return "leg heat should rise with a kick and fade (%d)" % fresh.fighter(0).leg_heat
+	return ""
+
+
+static func test_sweep_immunity() -> String:
+	# Immune: a leg kick neither sweeps him nor builds the meter, even full and on bad legs.
+	for sd: int in 30:
+		var sim: FightSim = make_sim(1300)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 3)
+		var d: FighterState = sim.fighter(1)
+		d.hp_legs = 60
+		d.cap_legs = 60
+		d.sweep_immune = 200
+		d.sweep_build = Cfg.SWEEP_THRESHOLD
+		var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD)
+		if not find(ev, "swept").is_empty():
+			return "seed %d: swept while immune" % sd
+	# ...and the meter doesn't move up while he's immune.
+	var s1: FightSim = make_sim(1300)
+	s1.fighter(1).sweep_immune = 200
+	s1.fighter(1).sweep_build = 500
+	var ev1: Array[Dictionary] = run(s1, 30, {1: FightInput.KICK_REAR}, {})
+	if find(ev1, "hit").is_empty() or s1.fighter(1).sweep_build > 500:
+		return "an immune fighter's meter shouldn't fill (%d)" % s1.fighter(1).sweep_build
+	# The immunity only counts down while he's on his feet.
+	var s2: FightSim = make_sim(2000)
+	var f: FighterState = s2.fighter(1)
+	f.slip_timer = 40
+	f.sweep_immune = 100
+	run(s2, 10, {}, {})
+	if f.sweep_immune != 100:
+		return "immunity shouldn't run down while he's on the canvas (%d)" % f.sweep_immune
+	f.slip_timer = 0
+	f.kd_protect = 0
+	run(s2, 10, {}, {})
+	if f.sweep_immune != 90:
+		return "immunity should run down on his feet (%d)" % f.sweep_immune
+	# A new round starts clean.
+	f.sweep_build = 500
+	s2.fighter(0).leg_heat = 900
+	s2.state.round_frames_left = 2
+	run(s2, 5, {}, {})
+	if f.sweep_immune != 0 or f.sweep_build != 0 or s2.fighter(0).leg_heat != 0:
+		return "the bell should clear the sweep meter, immunity and leg heat"
+	return ""
+
+
+static func test_sweep_outcome_weights() -> String:
+	var sim: FightSim = make_sim(2000)
+	var d: FighterState = sim.fighter(1)
+	d.still_frames = 0
+	d.blocking = 0
+	d.vel_fwd = 0
+	d.vel_side = 0
+	var w: Array[int] = sim.sweep_weights(d, false, false)
+	if w != [Cfg.SWEEP_KNEE_WEIGHT, Cfg.SWEEP_STUMBLE_WEIGHT, Cfg.SWEEP_RAGDOLL_WEIGHT]:
+		return "no context: the configured weights (%s)" % str(w)
+	var caught: Array[int] = sim.sweep_weights(d, true, false)
+	if not (caught[1] < w[1] and caught[0] > w[0] and caught[2] > w[2]):
+		return "caught mid-strike: away from the stumble, toward the knee and the fall (%s)" % str(caught)
+	d.stamina = d.max_stamina * 100 / 1000
+	d.vel_fwd = Cfg.WALK_FWD_MM * Cfg.VEL_SCALE
+	var worst: Array[int] = sim.sweep_weights(d, true, true)
+	if worst[2] <= caught[2] or worst[1] != 0:
+		return "caught out, fast, tired, off balance: the biggest outcomes (%s)" % str(worst)
+	d.stamina = d.max_stamina
+	d.vel_fwd = 0
+	d.blocking = 1
+	d.still_frames = Cfg.PLANTED_FRAMES
+	var set_w: Array[int] = sim.sweep_weights(d, false, false)
+	if not (set_w[1] > w[1] and set_w[0] < w[0] and set_w[2] < w[2] and set_w[2] > 0):
+		return "blocking and planted: toward the stumble (%s)" % str(set_w)
+	# The roll follows the weights (45 / 40 / 15).
+	d.blocking = 0
+	d.still_frames = 0
+	var counts: Array[int] = [0, 0, 0]
+	for k: int in 3000:
+		counts[sim._sweep_outcome(d, false, false)] += 1
+	var want: Array[int] = [Cfg.SWEEP_KNEE_WEIGHT, Cfg.SWEEP_STUMBLE_WEIGHT, Cfg.SWEEP_RAGDOLL_WEIGHT]
+	for o: int in 3:
+		var got_pm: int = counts[o] * 1000 / 3000
+		if absi(got_pm - want[o]) > 40:
+			return "outcome %s: %d per mille, want ~%d" % [FightSim.SWEEP_NAMES[o], got_pm, want[o]]
+	return ""
+
+
+static func test_sweep_outcomes_play_as_reactions() -> String:
+	# Knee: the short, sweep kind of kneel. No count, the clock runs.
+	var sim: FightSim = make_sim(1300)
+	var d: FighterState = sim.fighter(1)
+	var ev: Array[Dictionary] = []
+	sim._kneel(1, ev, true)
+	if Reaction.of(d) != Reaction.State.KNEELING or d.kneel_sweep != 1:
+		return "knee outcome: KNEELING, sweep kind"
+	if d.kneel_timer < Cfg.SWEEP_KNEE_MIN_FRAMES or d.kneel_timer > Cfg.SWEEP_KNEE_MAX_FRAMES:
+		return "knee outcome: short (%d frames)" % d.kneel_timer
+	if not bool(find(ev, "kneel").get("sweep", false)):
+		return "knee outcome: the kneel event says it's a sweep"
+	var ev2: Array[Dictionary] = run(sim, Cfg.SWEEP_KNEE_MAX_FRAMES + 1, {}, {})
+	if find(ev2, "kneel_up").is_empty() or d.kneel_sweep != 0 or d.knockdowns != 0 or sim.state.kd_reset != 0:
+		return "knee outcome: back up, no knockdown, no clock stop"
+	# Stumble: loses his footing but keeps his feet, and can still block.
+	var s2: FightSim = make_sim(1300)
+	var d2: FighterState = s2.fighter(1)
+	var ev3: Array[Dictionary] = []
+	s2._sweep_stumble(1, ev3)
+	if Reaction.of(d2) != Reaction.State.STUMBLING or not bool(Reaction.rules(d2)["block"]):
+		return "stumble outcome: STUMBLING, guard still works"
+	if d2.stumble != Cfg.SWEEP_STUMBLE_FRAMES or not bool(find(ev3, "stumble").get("sweep", false)):
+		return "stumble outcome: %d frames, sweep stumble event" % Cfg.SWEEP_STUMBLE_FRAMES
+	# The whole path, meter full: every outcome turns up, each as its reaction, then immunity.
+	var seen: Dictionary = {}
+	for sd: int in 160:
+		var s3: FightSim = make_sim(1300)
+		s3.state.rng_state = SimRng.next(sd * 104729 + 7)
+		var d3: FighterState = s3.fighter(1)
+		d3.hp_legs = 150
+		d3.cap_legs = 150
+		d3.sweep_build = Cfg.SWEEP_THRESHOLD
+		var ev4: Array[Dictionary] = run(s3, 30, {1: FightInput.KICK_REAR}, {}, 0, FightInput.MOVE_FWD)
+		var sw: Dictionary = find(ev4, "swept")
+		if sw.is_empty():
+			continue
+		var o: int = int(sw["outcome"])
+		seen[o] = true
+		if d3.sweep_build != 0 or d3.sweep_immune <= 0:
+			return "seed %d: a sweep empties the meter and starts the immunity" % sd
+		if d3.knockdowns != 0 or s3.state.kd_reset != 0:
+			return "seed %d: a sweep is never a knockdown" % sd
+		match o:
+			FightSim.SWEEP_KNEE:
+				if d3.kneel_timer <= 0 or d3.kneel_sweep != 1:
+					return "seed %d: knee outcome should kneel" % sd
+			FightSim.SWEEP_STUMBLE:
+				if d3.stumble <= 0:
+					return "seed %d: stumble outcome should stumble" % sd
+			_:
+				if d3.slip_timer <= 0 or find(ev4, "slipped_down").is_empty():
+					return "seed %d: ragdoll outcome should put him on the canvas" % sd
+	if seen.size() != 3:
+		return "all three outcomes should turn up over 160 sweeps-in-waiting (%s)" % str(seen.keys())
+	return ""
+
+
+static func test_leg_kick_spam_cant_chain_sweeps() -> String:
+	# Leg kicks every 40 frames for 15 s into a fighter on bad legs: sweeps are spaced by the
+	# immunity, and far fewer than kicks.
+	for sd: int in 6:
+		var sim: FightSim = make_sim(1300)
+		sim.state.rng_state = SimRng.next(sd * 31 + 5)
+		var d: FighterState = sim.fighter(1)
+		d.hp_legs = 120
+		d.cap_legs = 120
+		var p1: Dictionary = {}
+		for k: int in range(1, 900, 40):
+			p1[k] = FightInput.KICK_REAR
+		var last_up: int = -100000
+		var standing: int = 0
+		var sweeps: int = 0
+		for k: int in range(1, 901):
+			var ev: Array[Dictionary] = sim.step(int(p1.get(k, 0)), 0)
+			if not Reaction.is_down(d):
+				standing += 1
+			if not find(ev, "swept").is_empty():
+				sweeps += 1
+				if standing - last_up < Cfg.SWEEP_IMMUNE_FRAMES:
+					return "seed %d: swept again after only %d frames on his feet" % [sd, standing - last_up]
+				last_up = standing
+		if sweeps > 3:
+			return "seed %d: %d sweeps from 23 leg kicks is too many" % [sd, sweeps]
+	return ""
+
+
+static func test_sweep_fields_are_saved_in_the_state() -> String:
+	var a: FighterState = FighterState.new()
+	a.kneel_sweep = 1
+	a.sweep_build = 700
+	a.sweep_immune = 120
+	a.leg_heat = 1500
+	var b: FighterState = FighterState.new()
+	b.copy_from(a)
+	if b.kneel_sweep != 1 or b.sweep_build != 700 or b.sweep_immune != 120 or b.leg_heat != 1500:
+		return "copy_from must copy the sweep fields"
+	for field: String in ["kneel_sweep", "sweep_build", "sweep_immune", "leg_heat"]:
+		var c: FighterState = FighterState.new()
+		c.copy_from(a)
+		c.set(field, int(c.get(field)) + 1)
+		if c.to_ints() == b.to_ints():
+			return "to_ints must include %s" % field
 	return ""

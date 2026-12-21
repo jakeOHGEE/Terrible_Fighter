@@ -27,7 +27,8 @@ signal knocked_down(fighter: int, kneeling: bool)  # a counted knockdown: a knee
 signal swept(fighter: int)                         # leg kick took his feet (not a knockdown)
 signal ko_started(fighter: int)                    # knocked out
 signal recovered(fighter: int)                     # back on his feet (grace period starts)
-signal kneeled(fighter: int)                       # body shots: clutching the body on one knee (no count)
+signal kneeled(fighter: int)                       # on one knee, no count (body shots, or a leg sweep's knee)
+signal leg_swept(fighter: int, outcome: int)       # a leg kick swept him: FightSim.SWEEP_KNEE / _STUMBLE / _RAGDOLL
 ## Print every reaction change to the Output panel (debugging; flip to true while testing).
 const LOG_REACTIONS: bool = false
 # Hips and shoulders (handoff 4 phase 1 part B). The torso turn of a strike or step is shared: the
@@ -48,6 +49,7 @@ const CLIP_FADE_PER_S: float = 10.0 # ...and out over ~0.1 s
 const USE_HUMAN_BODY: bool = true
 const FightInput := preload("res://sim/FightInput.gd")
 const FighterState := preload("res://sim/FighterState.gd")
+const FightSim := preload("res://sim/FightSim.gd") # sweep outcome ids
 
 const SKIN: Color = Color(0.86, 0.68, 0.55)
 
@@ -283,6 +285,8 @@ var _kneel_rag: bool = false       # the ragdoll is holding a knee (not a knockd
 var _kneel_total: int = 1          # frames the kneel lasts (from the sim, when it started)
 var _kneel_t: float = 0.0          # seconds since it started
 var _kneel_slack: float = 0.0      # seconds left of muscles knocked loose by a shot on the knee
+var _stumble_total: int = Cfg.STUMBLE_FRAMES # frames the current stumble lasts (a sweep's is longer)
+var _stumble_prev: int = 0
 var kneel_debug: Dictionary = {}   # tests
 # Stumble-down (active ragdoll): after a hard hit the ragdoll keeps its muscles for a moment,
 # fights for balance with catch steps and wobbles, then loses it and goes down. Techniques from
@@ -480,6 +484,7 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	kneel_debug = {}
 	_reaction = -1 # restart / new round: start fresh, no stale "recovered"
 	_stag_t = 0.0
+	_stumble_prev = 0
 	position = world_pos
 	_face(facing_target)
 	_prev_render_pos = world_pos
@@ -560,8 +565,8 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 	# Body-shot kneel: the active ragdoll takes the knee; hands back once he's up (or when it turns
 	# into something else: a knockdown takes over the same ragdoll, a counted knee blends to its pose).
 	if f.kneel_timer > 0 and f.is_ko == 0 and not down and _ragdoll == null and not _kneel_rag:
-		_play_anim(ANIM_HIT_BODY_KNEEL)
-		_start_kneel_ragdoll(f.kneel_timer)
+		_play_anim(ANIM_SWEEP_KNEE if f.kneel_sweep == 1 else ANIM_HIT_BODY_KNEEL)
+		_start_kneel_ragdoll(f.kneel_timer, f.kneel_sweep == 1)
 	if _ragdoll != null and _rag_blend < 0.0 and _kneel_rag:
 		if f.kneel_timer == 0 and not down:
 			_play_anim(ANIM_GETUP_KNEEL)
@@ -769,10 +774,12 @@ func _pose_getup(g: float) -> void:
 
 func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: bool) -> void:
 	if f.kneel_timer > 0 and f.kd_timer == 0 and f.is_ko == 0:
-		# Body-shot kneel: the pose the active ragdoll's muscles follow.
+		# Kneel: the pose the active ragdoll's muscles follow. Body shots: clutching the ribs. A leg
+		# sweep's knee: not winded, the lead glove reaching down for the canvas (the take-knee pose).
 		_update_feet(delta, {}, true)
 		_kick.clear()
-		_pose_take_knee(clampf(1.0 - (float(f.kneel_timer) - alpha) / float(_kneel_total), 0.0, 1.0), true)
+		_pose_take_knee(clampf(1.0 - (float(f.kneel_timer) - alpha) / float(_kneel_total), 0.0, 1.0),
+			f.kneel_sweep == 0)
 		_act = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 		_act_v = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO}
 		return
@@ -849,12 +856,19 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		off.x += STAG_SWAY * _stag_s * sway * _stag_side
 
 	# ---- stumble on damaged legs: the knee gives, he dips and lurches forward
+	# (a leg sweep's stumble is longer and deeper: the leg was taken, not just tired)
+	if f.stumble > _stumble_prev:
+		_stumble_total = maxi(f.stumble, 1)
+	_stumble_prev = f.stumble
 	if f.stumble > 0:
-		var sp: float = sin(PI * (1.0 - (float(f.stumble) - alpha) / float(Cfg.STUMBLE_FRAMES)))
-		off.y -= 0.07 * sp
-		off.z -= 0.04 * sp
-		rot.x -= 0.14 * sp
-		rot.z += 0.06 * sp
+		var sp: float = sin(PI * (1.0 - (float(f.stumble) - alpha) / float(_stumble_total)))
+		var deep: float = clampf(float(_stumble_total) / float(Cfg.STUMBLE_FRAMES), 1.0, SWEEP_STUMBLE_DEPTH)
+		if reduced_motion:
+			deep = lerpf(1.0, deep, 0.5)
+		off.y -= 0.07 * sp * deep
+		off.z -= 0.04 * sp * deep
+		rot.x -= 0.14 * sp * deep
+		rot.z += 0.06 * sp * deep
 
 	# ---- motion clips (animation step 3): guard bounce between exchanges, walk overlay
 	var speed_now: float = Vector2(_velocity.x, _velocity.z).length()
@@ -2022,6 +2036,23 @@ func set_weight_class(k: int) -> void:
 	_body.scale = WEIGHT_SCALE[k]
 
 
+## A leg kick swept him (FightSim "swept" event). The knee and the fall are played from the sim's
+## timers like any kneel / knockdown; the stumble gets a lurch here: the leg goes out from under
+## him, he dips, sways and a hand reaches out for balance.
+func on_swept(outcome: int) -> void:
+	leg_swept.emit(index, outcome)
+	if outcome == FightSim.SWEEP_STUMBLE:
+		_play_anim(ANIM_SWEEP_STUMBLE)
+		var s: float = 0.5 if reduced_motion else 1.0
+		_spr_off_v += Vector3(0, -0.55, 0.3) * s
+		_spr_rot_v += Vector3(2.5, 0, 1.5 * _stag_side) * s
+		_save = 0.7
+		_stag_s = maxf(_stag_s if _stag_t > 0.0 else 0.0, SWEEP_STUMBLE_SWAY * s)
+		_stag_dur = float(Cfg.SWEEP_STUMBLE_FRAMES) / 60.0 + 0.2
+		_stag_t = _stag_dur
+		_stag_side = -_stag_side
+
+
 ## Big hit: off balance. Lean with the push; past the save line a hand reaches out.
 func on_stagger(eff: int, save: bool) -> void:
 	var s: float = clampf(float(eff) / 1000.0, 0.2, 1.2) * (0.5 if reduced_motion else 1.0)
@@ -2194,6 +2225,7 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 		# Delayed KO: out on his feet for as long as the sim says, then he falls.
 		_ko_long = true
 		_stumble_dur = float(sim_state.ko_stumble) / 60.0
+		_unblade_rest()
 	elif out_cold:
 		_stumble_dur = _stumble_rng.randf_range(STUMBLE_KO_MIN, STUMBLE_KO_MAX)
 	else:
@@ -2262,6 +2294,12 @@ const KNEEL_CLUTCH: Vector3 = Vector3(0.1, 0.6, -0.2) # rear glove holding the r
 # Animation hooks: if the rig ever gets an AnimationPlayer with these, they're played; until then
 # the procedural pose + active ragdoll above is the fallback (it's what you see now).
 const ANIM_HIT_BODY_KNEEL: String = "hit_body_kneel"
+const ANIM_SWEEP_KNEE: String = "hit_leg_sweep_knee"
+const ANIM_SWEEP_STUMBLE: String = "hit_leg_sweep_stumble"
+# Leg sweeps (reaction phase 4; the rules are in FightConfig SWEEP_*): look only.
+const SWEEP_KNEE_DROP: float = 0.7      # m/s: hips dropped as the leg is kicked out (knee outcome)
+const SWEEP_STUMBLE_DEPTH: float = 1.8  # the stumble dips up to this much deeper than a tired-legs one
+const SWEEP_STUMBLE_SWAY: float = 0.75  # sway / scrambling-step strength of the stumble (0..1)
 const ANIM_GETUP_KNEEL: String = "getup_kneel"
 # Stumble-down tuning (presentation only).
 const STUMBLE_KD_MIN: float = 0.65        # s of fighting for balance on a big knockdown...
@@ -2290,6 +2328,8 @@ const KO_BRAKE: float = 4.0              # 1/s: how hard his legs brake his hips
 const KO_STEP_LEN: float = 0.1            # short shuffles that put a foot back under him
 const KO_IMPULSE_SHARE: float = 0.15      # the KO shot's shove while he's still on his feet (he takes it, then sways)
 const KO_SUPPORT_WEIGHT: float = 0.85     # his legs carry this much of him while they hold (up to standing height)
+const KO_CROUCH: float = 0.03         # m lower than his stance he stands while out on his feet (STUMBLE_CROUCH is the knockdown's)
+const UNBLADE_PAIRS: Array = [["pelvis", "chest"], ["pelvis", "lead_thigh"], ["pelvis", "rear_thigh"]] # see _unblade_rest
 const STUMBLE_STEP_TIME: float = 0.28     # one catch step
 const STUMBLE_STEP_LEN: float = 0.26
 const STUMBLE_STEP_LIFT: float = 0.09
@@ -2590,7 +2630,10 @@ func _drive_stumble(delta: float) -> void:
 		var flat: float = Vector2(fp.x - pelvis.global_position.x, fp.z - pelvis.global_position.z).length()
 		if fp.y < 0.2:
 			under = maxf(under, 1.0 - smoothstep(0.25, 0.6, flat))
-	var h_t: float = _stand_h - STUMBLE_CROUCH - STUMBLE_SAG * smoothstep(0.35, 1.0, u)
+	# (Out on his feet he stands nearly at his own height: the crouch is for the short knockdown
+	# stumble. With all of it his legs held him above the support's target and the support let go.)
+	var crouch: float = KO_CROUCH if _ko_long else STUMBLE_CROUCH
+	var h_t: float = _stand_h - crouch - STUMBLE_SAG * smoothstep(0.35, 1.0, u)
 	# Most of his weight is carried (the legs are still under him), plus a spring to his standing
 	# height; never more than 1.15x his weight (he can't float), and only with a foot under him.
 	# (The leg muscles push too, so the carried share fades out at standing height: without that the
@@ -2650,6 +2693,21 @@ func _drive_stumble(delta: float) -> void:
 		var f: Vector3 = (want - fp) * k - vel * STUMBLE_FOOT_KD
 		f = f.limit_length(STUMBLE_FOOT_FORCE_MAX) * s
 		shin.apply_force(f, fp - shin.global_position)
+
+
+## Out on his feet: the muscles stop holding the bladed stance (hips turned off the shoulders,
+## HIP_BLADE). Held for seconds, that twist rocked his hips and folded his trunk over long before
+## his legs went; squared up, he stands the way the delayed KO was tuned. Removes the twist about
+## the pelvis's up axis from the spine's and hips' rest pose (keeps every bend).
+func _unblade_rest() -> void:
+	for pair: Array in UNBLADE_PAIRS:
+		if not _rag_rest.has(pair):
+			continue
+		var q: Quaternion = (_rag_rest[pair] as Basis).get_rotation_quaternion()
+		var twist: Quaternion = Quaternion(0.0, q.y, 0.0, q.w)
+		if twist.length() < 0.0001:
+			continue
+		_rag_rest[pair] = Basis(q * twist.normalized().inverse())
 
 
 func _remember_stand_pose() -> void:
@@ -2798,7 +2856,7 @@ func _play_anim(anim_name: String) -> bool:
 ## Weak at first, so he folds over the shot and his legs give under real gravity; firmer on the
 ## knee, soft enough to heave and to be knocked about by shots; strongest as he pushes back up.
 ## A hard shot hands the same ragdoll to the knockdown (start_ragdoll), going limp from the knee.
-func _start_kneel_ragdoll(total_frames: int) -> void:
+func _start_kneel_ragdoll(total_frames: int, swept: bool = false) -> void:
 	_build_ragdoll()
 	_kneel_rag = true
 	_kneel_total = maxi(1, total_frames)
@@ -2820,9 +2878,16 @@ func _start_kneel_ragdoll(total_frames: int) -> void:
 			carried = (_part_vel[part] as Vector3).limit_length(RAG_CARRY_MAX)
 		carried.y = maxf(carried.y, -0.2)
 		rb.linear_velocity = carried
-	# Folds round the shot: hips go back, chest and head come forward and down.
-	(_rag_bodies["pelvis"] as RigidBody3D).linear_velocity += away * KNEEL_FOLD_HIPS * fold
-	(_rag_bodies["chest"] as RigidBody3D).linear_velocity += (-away * KNEEL_FOLD_CHEST + Vector3.DOWN * 0.4) * fold
+	if swept:
+		# Leg kicked out from under him: the hips drop and twist off the kicked leg, the chest
+		# pitches forward over the knee as the lead hand reaches down.
+		var side: Vector3 = global_transform.basis.x
+		(_rag_bodies["pelvis"] as RigidBody3D).linear_velocity += (Vector3.DOWN * SWEEP_KNEE_DROP + side * 0.3) * fold
+		(_rag_bodies["chest"] as RigidBody3D).linear_velocity += (-away * 0.25 + Vector3.DOWN * 0.3) * fold
+	else:
+		# Folds round the shot: hips go back, chest and head come forward and down.
+		(_rag_bodies["pelvis"] as RigidBody3D).linear_velocity += away * KNEEL_FOLD_HIPS * fold
+		(_rag_bodies["chest"] as RigidBody3D).linear_velocity += (-away * KNEEL_FOLD_CHEST + Vector3.DOWN * 0.4) * fold
 	kneel_debug = {"started": true}
 
 

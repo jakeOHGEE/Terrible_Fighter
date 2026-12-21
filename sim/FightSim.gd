@@ -267,6 +267,10 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * f.move_moving_pm / 1000
 	if f.move_surge != 0:
 		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
+	if MoveDB.is_leg_kick(move_id):
+		# Leg-kick spam: each leg kick still "hot" from the last few seconds makes this one dearer.
+		cost += cost * Cfg.LEG_HEAT_COST_PERMILLE / 1000 * f.leg_heat / 1000
+		f.leg_heat += Cfg.LEG_HEAT_PER_KICK
 	_spend_stamina(f, cost)
 	if f.is_gassed() and not was_gassed:
 		events.append({"type": "gassed", "fighter": i})
@@ -870,19 +874,19 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			d.ko_stumble = Cfg.KO_STUMBLE_MIN_FRAMES \
 				+ (Cfg.KO_STUMBLE_MAX_FRAMES - Cfg.KO_STUMBLE_MIN_FRAMES) * state.roll_permille() / 1000
 		d.kneel_timer = 0
+		d.kneel_sweep = 0
 		_finish(d_idx, FightState.RESULT_KO, events)
 		return
 	var flash: bool = false
 	if (d.kd_protect == 0 and not out_of_health and zone == MoveDB.ZONE_HEAD and mult > 1000
 			and d.hp_head * 1000 < Cfg.MAX_HP_HEAD * Cfg.FLASH_KD_HEAD_PERMILLE):
 		flash = state.roll_permille() < Cfg.FLASH_KD_CHANCE_PERMILLE
-	# A leg kick doesn't knock anyone out: when it takes the legs it's a slip, not a knockdown.
+	# A leg kick doesn't knock anyone out: when it takes the legs it's a sweep, not a knockdown.
 	# Never in the grace period after getting up (no sweeping him again the moment he's up).
 	if zone == MoveDB.ZONE_LEGS and not out_of_health and not flash and not burst:
 		if Reaction.in_grace(d) or kneeling: # on a knee his legs are already out from under him
 			return
-		if balance_drop or _slip_roll(d, bool(r.get("one_leg", false))):
-			_slip(d_idx, events)
+		_sweep_check(a, d_idx, balance_drop, bool(r.get("one_leg", false)), mult > 1000, events)
 		return
 	# Hurt on a knee and caught with a hard one: down for a real count.
 	var hard_on_knee: bool = kneeling and dmg >= Cfg.KNEEL_DROP_DAMAGE
@@ -896,12 +900,18 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 
 ## Body shots took his wind: he clutches his body and takes a knee for 1.5-2.5 s. Not a knockdown
 ## (no count, the clock runs, no neutral corner). No guard, no controls, and he can be hit there.
-func _kneel(d_idx: int, events: Array[Dictionary]) -> void:
+## A leg sweep uses the same kneel, shorter (sweep = true: his legs went, he isn't winded).
+func _kneel(d_idx: int, events: Array[Dictionary], sweep: bool = false) -> void:
 	var d: FighterState = fighter(d_idx)
 	if not Reaction.can_enter(d, Reaction.State.KNEELING):
 		return
-	d.kneel_timer = Cfg.KNEEL_MIN_FRAMES \
-		+ (Cfg.KNEEL_MAX_FRAMES - Cfg.KNEEL_MIN_FRAMES) * state.roll_permille() / 1000
+	if sweep:
+		d.kneel_timer = Cfg.SWEEP_KNEE_MIN_FRAMES \
+			+ (Cfg.SWEEP_KNEE_MAX_FRAMES - Cfg.SWEEP_KNEE_MIN_FRAMES) * state.roll_permille() / 1000
+	else:
+		d.kneel_timer = Cfg.KNEEL_MIN_FRAMES \
+			+ (Cfg.KNEEL_MAX_FRAMES - Cfg.KNEEL_MIN_FRAMES) * state.roll_permille() / 1000
+	d.kneel_sweep = 1 if sweep else 0
 	d.burst_body = 0
 	d.burst_head = 0
 	d.move_id = MoveDB.NONE
@@ -914,20 +924,122 @@ func _kneel(d_idx: int, events: Array[Dictionary]) -> void:
 	d.blocking = 0
 	d.vel_fwd = 0
 	d.vel_side = 0
-	events.append({"type": "kneel", "fighter": d_idx, "frames": d.kneel_timer})
+	events.append({"type": "kneel", "fighter": d_idx, "frames": d.kneel_timer, "sweep": sweep})
 
 
-## Does a leg kick sweep him? Only if he's on one leg or moving; more with momentum and the
-## damage his legs have taken.
+## A leg kick landed clean: it fills his sweep meter (less if the kicker has been throwing them
+## lately). Once the meter is full, or the kick knocked him clean off balance, it may sweep him:
+## to one knee, a stumble or the canvas (_sweep_outcome). Then the meter empties and he is immune.
+func _sweep_check(a: FighterState, d_idx: int, balance_drop: bool, one_leg: bool, counter: bool,
+		events: Array[Dictionary]) -> void:
+	var d: FighterState = fighter(d_idx)
+	if d.sweep_immune > 0:
+		return
+	var build: int = Cfg.SWEEP_BUILD_PER_KICK \
+		* (1000 + Cfg.SWEEP_BUILD_LEG_DAMAGE_PERMILLE * d.leg_damage_pm() / 1000) / 1000
+	var earlier: int = maxi(0, a.leg_heat - Cfg.LEG_HEAT_PER_KICK) # this kick's own heat doesn't count
+	build = build * 1000 / (1000 + Cfg.LEG_HEAT_BUILD_LOSS_PERMILLE * earlier / 1000)
+	d.sweep_build = mini(Cfg.SWEEP_THRESHOLD, d.sweep_build + build)
+	if not balance_drop and (d.sweep_build < Cfg.SWEEP_THRESHOLD or not _slip_roll(d, one_leg)):
+		return
+	var outcome: int = _sweep_outcome(d, one_leg or counter, balance_drop)
+	d.sweep_build = 0
+	d.sweep_immune = Cfg.SWEEP_IMMUNE_FRAMES
+	events.append({"type": "swept", "fighter": d_idx, "outcome": outcome,
+		"outcome_name": SWEEP_NAMES[outcome]})
+	match outcome:
+		SWEEP_KNEE:
+			_kneel(d_idx, events, true)
+		SWEEP_STUMBLE:
+			_sweep_stumble(d_idx, events)
+		_:
+			_slip(d_idx, events)
+
+
+## Sweep outcomes (the "swept" event's "outcome").
+const SWEEP_KNEE: int = 0
+const SWEEP_STUMBLE: int = 1
+const SWEEP_RAGDOLL: int = 2
+const SWEEP_NAMES: Array[String] = ["knee", "stumble", "ragdoll"]
+
+
+## Meter full: does this leg kick take his legs? A roll, higher on one leg, moving, or on bad legs.
 func _slip_roll(d: FighterState, one_leg: bool) -> bool:
-	var speed: int = absi(d.vel_fwd) + absi(d.vel_side)
-	var moving: bool = speed > Cfg.PLANT_SPEED
-	if not one_leg and not moving:
-		return false
-	var chance: int = Cfg.SLIP_ONE_LEG_PERMILLE if one_leg else Cfg.SLIP_MOVING_PERMILLE
-	chance += Cfg.SLIP_MOMENTUM_PERMILLE * mini(1000, speed * 1000 / (Cfg.WALK_FWD_MM * 16)) / 1000
-	chance += Cfg.SLIP_LEG_DAMAGE_PERMILLE * (Cfg.MAX_HP_LEGS - d.hp_legs) / Cfg.MAX_HP_LEGS
+	var chance: int = Cfg.SLIP_BASE_PERMILLE
+	if one_leg:
+		chance += Cfg.SLIP_ONE_LEG_PERMILLE
+	chance += Cfg.SLIP_MOMENTUM_PERMILLE * _speed_pm(d) / 1000
+	chance += Cfg.SLIP_LEG_DAMAGE_PERMILLE * d.leg_damage_pm() / 1000
 	return state.roll_permille() < mini(chance, Cfg.SLIP_MAX_PERMILLE)
+
+
+## How fast he's moving, 0..1000 of full walking speed.
+func _speed_pm(d: FighterState) -> int:
+	return mini(1000, (absi(d.vel_fwd) + absi(d.vel_side)) * 1000 / (Cfg.WALK_FWD_MM * Cfg.VEL_SCALE))
+
+
+## The sweep's weights for this moment (knee, stumble, ragdoll), shifted by context: caught out
+## (mid-strike / on one leg, moving fast, tired, knocked off balance) -> bigger outcomes; set
+## (blocking, standing still) -> the stumble.
+func sweep_weights(d: FighterState, caught_out: bool, balance_drop: bool) -> Array[int]:
+	var w_knee: int = Cfg.SWEEP_KNEE_WEIGHT
+	var w_stumble: int = Cfg.SWEEP_STUMBLE_WEIGHT
+	var w_rag: int = Cfg.SWEEP_RAGDOLL_WEIGHT
+	var big: int = 0
+	if caught_out:
+		big += 1
+	if _speed_pm(d) > Cfg.SWEEP_FAST_PERMILLE:
+		big += 1
+	if d.stamina * 1000 < d.max_stamina * Cfg.SWEEP_TIRED_PERMILLE:
+		big += 1
+	if balance_drop:
+		big += 1
+	var settled: int = 0
+	if d.blocking != 0:
+		settled += 1
+	if d.still_frames >= Cfg.PLANTED_FRAMES:
+		settled += 1
+	for k: int in big:
+		var t: int = mini(Cfg.SWEEP_SHIFT, w_stumble)
+		w_stumble -= t
+		w_knee += t - t / 2
+		w_rag += t / 2
+	for k: int in settled:
+		var from_knee: int = mini(Cfg.SWEEP_SHIFT * 2 / 3, w_knee)
+		var from_rag: int = mini(Cfg.SWEEP_SHIFT - Cfg.SWEEP_SHIFT * 2 / 3, w_rag)
+		w_knee -= from_knee
+		w_rag -= from_rag
+		w_stumble += from_knee + from_rag
+	return [w_knee, w_stumble, w_rag]
+
+
+func _sweep_outcome(d: FighterState, caught_out: bool, balance_drop: bool) -> int:
+	var w: Array[int] = sweep_weights(d, caught_out, balance_drop)
+	var total: int = w[0] + w[1] + w[2]
+	if total <= 0:
+		return SWEEP_STUMBLE
+	var roll: int = state.roll_permille() * total / 1000
+	if roll < w[0]:
+		return SWEEP_KNEE
+	if roll < w[0] + w[1]:
+		return SWEEP_STUMBLE
+	return SWEEP_RAGDOLL
+
+
+## Leg swept but he keeps his feet: a moment with no footing (can't move or strike, can still
+## block). Not a knockdown. Reuses the damaged-legs stumble.
+func _sweep_stumble(d_idx: int, events: Array[Dictionary]) -> void:
+	var d: FighterState = fighter(d_idx)
+	if Reaction.is_down(d):
+		return
+	d.stumble = maxi(d.stumble, Cfg.SWEEP_STUMBLE_FRAMES)
+	d.buffered_move = MoveDB.NONE
+	d.buffered_move2 = MoveDB.NONE
+	d.buffer_frames = 0
+	d.evade_type = 0
+	d.vel_fwd = 0
+	d.vel_side = 0
+	events.append({"type": "stumble", "fighter": d_idx, "sweep": true, "frames": d.stumble})
 
 
 ## Swept off his feet by a leg kick: down for a moment, then up. No count, no knockdown rules.
@@ -1020,6 +1132,7 @@ func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 
 		return
 	d.kd_kind = kind
 	d.kneel_timer = 0
+	d.kneel_sweep = 0
 	d.caught_leg = 0
 	d.kd_damage = d.recent_damage
 	d.kd_protect = 0
@@ -1236,8 +1349,14 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.kd_timer -= 1
 		if f.kd_timer == 0:
 			_recover_from_knockdown(i, events)
+	f.sweep_build = maxi(0, f.sweep_build - Cfg.SWEEP_BUILD_DECAY)
+	f.leg_heat = maxi(0, f.leg_heat - Cfg.LEG_HEAT_DECAY)
+	if f.sweep_immune > 0 and not Reaction.is_down(f): # only counts while he's on his feet
+		f.sweep_immune -= 1
 	if f.kneel_timer > 0:
 		f.kneel_timer -= 1
+		if f.kneel_timer == 0:
+			f.kneel_sweep = 0
 		if f.kneel_timer == 0 and f.is_ko == 0:
 			# Back on his feet: a moment of regaining footing (no second kneel straight away).
 			f.kd_protect = maxi(f.kd_protect, Cfg.KNEEL_PROTECT_FRAMES)
@@ -1342,8 +1461,12 @@ func _end_round(events: Array[Dictionary]) -> void:
 		fighter(ci).caught_leg = 0
 		fighter(ci).slip_timer = 0
 		fighter(ci).kneel_timer = 0
+		fighter(ci).kneel_sweep = 0
 		fighter(ci).ko_stumble = 0
 		fighter(ci).stumble = 0
+		fighter(ci).sweep_build = 0
+		fighter(ci).sweep_immune = 0
+		fighter(ci).leg_heat = 0
 	events.append({"type": "round_end", "round": state.round})
 	_score_round(events)
 	for i: int in 2:

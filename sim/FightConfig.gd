@@ -250,14 +250,44 @@ const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
 const NEUTRAL_WALK_MM: int = 30          # per frame
 # After a knockdown the clock stops; once the downed fighter is up both walk back to their own
 # corners (no strikes), stand there a moment, and the round goes on from there.
-# Leg-kick slips: a leg kick can sweep a fighter who is on one leg or moving. A slip is not a
-# knockdown (no count, no clock stop, no knockdown rules): down briefly, then straight back up.
+# Leg-kick sweeps (reaction phase 4). A leg kick can take a fighter's legs, but only once it has
+# worn them down: every clean leg kick fills a SWEEP METER on the man it lands on, which drains
+# again over time. Only when it is full can a leg kick sweep him, and even then it's a roll
+# (SLIP_* chances). A sweep empties the meter and makes him immune for a while.
+const SWEEP_THRESHOLD: int = 1000           # meter full = a leg kick can sweep him
+const SWEEP_BUILD_PER_KICK: int = 400       # a clean leg kick fills this much (3 to fill it, fresh)...
+const SWEEP_BUILD_LEG_DAMAGE_PERMILLE: int = 500 # ...up to 50% more as his legs are chopped down
+const SWEEP_BUILD_DECAY: int = 3            # per frame: a full meter drains in ~5.5 s
+const SWEEP_IMMUNE_FRAMES: int = 300        # after a sweep: 5 s on his feet with no sweep at all
+# Anti-spam, on the kicker: every leg kick thrown adds LEG_HEAT_PER_KICK to his "leg heat", which
+# fades again. The hotter he is, the less each leg kick builds and the more stamina it costs.
+const LEG_HEAT_PER_KICK: int = 1000
+const LEG_HEAT_DECAY: int = 6               # per frame: one kick's heat is gone in ~2.8 s
+const LEG_HEAT_BUILD_LOSS_PERMILLE: int = 600 # build / (1 + 0.6 per earlier kick still hot)
+const LEG_HEAT_COST_PERMILLE: int = 250     # +25% stamina per earlier kick still hot
+# Once the meter is full: the chance a clean leg kick sweeps him (it used to need him on one leg
+# or moving, with no meter; now lower, and possible standing too).
+const SLIP_BASE_PERMILLE: int = 120         # standing his ground
+const SLIP_ONE_LEG_PERMILLE: int = 150      # plus this when caught on one leg (kicking, checking, held)
+const SLIP_MOMENTUM_PERMILLE: int = 150     # plus up to this much at full walking speed
+const SLIP_LEG_DAMAGE_PERMILLE: int = 200   # plus up to this much as the legs are chopped down
+const SLIP_MAX_PERMILLE: int = 450
+# What a sweep does (weights, any scale): drops him to one knee (short KNEELING), takes a leg but
+# he keeps his feet (a STUMBLING moment), or the full fall (RAGDOLLED, "caught off guard").
+const SWEEP_KNEE_WEIGHT: int = 450
+const SWEEP_STUMBLE_WEIGHT: int = 400
+const SWEEP_RAGDOLL_WEIGHT: int = 150
+# Context: each "caught out" sign (mid-strike or on one leg, moving fast, tired, knocked off
+# balance) moves SWEEP_SHIFT from the stumble to the knee and the fall (half each); each "set"
+# sign (blocking, standing still) moves it back to the stumble (2/3 from the knee, 1/3 from the fall).
+const SWEEP_SHIFT: int = 150
+const SWEEP_FAST_PERMILLE: int = 600        # moving faster than 60% of walking speed = fast
+const SWEEP_TIRED_PERMILLE: int = 300       # under 30% of his max stamina = tired
+const SWEEP_KNEE_MIN_FRAMES: int = 60       # knee outcome: down 1 s ...
+const SWEEP_KNEE_MAX_FRAMES: int = 90       # ... to 1.5 s (much shorter than a body-shot kneel)
+const SWEEP_STUMBLE_FRAMES: int = 40        # stumble outcome: can't move or strike (can block)
+# Full fall (ragdoll outcome): down briefly, then straight back up. No count, no clock stop.
 const SLIP_FRAMES: int = 150                # on the canvas + getting up (2.5 s)
-const SLIP_ONE_LEG_PERMILLE: int = 250      # chance when caught on one leg (kicking, checking, held)
-const SLIP_MOVING_PERMILLE: int = 40        # chance when just moving...
-const SLIP_MOMENTUM_PERMILLE: int = 200     # ...plus up to this much at full walking speed
-const SLIP_LEG_DAMAGE_PERMILLE: int = 300   # plus up to this much as the legs are chopped down
-const SLIP_MAX_PERMILLE: int = 650
 # Damaged legs (priority 12). "Leg damage" below = share of the legs' health gone, 0..1000.
 const BLOCKED_LEG_KICK_KICKER_PERMILLE: int = 250 # a leg kick into a low guard: the kicker's shin takes this share
 const LEG_PLANT_EXTRA_FRAMES: int = 14      # planting takes up to this many frames longer...

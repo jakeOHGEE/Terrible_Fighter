@@ -93,6 +93,10 @@ func on_event(e: Dictionary, move_is_kick: bool) -> void:
 		"slipped_down":
 			play("knockdown", -6.0, 0.05)
 			crowd_swell(4.0)
+		"swept":
+			if int(e["outcome"]) != 2: # the full fall is "slipped_down" above
+				play("knockdown", -12.0, 0.08)
+				crowd_swell(3.0)
 		"cage":
 			play("fence", -6.0, 0.08)
 		"round_start":
