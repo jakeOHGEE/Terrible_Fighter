@@ -6,8 +6,8 @@ extends RefCounted
 ## "lead_hand" / "rear_hand" (guard offset, m). Clips never move the fighter or change timing:
 ## the sim alone decides where he is and when strikes land.
 ##
-##   guard_bounce - between exchanges: rocking on the balls of the feet, hands pumping a little.
-##                  Looped on the clock.
+##   guard_bounce - between exchanges: the weight rocks from the lead foot to the rear foot and back
+##                  over planted feet (no bobbing), hands pumping a little. Looped on the clock.
 ##   walk         - while stepping: shoulders counter-rotate against the stepping foot and the
 ##                  hips drop as the weight lands. Driven by the step's own progress (0..1), so
 ##                  it always matches the feet.
@@ -15,12 +15,12 @@ extends RefCounted
 ## clip -> {length (s, for clocked clips), loop, tracks: {track: [[t, Vector3], ...]}}
 const CLIPS: Dictionary = {
 	"guard_bounce": {
-		"length": 0.86,
+		"length": 1.9,
 		"tracks": {
-			"off": [[0.0, Vector3(0, 0.0, 0)], [0.25, Vector3(0.006, -0.028, 0)], [0.5, Vector3(0, -0.004, 0)],
-				[0.75, Vector3(-0.006, -0.026, 0)], [1.0, Vector3(0, 0.0, 0)]],
-			"rot": [[0.0, Vector3(0, 0.0, 0)], [0.25, Vector3(-0.015, 0.035, 0.012)], [0.5, Vector3(0, 0.0, 0)],
-				[0.75, Vector3(-0.015, -0.035, -0.012)], [1.0, Vector3(0, 0.0, 0)]],
+			"off": [[0.0, Vector3(0, -0.004, 0)], [0.25, Vector3(-0.012, -0.012, -0.022)], [0.5, Vector3(0, -0.004, 0)],
+				[0.75, Vector3(0.012, -0.014, 0.022)], [1.0, Vector3(0, -0.004, 0)]],
+			"rot": [[0.0, Vector3(0, 0.0, 0)], [0.25, Vector3(-0.015, 0.04, 0.008)], [0.5, Vector3(0, 0.0, 0)],
+				[0.75, Vector3(-0.005, -0.04, -0.008)], [1.0, Vector3(0, 0.0, 0)]],
 			"lead_hand": [[0.0, Vector3(0, 0, 0)], [0.25, Vector3(0, -0.012, -0.02)], [0.5, Vector3(0, 0.004, 0.005)],
 				[0.75, Vector3(0, -0.01, -0.012)], [1.0, Vector3(0, 0, 0)]],
 			"rear_hand": [[0.0, Vector3(0, 0, 0)], [0.25, Vector3(0, -0.008, 0.006)], [0.5, Vector3(0, 0.003, 0)],

@@ -82,6 +82,10 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   hips ride over the feet), knees stay bent, rear foot turned out and up on its ball, hips turn into
   sideways steps with the shoulders a beat behind. Sim speeds / balance untouched. Not yet seen by
   the owner. See AGENT_NOTES "Footwork pass".
+- Weight-transfer pass (done, branch `feature/footwork-weight`, rig only, from the owner's reference GIF): one foot
+  always on the canvas, first step comes at once, hips stand turned (never square) and square up into strikes,
+  heel push-off, support knee bends on kicks. Sim speeds / balance untouched. Not yet seen by the owner. See
+  AGENT_NOTES "Weight-transfer pass".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
@@ -90,7 +94,7 @@ Remaining phases, in order:
 `godot --headless --path . -s res://test/run_sim_tests.gd` (131 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
-`check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`
+`check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
 Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks).

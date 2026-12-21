@@ -29,6 +29,7 @@ func _init() -> void:
 			scene._snap_fighters()
 		var rig = scene._rigs[0]
 		var seq: Array = []          # step starts: side
+		var fresh: Array = []        # places in seq where he set off again after standing still
 		var last_t := {"lead": -1.0, "rear": -1.0}
 		var frames := 0; var crossed := 0; var narrow := 0; var wide := 0; var short := 0
 		var min_len := 9.0; var max_len := 0.0; var min_w := 9.0
@@ -56,6 +57,7 @@ func _init() -> void:
 					seq.append(side)
 					if burst_first == "?":
 						burst_first = side
+						fresh.append(seq.size() - 1)
 						bursts += 1
 						if side == leg[2]: burst_ok += 1
 						if OS.has_environment("FWDBG"): print("   burst ", bursts, " starts ", side, " at frame ", sim.state.frame - f0)
@@ -74,6 +76,9 @@ func _init() -> void:
 		var follows := 0; var repeats := 0
 		for i in range(1, seq.size()):
 			if seq[i] != seq[i - 1]: follows += 1
+			# Three steps (rear, lead, rear), a pause, then rear again is right: he sets off with the
+			# correct foot. Only the same foot twice within one spell of walking is a stutter.
+			elif i in fresh: pass
 			else: repeats += 1
 		var first_ok := "-" if leg[2] == "" or bursts == 0 else "%d/%d" % [burst_ok, bursts]
 		print("%-13s steps %2d  alternates %2d  same foot twice %2d  starts with right foot %s  | stance length %.2f-%.2f m  min width %.2f  crossed %d%%  narrow %d%%  bunched %d%%  over-wide %d%%" % [
@@ -83,7 +88,7 @@ func _init() -> void:
 		var ok: bool = crossed == 0 and seq.size() > 0
 		if mode != -1:
 			# Walking: the right foot starts, the other one follows every time, stance keeps shape.
-			ok = ok and burst_ok * 5 >= bursts * 4 and repeats <= (2 if mode < -1 else 0) \
+			ok = ok and burst_ok * 5 >= bursts * 4 and repeats <= (1 if mode < -1 else 0) \
 				and narrow == 0 and short == 0 and wide == 0
 		else:
 			ok = ok and narrow * 100 / maxi(1, frames) <= 3 and short * 100 / maxi(1, frames) <= 3
