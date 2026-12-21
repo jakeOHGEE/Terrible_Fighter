@@ -74,6 +74,7 @@ var landed_last: int = 0       # 1 if his current / last strike landed clean (pu
 var stumble: int = 0           # frames left of a stumble on damaged legs
 var feint_lock: int = 0        # frames after a feint before he can strike again
 var since_feint: int = 999     # frames since the last feint
+var kneel_timer: int = 0       # frames left on one knee after a body-shot burst (not a knockdown)
 var slip_timer: int = 0        # frames left on the canvas after a leg kick swept him (not a knockdown)
 
 var push_x: int = 0            # remaining knockback (mm)
@@ -105,6 +106,7 @@ func copy_from(o: Object) -> void:
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
 	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; slip_timer = o.slip_timer
+	kneel_timer = o.kneel_timer
 	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
 	landed_last = o.landed_last
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
@@ -127,7 +129,7 @@ func to_ints() -> PackedInt64Array:
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
-		move_moving_pm, move_surge,
+		move_moving_pm, move_surge, kneel_timer,
 	])
 
 
