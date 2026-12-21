@@ -14,7 +14,7 @@ func _init() -> void:
 	var out: String = args[0].replace("\\", "/")
 	var dir: String = OS.get_environment("TF_KEY_DIR")
 	if dir == "":
-		dir = OS.get_environment("USERPROFILE").replace("\\", "/") + "/TerribleFighter-keys"
+		dir = OS.get_environment("USERPROFILE").replace("\\", "/") + "/OneDrive/Documents/key"
 	var key: CryptoKey = CryptoKey.new()
 	if key.load(dir + "/private.key") != OK:
 		printerr("No private key at ", dir, "/private.key - run tools/make_keys.gd first.")
