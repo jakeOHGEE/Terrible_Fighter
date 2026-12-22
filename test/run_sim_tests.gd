@@ -10,6 +10,14 @@ func _init() -> void:
 	var failed: int = 0
 	var runner: RefCounted = SimScenarios.new()
 	var names: Array[String] = SimScenarios.all_tests()
+	# SIM_PART=k/n runs every n-th test from k (0..n-1), to spread them over several processes.
+	var part: PackedStringArray = OS.get_environment("SIM_PART").split("/")
+	if part.size() == 2:
+		var mine: Array[String] = []
+		for i: int in names.size():
+			if i % int(part[1]) == int(part[0]):
+				mine.append(names[i])
+		names = mine
 	for n: String in names:
 		var err: String = runner.call(n)
 		if err == "":

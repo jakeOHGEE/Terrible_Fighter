@@ -52,6 +52,10 @@ const CAM_BEHIND: int = 1 # over P1's right shoulder, Fight Night style (the old
 const CAM_NAMES: Array[String] = ["Camera: side", "Camera: behind"]
 var cam_mode: int = CAM_SIDE
 var stick_override: Array = [null, null] # a Vector2 replaces that player's stick (tests)
+var head_override: Array = [null, null] # ...and his right stick
+var _head_mem: Array[Dictionary] = [{}, {}]
+var _head_latch: Array[bool] = [false, false] # like _move_latch, for the right stick / arrows
+var _latched_view: Transform3D = Transform3D.IDENTITY
 var paused: bool = false
 ## Main menu (world/MainMenu.gd). The game opens on it; the automated tests run without a window
 ## and go straight into a fight, as before. Set this false before adding the scene to skip it.
@@ -399,24 +403,37 @@ func _physics_process(_delta: float) -> void:
 	_handle_debug_buttons()
 	if paused or menu_open:
 		return
-	var p1: int = PadInput.read_keyboard()
+	# Head movement is camera-relative too: the right stick / arrows go the way you push on screen.
+	# (Through the picture as it is right now, not _view_xf: moving the head can't turn the camera back.)
+	var turn: Array[float] = [0.0, 0.0]
+	for i: int in 2:
+		turn[i] = PadInput.screen_head_turn(_latched_view if _head_latch[i] else _camera.global_transform, _curr_pos[i], _curr_pos[1 - i])
+	var p1: int = PadInput.read_keyboard(turn[0])
 	var sticks: Array[Vector2] = [PadInput.keyboard_stick(), Vector2.ZERO]
 	for d: int in _p1_pads:
-		p1 |= PadInput.read_pad(d)
+		var pad: int = PadInput.read_pad(d, turn[0])
+		p1 |= pad & ~FightInput.HEAD_MASK if p1 & FightInput.HEAD_MASK else pad # one stick moves the head
 		sticks[0] += PadInput.pad_stick(d)
 	if _menu_mask_pending:
 		_menu_mask_pending = false
-		_menu_held = p1
+		_menu_held = p1 & ~FightInput.HEAD_MASK
 	_menu_held &= p1
 	p1 &= ~_menu_held
 	var p2: int
 	if _p2_pad >= 0:
-		p2 = PadInput.read_pad(_p2_pad)
+		p2 = PadInput.read_pad(_p2_pad, turn[1])
 		sticks[1] = PadInput.pad_stick(_p2_pad)
 	elif stick_override[1] != null:
 		p2 = 0 # a test drives P2's stick: the AI stays out
 	else:
 		p2 = _ai.think(sim.state, 1, ai_mode)
+	if head_override[0] != null:
+		p1 |= PadInput.head_from_stick(_head_mem[0], head_override[0], turn[0])
+	if head_override[1] != null:
+		p2 |= PadInput.head_from_stick(_head_mem[1], head_override[1], turn[1])
+	var head_keys: int = FightInput.HEAD_MASK | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK | FightInput.SLIP_BACK
+	_head_latch[0] = _head_latch[0] and p1 & head_keys != 0 # let go: follow the camera again
+	_head_latch[1] = _head_latch[1] and p2 & head_keys != 0
 	# Movement is camera-relative: the stick's screen direction becomes the sim's
 	# toward / away / circle bits here, so the sim never sees the camera.
 	var human: Array[bool] = [true, _p2_pad >= 0 or stick_override[1] != null]
@@ -668,7 +685,7 @@ func _on_event(e: Dictionary) -> void:
 				_fov_kick = maxf(_fov_kick, clampf(float(e["damage"]) / 40.0, 2.0, 4.5) * (0.3 if reduced_motion else 1.0))
 			_last_defender = d
 			if bool(e.get("punish", false)):
-				var into: String = "DUCKED INTO IT" if int(e["evade"]) == FightInput.EVADE_DUCK \
+				var into: String = "DIPPED INTO IT" if int(e["evade"]) == FightInput.EVADE_DUCK \
 					else "SLIPPED INTO IT"
 				_message("%s  x%.2f" % [into, float(e["mult"]) / 1000.0], Color(1, 0.55, 0.1))
 				_kick_camera(d, 1.6)
@@ -676,7 +693,8 @@ func _on_event(e: Dictionary) -> void:
 				_message("AROUND THE GUARD", Color(0.9, 0.9, 0.9))
 			elif String(e.get("counter_kind", "")) != "":
 				var names: Dictionary = {"one_leg": "CAUGHT ON ONE LEG", "caught_moving": "CAUGHT MOVING",
-					"stopped": "TEEP STOPS THE PRESSURE"}
+					"stopped": "TEEP STOPS THE PRESSURE",
+					"leaning": "CAUGHT LEANING BACK", "out_of_position": "FOUND THE HEAD"}
 				_message("%s  x%.2f" % [names.get(String(e["counter_kind"]), "COUNTER"),
 					float(e["mult"]) / 1000.0], Color(1, 0.8, 0.2))
 			elif bool(e["counter"]):
@@ -711,7 +729,8 @@ func _on_event(e: Dictionary) -> void:
 			if int(e["fighter"]) == 0:
 				_message("GASSED  -  strikes are slow and weak", Color(0.6, 1.0, 0.6))
 		"evaded":
-			_message("SLIPPED", Color(0.6, 0.9, 1.0))
+			_message("%s%s" % ["TIMED " if bool(e["timed"]) else "", "LEAN BACK" if bool(e["pulled"]) else "SLIP"],
+				Color(0.6, 0.9, 1.0) if not bool(e["timed"]) else Color(0.5, 1.0, 0.85))
 		"guard_break":
 			_message("GUARD BROKEN - GET OUT OF RANGE", Color(1, 0.5, 0.2))
 		"knockdown":
@@ -942,8 +961,10 @@ func set_camera_mode(mode: int) -> void:
 		return
 	# A stick already held keeps moving the way it was going until it is let go.
 	_latched_cam = _view_xf
+	_latched_view = _camera.global_transform
 	_latched_fov = _view_fov
 	_move_latch = [true, true]
+	_head_latch = [true, true]
 	cam_mode = mode
 	_message(CAM_NAMES[cam_mode], Color.WHITE, 60)
 	_snap_camera()
@@ -1314,9 +1335,15 @@ const CONTROLS: Array = [
 		["Guard as it lands", "Guard as it lands", "Catch a body kick / teep, then punch"],
 		["RT mid-combo", "Space mid-combo", "Cancel the queued strikes"],
 		["RT early in a strike", "Space early in a strike", "Feint (pull it back)"],
-		["RS flick L / R", "Left / Right", "Slip left / right"],
-		["RS flick down", "Down", "Duck"],
-		["Hold the flick", "Hold the arrow", "Stay slipped (costs stamina)"],
+	]],
+	["HEAD MOVEMENT  (the way you push on screen)", [
+		["Right stick", "Hold the arrows", "Head goes that way on screen"],
+		["RS flick at him", "Tap toward him", "Quick dip, forward and under"],
+		["RS flick away", "Tap away from him", "Quick lean back"],
+		["RS flick across", "Tap across", "Quick slip to that side"],
+		["Punch while slipped", "Punch while slipped", "Counter from there"],
+		["Flick as it lands", "Tap as it lands", "Timed: faster counter"],
+		["Same way again", "Same way again", "You get read and caught"],
 	]],
 	["HANDS", [
 		["X", "J", "Jab"],
@@ -1340,11 +1367,13 @@ const CONTROLS: Array = [
 		["Teep walking in", "Teep walking in", "Momentum teep: big shove"],
 	]],
 	["COUNTERS", [
-		["They slip left", "They slip left", "Left hook (x2)"],
-		["They slip right", "They slip right", "Right hook (x2)"],
-		["They duck", "They duck", "Uppercut or knee (x2)"],
+		["They slip left", "They slip left", "Left hook (x2+)"],
+		["They slip right", "They slip right", "Right hook (x2+)"],
+		["They dip", "They dip", "Uppercut or knee (x2+)"],
+		["They lean back", "They lean back", "Step in: cross (x1.6)"],
+		["They stay slipped", "They stay slipped", "Straight punch (x1.4)"],
 		["They kick", "They kick", "Hit them on one leg (x1.6)"],
-		["They slip / duck", "They slip / duck", "Body or leg shot (x1.5)"],
+		["Head off the line", "Head off the line", "Body or leg shot (x1.5)"],
 		["They walk in", "They walk in", "Teep stops them (x1.5)"],
 	]],
 	["COMBOS  (alternate sides = fastest)", [
@@ -1750,8 +1779,8 @@ func _state_text(f: FighterState) -> String:
 		return "GUARD BROKEN"
 	if f.move_id != MoveDB.NONE:
 		return String(MoveDB.get_move(f.move_id)["name"]).to_upper()
-	if f.evade_type != 0:
-		return ["", "SLIP L", "SLIP R", "DUCK"][f.evade_type]
+	if f.head_zone != 0:
+		return ["", "SLIP L", "SLIP R", "DIP", "LEAN BACK"][f.head_zone]
 	if f.blocking == 1:
 		return "HIGH GUARD"
 	if f.blocking == 2:

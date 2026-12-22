@@ -10,7 +10,9 @@
 ## punishes: head-movement types this strike "catches". Rock-paper-scissors:
 ##   slip left  -> eaten by the left (lead) hook      slip right -> eaten by the right (rear) hook
 ##   duck       -> eaten by uppercuts and the knees
-## Any other head strike is evaded by an active slip/duck. Punishes do PUNISH multiplier damage.
+##   lean back  -> only as good as the distance: whatever still reaches him lands harder
+## Any other head strike misses a head that has moved off its line (sim/HeadMove.gd). Punishes do
+## PUNISH multiplier damage.
 ## limb: which hand or leg throws it. Combo flow between two strikes comes from the limbs
 ## (see flow() below), so a new strike only needs its limb to chain properly.
 extends RefCounted
@@ -85,7 +87,8 @@ const FLOW_NAMES: Array[String] = ["natural", "ok", "awkward"]
 const EVADE_NONE: int = 0
 const EVADE_SLIP_LEFT: int = 1
 const EVADE_SLIP_RIGHT: int = 2
-const EVADE_DUCK: int = 3
+const EVADE_DUCK: int = 3  # dipping forward and under
+const EVADE_BACK: int = 4  # leaning back
 
 const MOVES: Array[Dictionary] = [
 	{ # JAB

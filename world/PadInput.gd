@@ -1,5 +1,6 @@
 ## Reads a controller or the keyboard and packs it into one FightInput int.
-## This is the ONLY place analog values exist; everything is quantised to on/off bits here.
+## This is the ONLY place analog values exist; everything is quantised to bits here (the right stick
+## to a head position in 1/100 steps, see head_from_stick).
 extends RefCounted
 
 const FightInput := preload("res://sim/FightInput.gd")
@@ -7,7 +8,15 @@ const Cfg := preload("res://sim/FightConfig.gd")
 
 const STICK_DEADZONE: float = 0.35
 const TRIGGER_THRESHOLD: float = 0.4
-const FLICK_THRESHOLD: float = 0.6
+# Right stick: where the head goes. Any direction, any depth: 0 at HEAD_DEADZONE, all of it at HEAD_FULL.
+const HEAD_DEADZONE: float = 0.15
+const HEAD_FULL: float = 0.92
+# A flick is a quick slip on top: out past FLICK_OUT when FLICK_TICKS ago it wasn't over there yet
+# (no more than FLICK_FROM that way). Pushed out slower than that, the head just follows the stick.
+const FLICK_OUT: float = 0.75
+const FLICK_FROM: float = 0.25
+const FLICK_TICKS: int = 5
+const FLICK_RELEASE: float = 0.5
 ## Degrees past a sector edge before the movement direction switches to the neighbouring
 ## 45-degree sector, so a stick held near an edge or a slowly turning camera can't flicker.
 const SECTOR_HOLD_DEG: float = 12.0
@@ -111,12 +120,33 @@ static func sector_bits(sector: int) -> int:
 	return 0 if sector < 0 else _SECTOR_BITS[sector]
 
 
+# --------------------------------------------------------------------------- head movement (screen-relative)
+## How far to turn the right stick (radians, Vector2.rotated) so that pushing it moves the head that way
+## ON SCREEN: the stick is laid flat on the canvas as the camera sees it, then read from the fighter
+## (x = his right, y = toward the opponent). Same idea as screen_move_sector, but a plain turn: every
+## angle of the stick stays equally fine, where the squashed depth of the picture would cram them together.
+static func screen_head_turn(cam: Transform3D, me: Vector3, opp: Vector3) -> float:
+	var u: Vector3 = opp - me
+	u.y = 0.0
+	u = u.normalized() if u.length() > 0.0001 else Vector3(1, 0, 0)
+	var right: Vector3 = Vector3(cam.basis.x.x, 0.0, cam.basis.x.z)
+	return Vector2(right.dot(u.cross(Vector3.UP)), right.dot(u)).angle()
+
+
+## The quick slip nearest to a direction seen from the fighter (x = his right, y = forward).
+static func slip_bit(v: Vector2) -> int:
+	if absf(v.x) >= absf(v.y):
+		return FightInput.SLIP_LEFT if v.x < 0.0 else FightInput.SLIP_RIGHT
+	return FightInput.DUCK if v.y > 0.0 else FightInput.SLIP_BACK
+
+
 # --------------------------------------------------------------------------- buttons
 
 ## Xbox-style layout (Godot uses Xbox names for every pad):
 ## Left stick = movement (pad_stick), X lead hand, Y rear hand, A teep, B rear leg kick,
-## LB hook, LT body, RB knee, RT block, right stick flick = slip left/right, down = duck.
-static func read_pad(device: int) -> int:
+## LB hook, LT body, RB knee, RT block, right stick = head movement (flick it for a quick slip).
+## Call it once per tick: the flicks are timed by the calls. `turn`: screen_head_turn.
+static func read_pad(device: int, turn: float = 0.0) -> int:
 	if not Input.get_connected_joypads().has(device):
 		return 0
 	var b: int = 0
@@ -128,18 +158,48 @@ static func read_pad(device: int) -> int:
 	if Input.is_joy_button_pressed(device, JOY_BUTTON_RIGHT_SHOULDER): b |= FightInput.MOD_CLOSE
 	if Input.get_joy_axis(device, JOY_AXIS_TRIGGER_LEFT) > TRIGGER_THRESHOLD: b |= FightInput.MOD_BODY
 	if Input.get_joy_axis(device, JOY_AXIS_TRIGGER_RIGHT) > TRIGGER_THRESHOLD: b |= FightInput.BLOCK
-	var rx: float = Input.get_joy_axis(device, JOY_AXIS_RIGHT_X)
-	var ry: float = Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y)
-	if absf(rx) >= absf(ry):
-		if rx < -FLICK_THRESHOLD: b |= FightInput.SLIP_LEFT
-		if rx > FLICK_THRESHOLD: b |= FightInput.SLIP_RIGHT
-	elif ry > FLICK_THRESHOLD:
-		b |= FightInput.DUCK
-	return b
+	if not _flicks.has(device):
+		_flicks[device] = {}
+	return b | head_from_stick(_flicks[device],
+		Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), -Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y)), turn)
 
 
-## Keyboard fallback for P1. Right hand J/I/K/L mirrors the X/Y/A/B diamond. Movement: keyboard_stick.
-static func read_keyboard() -> int:
+static var _flicks: Dictionary = {} # device -> what head_from_stick remembers for it
+
+
+## The head bits for one tick of the right stick (x right, y up on screen; `turn` = screen_head_turn, 0 =
+## seen from right behind him): its position, plus a slip bit while a flick lasts. A flick keeps the slip it
+## set off, whatever the camera does. `mem` is this stick's memory between calls (starts as {}).
+static func head_from_stick(mem: Dictionary, v: Vector2, turn: float = 0.0) -> int:
+	var past: Array = mem.get("past", [])
+	var held: int = mem.get("held", 0)
+	var l: float = v.length()
+	if l < FLICK_RELEASE:
+		held = 0
+	elif l >= FLICK_OUT and not past.is_empty():
+		var dir: Vector2 = v / l
+		if (past[0] as Vector2).dot(dir) <= FLICK_FROM:
+			held = slip_bit(v.rotated(turn))
+			past.clear() # one flick, one slip
+	past.append(v)
+	while past.size() > FLICK_TICKS:
+		past.remove_at(0)
+	mem["past"] = past
+	mem["held"] = held
+	if l <= HEAD_DEADZONE:
+		return held
+	var out: Vector2 = v.rotated(turn) / l * minf(1.0, (l - HEAD_DEADZONE) / (HEAD_FULL - HEAD_DEADZONE)) * 100.0
+	return held | FightInput.head_bits(roundi(out.x), roundi(out.y))
+
+
+## Keyboard fallback for P1. Arrows: a tap is a quick slip that way on screen (`turn`: screen_head_turn, as it
+## was when the first arrow went down, so a turning camera can't set off another), held the head stays there.
+## Right hand J/I/K/L mirrors the X/Y/A/B diamond. Movement: keyboard_stick.
+static var _arrow_turn: float = 0.0
+static var _arrows_held: bool = false
+
+
+static func read_keyboard(turn: float = 0.0) -> int:
 	var b: int = 0
 	if Input.is_physical_key_pressed(KEY_J): b |= FightInput.LEAD
 	if Input.is_physical_key_pressed(KEY_I): b |= FightInput.REAR
@@ -149,7 +209,12 @@ static func read_keyboard() -> int:
 	if Input.is_physical_key_pressed(KEY_E): b |= FightInput.MOD_BODY
 	if Input.is_physical_key_pressed(KEY_SHIFT): b |= FightInput.MOD_CLOSE
 	if Input.is_physical_key_pressed(KEY_SPACE): b |= FightInput.BLOCK
-	if Input.is_physical_key_pressed(KEY_LEFT): b |= FightInput.SLIP_LEFT
-	if Input.is_physical_key_pressed(KEY_RIGHT): b |= FightInput.SLIP_RIGHT
-	if Input.is_physical_key_pressed(KEY_DOWN): b |= FightInput.DUCK
+	var arrows: int = 0
+	if not _arrows_held:
+		_arrow_turn = turn
+	for a: Array in [[KEY_LEFT, Vector2.LEFT], [KEY_RIGHT, Vector2.RIGHT], [KEY_UP, Vector2(0, 1)], [KEY_DOWN, Vector2(0, -1)]]:
+		if Input.is_physical_key_pressed(a[0]):
+			arrows |= slip_bit((a[1] as Vector2).rotated(_arrow_turn))
+	_arrows_held = arrows != 0
+	b |= arrows
 	return b

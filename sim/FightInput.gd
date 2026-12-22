@@ -17,9 +17,17 @@ const MOD_HOOK: int = 1 << 8     # LB - hook variant
 const MOD_BODY: int = 1 << 9     # LT - body variant
 const MOD_CLOSE: int = 1 << 10   # RB - close range: uppercuts (X/Y), knees (A/B)
 const BLOCK: int = 1 << 11       # RT - high guard
-const SLIP_LEFT: int = 1 << 12   # right stick left
-const SLIP_RIGHT: int = 1 << 13  # right stick right
-const DUCK: int = 1 << 14        # right stick down
+const SLIP_LEFT: int = 1 << 12   # head to his own left (PadInput turns the screen direction into these)
+const SLIP_RIGHT: int = 1 << 13  # ...to his right
+const DUCK: int = 1 << 14        # ...toward the opponent: dips forward and under
+const SLIP_BACK: int = 1 << 15   # ...away from him: leans back
+## The four above are quick slips when they go down (a flick of the stick, or a key), and hold the head
+## there for as long as they stay down if the stick position below is zero (keyboard).
+## Head position asked for by the right stick, -100..100 each way (+x = his right, +y = forward), as two
+## signed bytes. 0, 0 = the stance.
+const HEAD_X_SHIFT: int = 16
+const HEAD_Y_SHIFT: int = 24
+const HEAD_MASK: int = (0xFF << HEAD_X_SHIFT) | (0xFF << HEAD_Y_SHIFT)
 ## Teep: hold both bumpers and press A (LB + RB + A / Q + Shift + K).
 const TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_LEAD
 ## Rear teep: both bumpers and B (LB + RB + B / Q + Shift + L). RB + B alone is still the knee.
@@ -35,6 +43,28 @@ const EVADE_NONE: int = MoveDB.EVADE_NONE
 const EVADE_SLIP_LEFT: int = MoveDB.EVADE_SLIP_LEFT
 const EVADE_SLIP_RIGHT: int = MoveDB.EVADE_SLIP_RIGHT
 const EVADE_DUCK: int = MoveDB.EVADE_DUCK
+const EVADE_BACK: int = MoveDB.EVADE_BACK
+
+
+static func head_bits(x: int, y: int) -> int:
+	return ((clampi(x, -100, 100) & 0xFF) << HEAD_X_SHIFT) | ((clampi(y, -100, 100) & 0xFF) << HEAD_Y_SHIFT)
+
+
+static func head_x(buttons: int) -> int:
+	return _signed((buttons >> HEAD_X_SHIFT) & 0xFF)
+
+
+static func head_y(buttons: int) -> int:
+	return _signed((buttons >> HEAD_Y_SHIFT) & 0xFF)
+
+
+static func _signed(v: int) -> int:
+	return clampi(v - 256 if v > 127 else v, -100, 100)
+
+
+## The button of a quick slip (MoveDB.EVADE_*).
+static func evade_bit(ev: int) -> int:
+	return [0, SLIP_LEFT, SLIP_RIGHT, DUCK, SLIP_BACK][ev]
 
 
 ## Turns newly pressed strike buttons (+ held modifiers) into a move id.
@@ -95,4 +125,6 @@ static func evade_from(pressed: int) -> int:
 		return EVADE_SLIP_RIGHT
 	if pressed & DUCK:
 		return EVADE_DUCK
+	if pressed & SLIP_BACK:
+		return EVADE_BACK
 	return EVADE_NONE

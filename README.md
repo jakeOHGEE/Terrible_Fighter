@@ -24,13 +24,13 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 | Right knee (other way) | RB + A / B | Shift + K / L |
 | High guard (head) | RT (hold) | Space (hold) |
 | Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
-| Slip left / right (hold to stay slipped) | Right stick flick left / right | Arrow left / right |
-| Duck | Right stick flick down | Arrow down |
+| Head movement, the way you push on screen (hold: the head stays there) | Right stick, any direction and any depth | Hold an arrow key (two for a diagonal) |
+| Quick slip that way on screen: toward him = dip, away = lean back, across = slip | Flick the right stick | Tap an arrow key |
 | Restart / Dummy mode / Camera | Start / Back / RS click | R / Tab / C |
 | AI level / Reduced motion / Pause | | 1-5 / M / P |
 | Player 2 joins | Start on a second controller (Back leaves) | |
 
-**Counters (rock-paper-scissors):** slip left is punished by a left hook, slip right by a right hook, a duck by an uppercut or knee (x2). Hit someone while they kick (x1.6), go to the body or legs while they slip or duck (x1.5), or teep someone walking in (x1.5). The wrong guard is a clean hit.
+**Counters (rock-paper-scissors):** slip into a hook (left slip into the left hook, right slip into the right hook) or dip into an uppercut or knee and it does double damage or more. Leaning back only works out of reach. Leave your head in one place and he finds it (x1.4 to x1.6). A quick slip timed to his punch gives you a faster, stronger counter. Hit someone while they kick (x1.6), go to the body or legs while they move their head (x1.5), or teep someone walking in (x1.5). The wrong guard is a clean hit.
 
 **Punches count only when they land:** a punch has to actually touch the other fighter's head or body; throw from too far and it's a miss.
 

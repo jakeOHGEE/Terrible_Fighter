@@ -18,6 +18,7 @@ const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
+const HeadMove := preload("res://sim/HeadMove.gd")
 
 var state: FightState = FightState.new()
 
@@ -53,6 +54,7 @@ func step(p1_input: int, p2_input: int) -> Array[Dictionary]:
 		_phase_controls(i, inputs[i], events)
 
 	_phase_movement(inputs, events)
+	_phase_heads(inputs)
 
 	var results: Array[Dictionary] = [_check_hit(0, 1), _check_hit(1, 0)]
 	for i: int in 2:
@@ -62,6 +64,7 @@ func step(p1_input: int, p2_input: int) -> Array[Dictionary]:
 
 	for i: int in 2:
 		_phase_timers(i, events)
+		HeadMove.watch(fighter(i))
 	_phase_round_clock(events)
 	return events
 
@@ -90,7 +93,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 	var requested: int = FightInput.strike_from(pressed, buttons)
 	if requested != MoveDB.NONE:
 		_queue_strike(f, requested)
-	var evade_req: int = FightInput.evade_from(pressed)
+	_queue_quick_slip(f, pressed)
 
 	if f.hitstun > 0:
 		f.blocking = 0
@@ -118,6 +121,9 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 	# cancel point for that pair is reached (earlier for natural pairs and for shots that
 	# connected; awkward pairs never cut in and just wait for the first strike to finish).
 	if f.move_id != MoveDB.NONE:
+		if _can_quick_slip(f) and MoveDB.is_punch(f.move_id) and not MoveDB.is_committed(f.move_id, f.move_frame):
+			_start_quick_slip(i, requested != MoveDB.NONE, events) # slips while the hand comes back
+			return
 		if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE:
 			var fl: int = MoveDB.flow(f.move_id, f.buffered_move)
 			var after: int = Cfg.CHAIN_CANCEL_ON_CONNECT[fl] if f.move_connected == 1 \
@@ -135,7 +141,15 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 					_start_move(i, f.buffered_move, events, true)
 		return
 
+	if _can_quick_slip(f):
+		_start_quick_slip(i, requested != MoveDB.NONE, events)
+		return
 	if f.evade_type != 0:
+		# He can punch straight out of a quick slip; kicks and knees wait for his feet.
+		f.blocking = 0
+		if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.evade_frame >= Cfg.QUICK_PUNCH_FRAME \
+				and MoveDB.is_punch(f.buffered_move) and f.feint_lock == 0:
+			_start_move(i, f.buffered_move, events, false)
 		return
 
 	# High guard covers the head; add the body modifier for the low guard (body and legs).
@@ -147,21 +161,45 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 				or ((pressed & FightInput.MOD_BODY) != 0 and f.blocking == 2):
 			f.guard_age = 0
 
-	if evade_req != FightInput.EVADE_NONE:
-		f.blocking = 0
-		f.evade_type = evade_req
-		f.evade_frame = 0
-		f.evade_hold = 0
-		_spend_stamina(f, Cfg.EVADE_COST)
+	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
+		_start_move(i, f.buffered_move, events, false)
+
+
+## A flick of the stick / slip key. One pressed a moment too early waits QUICK_BUFFER_FRAMES.
+func _queue_quick_slip(f: FighterState, pressed: int) -> void:
+	var ev: int = FightInput.evade_from(pressed)
+	if ev != MoveDB.EVADE_NONE:
+		f.evade_buf = ev
+		f.evade_buf_frames = Cfg.QUICK_BUFFER_FRAMES
+	elif f.evade_buf_frames > 0:
+		f.evade_buf_frames -= 1
+		if f.evade_buf_frames == 0:
+			f.evade_buf = MoveDB.EVADE_NONE
+
+
+## One is waiting and he may start it: straight away, or out of another one the other way.
+func _can_quick_slip(f: FighterState) -> bool:
+	if f.evade_buf == MoveDB.EVADE_NONE or f.stumble > 0:
+		return false
+	return f.evade_type == 0 or (f.evade_type != f.evade_buf and f.evade_frame >= Cfg.QUICK_CHAIN_FRAME)
+
+
+func _start_quick_slip(i: int, keep_queue: bool, events: Array[Dictionary]) -> void:
+	var f: FighterState = fighter(i)
+	var ev: int = f.evade_buf
+	f.evade_buf = MoveDB.EVADE_NONE
+	f.evade_buf_frames = 0
+	f.blocking = 0
+	f.evade_type = ev
+	f.evade_frame = 0
+	f.evade_age = 0
+	_spend_stamina(f, Cfg.EVADE_COST * (1000 + f.slip_habit[ev - 1] * Cfg.HABIT_COST_PERMILLE / 1000) / 1000)
+	if not keep_queue: # (a punch pressed together with the flick comes out of it)
 		f.buffered_move = MoveDB.NONE
 		f.buffered_move2 = MoveDB.NONE
 		f.buffer_frames = 0
-		f.last_move = MoveDB.NONE # head movement resets the combination
-		events.append({"type": "evade_start", "fighter": i, "evade": evade_req})
-		return
-
-	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
-		_start_move(i, f.buffered_move, events, false)
+	f.last_move = MoveDB.NONE # head movement resets the combination
+	events.append({"type": "evade_start", "fighter": i, "evade": ev})
 
 
 ## Pulls the strike back during its wind-up.
@@ -253,6 +291,15 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_ticks = 0
 	f.move_hit_done = 0
 	f.move_connected = 0
+	f.move_missed = 0
+	# Thrown from wherever the head is (sim/HeadMove.gd): a slip loads one hand, a kick has to gather
+	# his feet first, and the answer to a punch he timed his slip on comes sooner.
+	f.move_power_pm = HeadMove.punch_power(move_id, f.head_x, f.head_y)
+	if not MoveDB.is_punch(move_id):
+		f.move_windup_pm = f.move_windup_pm * (1000 + HeadMove.length(f.head_x, f.head_y) * Cfg.SLIP_KICK_WINDUP_PERMILLE / 1000) / 1000
+	elif f.counter_window > 0 and f.counter_sharp == 1:
+		f.move_windup_pm = f.move_windup_pm * Cfg.SHARP_WINDUP_PERMILLE / 1000
+	f.counter_sharp = 0
 	f.move_slow = 1 if was_gassed else 0
 	f.move_momentum = f.vel_fwd
 	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES + f.leg_damage_pm() * Cfg.LEG_PLANT_EXTRA_FRAMES / 1000 else 0
@@ -315,6 +362,8 @@ func _phase_hitstop(inputs: Array[int]) -> void:
 		if requested != MoveDB.NONE and f.kd_timer == 0 and f.is_ko == 0 and state.kd_reset == 0 \
 				and f.slip_timer == 0:
 			_queue_strike(f, requested)
+		if not Reaction.is_down(f) and state.kd_reset == 0:
+			_queue_quick_slip(f, pressed)
 
 
 func _add_hitstop(frames: int) -> void:
@@ -332,7 +381,7 @@ func _moving_pm(f: FighterState) -> int:
 ## A punch is out and nothing else holds him (stun, slip, knockdown...): he may keep walking.
 func _can_punch_walk(f: FighterState) -> bool:
 	return (f.move_id != MoveDB.NONE and MoveDB.is_punch(f.move_id) and f.hitstun == 0
-		and f.blockstun == 0 and f.evade_type == 0 and f.kd_timer == 0 and f.is_ko == 0
+		and f.blockstun == 0 and f.kd_timer == 0 and f.is_ko == 0
 		and f.slip_timer == 0 and f.stumble == 0 and f.caught_leg == 0)
 
 
@@ -408,6 +457,7 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 				speed_pm = speed_pm * Cfg.BLOCK_MOVE_PERMILLE / 1000
 			# Heavy legs: footwork slows as the tank runs low, more again when gassed.
 			speed_pm = speed_pm * (1000 - f.fatigue_pm() * Cfg.FATIGUE_MOVE_PERMILLE / 1000) / 1000
+			speed_pm = speed_pm * (1000 - HeadMove.length(f.head_x, f.head_y) * Cfg.HEAD_WALK_LOSS_PERMILLE / 1000) / 1000
 			if f.is_gassed():
 				speed_pm = speed_pm * Cfg.GASSED_MOVE_PERMILLE / 1000
 			if want_f != 0 and want_s != 0:
@@ -589,6 +639,21 @@ func _clamp_to_ring(i: int, events: Array[Dictionary]) -> void:
 		events.append({"type": "cage", "fighter": i, "power": outward})
 
 
+## Both heads move (after both fighters' controls are read), then strikes still in the first half of
+## their wind-up follow what the thrower sees of the other head. After that they're on their way.
+func _phase_heads(inputs: Array[int]) -> void:
+	for i: int in 2:
+		var cost: int = HeadMove.step(fighter(i), inputs[i])
+		if cost > 0:
+			_spend_stamina(fighter(i), cost)
+	for i: int in 2:
+		var f: FighterState = fighter(i)
+		if f.move_id != MoveDB.NONE and f.move_hit_done == 0 \
+				and f.move_frame * 2 <= int(MoveDB.get_move(f.move_id)["windup"]):
+			f.move_aim_x = fighter(1 - i).seen_x
+			f.move_aim_y = fighter(1 - i).seen_y
+
+
 # --------------------------------------------------------------------------- C. hits
 
 ## Decides what attacker a's strike does to defender d this frame, without changing anything.
@@ -602,22 +667,22 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	if not Reaction.is_hittable(d):
 		return {}
 	var m: Dictionary = MoveDB.get_move(a.move_id)
-	var reach: int = m["range_mm"]
-	if CombatMath.dist_sq(a.pos_x, a.pos_y, d.pos_x, d.pos_y) > reach * reach:
+	var reach: int = HeadMove.reach_of(a, a.move_id)
+	var dist_sq: int = CombatMath.dist_sq(a.pos_x, a.pos_y, d.pos_x, d.pos_y)
+	if dist_sq > reach * reach:
 		return {} # out of range this frame; may still land on a later active frame
 
 	var zone: int = m["zone"]
-	var punish: bool = false
-	var caught_moving: bool = false
-	if d.is_evading_now():
-		if MoveDB.punishes(a.move_id, d.evade_type):
-			# Rock-paper-scissors: they moved their head straight into this shot.
-			punish = true
-			zone = MoveDB.ZONE_HEAD
-		elif zone == MoveDB.ZONE_HEAD:
-			return {"kind": "evaded", "move": a.move_id}
-		else:
-			caught_moving = true # head movement doesn't take the body or legs out of the way
+	# Where his head is against where this was thrown (sim/HeadMove.gd).
+	var head: int = HeadMove.outcome(a.move_id, CombatMath.isqrt(dist_sq), reach,
+		a.move_aim_x, a.move_aim_y, d.head_x, d.head_y, d)
+	if head == HeadMove.CLEARED or head == HeadMove.PULLED:
+		return {"kind": "evaded", "move": a.move_id, "how": head}
+	var punish: bool = head == HeadMove.INTO
+	var caught_moving: bool = head == HeadMove.MOVING # it doesn't take the body or legs out of the way
+	var out_of_position: bool = head == HeadMove.CAUGHT or head == HeadMove.LEANING
+	if punish:
+		zone = MoveDB.ZONE_HEAD
 
 	# Leg check: a low guard tapped just now lifts the shin into the leg kick.
 	if MoveDB.is_leg_kick(a.move_id) and d.blocking == 2 and d.guard_broken == 0 \
@@ -641,7 +706,10 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var mult: int = 1000
 	if punish:
 		blocked = false
-		mult = Cfg.MULT_PUNISH
+		var depth: int = maxi(HeadMove.length(d.head_x, d.head_y),
+			HeadMove.length(d.head_x - a.move_aim_x, d.head_y - a.move_aim_y))
+		mult = Cfg.MULT_PUNISH + Cfg.MULT_PUNISH_DEEP \
+			* clampi(depth - Cfg.HEAD_CLEAR, 0, 1000 - Cfg.HEAD_CLEAR) / (1000 - Cfg.HEAD_CLEAR)
 	elif not blocked:
 		mult = CombatMath.counter_multiplier(caught, a.counter_window > 0)
 		# Situational counters take the best multiplier that applies.
@@ -651,6 +719,11 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		if caught_moving and Cfg.MULT_CAUGHT_MOVING > mult:
 			mult = Cfg.MULT_CAUGHT_MOVING
 			counter_kind = "caught_moving"
+		if out_of_position:
+			var om: int = Cfg.MULT_CAUGHT_LEANING if head == HeadMove.LEANING else Cfg.MULT_CAUGHT_SLIPPING
+			if om > mult:
+				mult = om
+				counter_kind = "leaning" if head == HeadMove.LEANING else "out_of_position"
 		if stopped and Cfg.MULT_STOP_PRESSURE > mult:
 			mult = Cfg.MULT_STOP_PRESSURE
 			counter_kind = "stopped"
@@ -676,6 +749,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		dmg = dmg * (1000 + momentum_pm + (plant_bonus if planted else 0)) / 1000
 		# Punching on the move: no base under it (phase 4).
 		dmg = dmg * (1000 - Cfg.MOVING_PUNCH_DAMAGE_LOSS_PERMILLE * moving_pm / 1000) / 1000
+		dmg = dmg * a.move_power_pm / 1000 # thrown from a slip or a lean back
 		if a.chain_len >= 2:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
 		# Per reaction state (sim/Reaction.gd), incl. the grace period after getting up.
@@ -690,11 +764,11 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	else:
 		dmg = dmg * CombatMath.stamina_factor(a.stamina, a.max_stamina) / 1000
 	# Distance: smothered straight shots and crowded kicks lose power, short shots gain inside.
-	var range_pm: int = _range_power(a.move_id, CombatMath.isqrt(CombatMath.dist_sq(a.pos_x, a.pos_y, d.pos_x, d.pos_y)))
+	var range_pm: int = _range_power(a.move_id, CombatMath.isqrt(dist_sq))
 	dmg = dmg * range_pm / 1000
 	return {"kind": "blocked" if blocked else "hit", "damage": dmg, "mult": mult, "zone": zone,
 		"range_pm": range_pm,
-		"move": a.move_id, "punish": punish, "evade": d.evade_type if punish else 0,
+		"move": a.move_id, "punish": punish, "evade": _into_which(a, d) if punish else 0, "out_of_position": out_of_position and not blocked,
 		"momentum": momentum_pm if not blocked else 0, "planted": planted and not blocked,
 		"one_leg": one_leg and not blocked, "stopped": stopped, "counter_kind": counter_kind}
 
@@ -712,8 +786,16 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	if kind == "evaded":
 		state.add_stat(a_idx, Scoring.EVADED)
 		_charge_miss(a, move_id)
-		d.counter_window = Cfg.COUNTER_WINDOW_FRAMES
-		events.append({"type": "evaded", "attacker": a_idx, "defender": d_idx, "move": move_id})
+		a.move_missed = int(r["how"])
+		# A quick slip timed on the punch: some of its cost back, and a sharper, longer window.
+		var timed: bool = d.evade_age <= Cfg.QUICK_SHARP_FRAMES
+		d.counter_window = maxi(d.counter_window,
+			Cfg.COUNTER_WINDOW_FRAMES if timed else Cfg.COUNTER_WINDOW_STICK_FRAMES)
+		d.counter_sharp = 1 if timed else 0
+		if timed:
+			d.stamina = mini(d.max_stamina, d.stamina + Cfg.EVADE_COST * Cfg.QUICK_REFUND_PERMILLE / 1000)
+		events.append({"type": "evaded", "attacker": a_idx, "defender": d_idx, "move": move_id,
+			"timed": timed, "pulled": a.move_missed == HeadMove.PULLED})
 		return
 
 	if kind == "checked":
@@ -831,6 +913,8 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	d.hitstun = int(m["hit_stun"])
 	if bool(r.get("punish", false)):
 		d.hitstun += Cfg.PUNISH_EXTRA_STUN
+	elif bool(r.get("out_of_position", false)):
+		d.hitstun += Cfg.CAUGHT_EXTRA_STUN
 	if String(r.get("counter_kind", "")) == "stopped":
 		d.hitstun += Cfg.STOP_PRESSURE_STUN
 	# Hit with the guard down: the guard meter is untouched (it only drains on blocked shots).
@@ -844,6 +928,8 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	a.chain_hits += 1
 	a.landed_last = 1
 	d.evade_type = 0
+	d.evade_buf = MoveDB.EVADE_NONE # that one came too late
+	d.evade_buf_frames = 0
 	d.blocking = 0
 	d.stamina = maxi(0, d.stamina - int(m["stamina_drain"]))
 	d.max_stamina = maxi(Cfg.MIN_MAX_STAMINA,
@@ -911,6 +997,14 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		_knockdown(d_idx, true, events, 1)    # flash knockdown: takes a knee, counted
 	elif body_burst and not kneeling:
 		_kneel(d_idx, events)                 # body shots: clutches his body, takes a knee (no count)
+
+
+## Which way he moved his head into this strike (for the message, and the CPU's memory).
+static func _into_which(a: FighterState, d: FighterState) -> int:
+	var ev: int = HeadMove.zone_of(d.head_x, d.head_y)
+	if ev != 0 and MoveDB.punishes(a.move_id, ev):
+		return ev
+	return HeadMove.zone_of(d.head_x - a.move_aim_x, d.head_y - a.move_aim_y)
 
 
 ## Body shots took his wind: he clutches his body and takes a knee for 1.5-2.5 s. Not a knockdown
@@ -1216,11 +1310,8 @@ func _settle_after_fight(f: FighterState) -> void:
 		if f.move_frame >= MoveDB.total_frames(f.move_id):
 			f.move_id = MoveDB.NONE
 			f.move_frame = 0
-	if f.evade_type != 0:
-		f.evade_frame += 1
-		if f.evade_frame >= Cfg.EVADE_TOTAL_FRAMES:
-			f.evade_type = 0
-			f.evade_frame = 0
+	f.evade_type = 0
+	HeadMove.step(f, 0) # his head comes back over his feet
 	f.hitstun = maxi(0, f.hitstun - 1)
 	f.blockstun = maxi(0, f.blockstun - 1)
 	f.stumble = maxi(0, f.stumble - 1)
@@ -1305,21 +1396,6 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 	elif f.since_move < 1000:
 		f.since_move += 1
 
-	if f.evade_type != 0:
-		# Holding the slip/duck input keeps you at the deepest point (still evading), at a
-		# stamina cost per frame, until you let go, run out of time or run out of gas.
-		var held_bit: int = [0, FightInput.SLIP_LEFT, FightInput.SLIP_RIGHT, FightInput.DUCK][f.evade_type]
-		if (f.evade_frame == Cfg.EVADE_HOLD_FRAME and (f.prev_buttons & held_bit) != 0
-				and f.evade_hold < Cfg.EVADE_HOLD_MAX and f.stamina > Cfg.EVADE_HOLD_COST
-				and f.hitstun == 0):
-			f.evade_hold += 1
-			_spend_stamina(f, Cfg.EVADE_HOLD_COST)
-		else:
-			f.evade_frame += 1
-		if f.evade_frame >= Cfg.EVADE_TOTAL_FRAMES:
-			f.evade_type = 0
-			f.evade_frame = 0
-
 	if f.stun > 0:
 		f.stun = maxi(0, f.stun - Cfg.STUN_DRAIN)
 	if f.hitstun > 0:
@@ -1328,6 +1404,8 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.blockstun -= 1
 	if f.counter_window > 0:
 		f.counter_window -= 1
+		if f.counter_window == 0:
+			f.counter_sharp = 0
 	# Queued presses wait out your own strike, but not forever: the clock only runs once the
 	# current strike is past its hit (its wind-up and active frames don't count).
 	var committed: bool = f.move_id != MoveDB.NONE and MoveDB.is_committed(f.move_id, f.move_frame)
@@ -1337,7 +1415,8 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 			f.buffered_move = MoveDB.NONE
 			f.buffered_move2 = MoveDB.NONE
 			f.buffer_frames = 0
-	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
+	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0 \
+			and f.evade_type == 0:
 		f.buffer_frames -= 1
 		if f.buffer_frames == 0:
 			f.buffered_move = MoveDB.NONE
@@ -1533,9 +1612,10 @@ func _end_round(events: Array[Dictionary]) -> void:
 		f.move_connected = 0
 		f.hitstun = 0
 		f.blockstun = 0
-		f.evade_type = 0
-		f.evade_frame = 0
+		HeadMove.reset(f)
+		f.slip_habit = [0, 0, 0, 0]
 		f.counter_window = 0
+		f.counter_sharp = 0
 		f.buffered_move = MoveDB.NONE
 		f.buffered_move2 = MoveDB.NONE
 		f.buffer_frames = 0
@@ -1583,6 +1663,8 @@ func _phase_corner_reset(inputs: Array[int], events: Array[Dictionary]) -> void:
 		f.caught_leg = 0
 		f.evade_type = 0
 		f.evade_frame = 0
+		HeadMove.step(f, 0)
+		HeadMove.watch(f)
 		f.vel_fwd = 0
 		f.vel_side = 0
 		f.push_x = 0

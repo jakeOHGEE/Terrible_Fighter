@@ -47,7 +47,7 @@ Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
 RB / Shift = close (uppercut, right knee). Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
-strike = feint / cancel queue). Slips: right stick / arrows. Start / P pause, Share-View / R restart,
+strike = feint / cancel queue). Head movement: right stick (any direction ON SCREEN, held) / arrows; flick or tap = quick slip. Start / P pause, Share-View / R restart,
 D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
 
 ## What's done (handoff 3, all 12 priorities)

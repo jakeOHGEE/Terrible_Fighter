@@ -30,7 +30,6 @@ var guard_broken: int = 0      # frames left of broken guard
 var guard_delay: int = 0       # frames until the guard meter starts recovering
 var blocking: int = 0          # 0 none, 1 high guard (head), 2 low guard (body and legs)
 var guard_break_age: int = 0   # frames since the guard broke (it stays broken while they're close)
-var evade_hold: int = 0        # frames the current slip/duck has been held
 var kd_kind: int = 0           # 0 = down (collapsed), 1 = took a knee (flash knockdown)
 var burst_head: int = 0        # recent head damage (decays fast): flash knockdowns
 var burst_body: int = 0        # recent body damage
@@ -47,6 +46,10 @@ var move_planted: int = 0      # 1 if this strike was thrown off planted feet
 var move_surge: int = 0        # 1 = momentum teep: a teep thrown walking forward, not planted (steps through it)
 var move_moving_pm: int = 0    # how fast he was moving when he threw this punch (0..1000; 0 for kicks)
 var move_windup_pm: int = 1000 # wind-up length (per mille): combo flow x gassed
+var move_aim_x: int = 0        # where this strike is going: the opponent's head as he saw it
+var move_aim_y: int = 0
+var move_missed: int = 0       # how head movement beat it: HeadMove.CLEARED / PULLED (0 = it didn't)
+var move_power_pm: int = 1000  # punching power left by the slip it was thrown from
 var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if thrown fresh
 var last_move: int = MoveDB.NONE # previous strike (for combo flow)
 var since_move: int = 0        # frames since last_move finished
@@ -55,8 +58,21 @@ var chain_hits: int = 0        # clean hits landed in the current combination
 
 var hitstun: int = 0
 var blockstun: int = 0
-var evade_type: int = 0
+var evade_type: int = 0        # quick slip under way (MoveDB.EVADE_*)
 var evade_frame: int = 0
+var evade_age: int = 999       # frames since the last quick slip started
+var evade_buf: int = 0         # a quick slip pressed too early, waiting...
+var evade_buf_frames: int = 0  # ...this many frames
+# Head movement (sim/HeadMove.gd), per mille of a full slip: + = his right / forward.
+var head_x: int = 0
+var head_y: int = 0
+var head_px: int = 0           # where it was a frame ago (the rig draws between the two)
+var head_py: int = 0
+var seen_x: int = 0            # where the opponent has seen it (trails the real one): strikes are aimed there
+var seen_y: int = 0
+var head_zone: int = 0         # which way it is off the line (MoveDB.EVADE_*)
+var slip_habit: Array[int] = [0, 0, 0, 0] # how often lately, per direction (left, right, forward, back)
+var counter_sharp: int = 0     # 1 = this counter window comes from a timed quick slip
 var counter_window: int = 0
 
 var buffered_move: int = MoveDB.NONE
@@ -113,7 +129,12 @@ func copy_from(o: Object) -> void:
 	move_slow = o.move_slow; move_ticks = o.move_ticks
 	move_windup_pm = o.move_windup_pm; move_flow = o.move_flow; last_move = o.last_move
 	since_move = o.since_move; chain_len = o.chain_len; chain_hits = o.chain_hits
-	guard_break_age = o.guard_break_age; evade_hold = o.evade_hold
+	guard_break_age = o.guard_break_age; evade_age = o.evade_age
+	evade_buf = o.evade_buf; evade_buf_frames = o.evade_buf_frames
+	head_x = o.head_x; head_y = o.head_y; head_px = o.head_px; head_py = o.head_py; seen_x = o.seen_x; seen_y = o.seen_y; head_zone = o.head_zone
+	slip_habit = o.slip_habit.duplicate(); counter_sharp = o.counter_sharp
+	move_aim_x = o.move_aim_x; move_aim_y = o.move_aim_y
+	move_missed = o.move_missed; move_power_pm = o.move_power_pm
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
@@ -145,12 +166,13 @@ func to_ints() -> PackedInt64Array:
 		buffer_frames, push_x, push_y, knockdowns, kd_timer, is_ko, damage_dealt,
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
-		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
+		still_frames, move_planted, guard_break_age, evade_age, evade_buf, evade_buf_frames, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
 		cut_focus,
+		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
 	])
-	for cuts: Array[int] in [cut_sev, cut_peak, cut_wear, cut_taped]:
+	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped]:
 		for v: int in cuts:
 			out.append(v)
 	return out
@@ -159,7 +181,7 @@ func to_ints() -> PackedInt64Array:
 ## Can act freely (walk, block, start strikes or head movement).
 func is_free() -> bool:
 	return (move_id == MoveDB.NONE and hitstun == 0 and blockstun == 0
-		and evade_type == 0 and kd_timer == 0 and is_ko == 0 and slip_timer == 0 and stumble == 0)
+		and kd_timer == 0 and is_ko == 0 and slip_timer == 0 and stumble == 0)
 
 
 ## Share of the legs' health gone, 0..1000.
@@ -184,7 +206,6 @@ func fatigue_pm() -> int:
 	return (line - stamina) * 1000 / line
 
 
-## A tired slip / duck clears the punch for fewer frames (heavy head, late on the way out).
+## His head is off the line right now (which strikes that beats: HeadMove.outcome).
 func is_evading_now() -> bool:
-	return (evade_type != 0 and evade_frame >= Cfg.EVADE_ACTIVE_START
-		and evade_frame <= Cfg.EVADE_ACTIVE_END - fatigue_pm() * Cfg.FATIGUE_EVADE_FRAMES / 1000)
+	return head_zone != 0

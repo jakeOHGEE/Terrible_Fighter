@@ -69,3 +69,15 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Knee him while he ducks: big damage. Knee him in low guard (dummy on block doesn't do this; use CPU): blocked.
 - [ ] Cross into left knee, jab into right knee: no snap between the two.
 - [ ] CPU vs CPU (**V**): both fighters throw both knees now and then, up close.
+
+## 11. Head movement
+- [ ] Controller: roll the right stick slowly all the way round. The upper body follows smoothly, no jumps, no "eight positions".
+- [ ] Push it a little, then all the way: a small movement, then a full one. Let go: he comes back by himself.
+- [ ] It goes the way you push on screen, in both cameras (**C**) and after you and he have swapped sides.
+- [ ] Push toward him: he dips with his knees. Push away from him: he leans back over the rear leg, hands a little lower.
+- [ ] Flick it left, right, up, down: quick slips that come back by themselves. (Keyboard: tap the arrows; hold = stay.)
+- [ ] Slip a jab or cross at the last moment and punch at once: the counter comes out from where your head is.
+- [ ] Slip left into his left hook, or dip into an uppercut: a much harder hit.
+- [ ] Hold your head on one side all fight against Contender or up: he starts finding it.
+- [ ] Always slip the same way against Ranked: he starts catching you. Mix it up: it works again.
+- [ ] Do all of this while walking and circling.

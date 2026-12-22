@@ -9,6 +9,7 @@ const FightInput := preload("res://sim/FightInput.gd")
 const FightSim := preload("res://sim/FightSim.gd")
 const FightState := preload("res://sim/FightState.gd")
 const FighterState := preload("res://sim/FighterState.gd")
+const HeadMove := preload("res://sim/HeadMove.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
@@ -93,7 +94,9 @@ static func random_inputs(seed_value: int, frames: int) -> PackedInt64Array:
 			b |= [FightInput.LEAD, FightInput.REAR, FightInput.KICK_LEAD, FightInput.KICK_REAR,
 				FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR | FightInput.MOD_BODY,
 				FightInput.KICK_REAR | FightInput.MOD_CLOSE, FightInput.SLIP_LEFT,
-				FightInput.SLIP_RIGHT, FightInput.DUCK][(s >> 8) % 10]
+				FightInput.SLIP_RIGHT, FightInput.DUCK, FightInput.SLIP_BACK][(s >> 8) % 11]
+		if s % 100 >= 70: # the right stick somewhere on its circle
+			b |= FightInput.head_bits(s / 100 % 201 - 100, s / 40000 % 201 - 100)
 		out.append(b)
 	return out
 
@@ -273,24 +276,25 @@ static func test_inside_range_power() -> String:
 	return ""
 
 
-static func test_holding_slip_keeps_evading() -> String:
-	# Hold the slip: still evading well after a tapped slip would have ended, and it costs
-	# stamina while held.
+static func test_holding_a_slip_gets_found() -> String:
+	# Hold the slip: the head stays out there long after a tapped one is back, and it costs stamina.
 	var sim: FightSim = make_sim(850)
 	run(sim, 3, {}, {})
 	var st0: int = sim.fighter(1).stamina
 	run(sim, 25, {}, {}, 0, FightInput.SLIP_RIGHT)
 	var f: FighterState = sim.fighter(1)
-	if f.evade_type == 0 or not f.is_evading_now():
-		return "held slip should still be evading after 25 frames"
+	if not f.is_evading_now() or f.head_x < 950:
+		return "a held slip should still be all the way out after 25 frames"
+	# Out there a while he has been seen: it isn't a safe place to stay.
 	var ev: Array[Dictionary] = run(sim, 14, {1: FightInput.LEAD}, {}, 0, FightInput.SLIP_RIGHT)
-	if find(ev, "evaded").is_empty():
-		return "a jab thrown into the held slip should be evaded"
-	if f.stamina >= st0 - Cfg.EVADE_COST - Cfg.EVADE_HOLD_COST * 10:
+	var hit: Dictionary = find(ev, "hit")
+	if hit.is_empty() or int(hit["mult"]) != Cfg.MULT_CAUGHT_SLIPPING:
+		return "a jab should find a head that has been left in a slip"
+	if f.stamina >= st0 - Cfg.EVADE_COST - Cfg.HEAD_HOLD_COST * 10:
 		return "holding the slip should drain stamina (%d -> %d)" % [st0, f.stamina]
-	run(sim, Cfg.EVADE_TOTAL_FRAMES + 2, {}, {})
-	if f.evade_type != 0:
-		return "letting go should end the slip"
+	run(sim, 45, {}, {})
+	if f.head_zone != 0 or f.head_x != 0:
+		return "letting go should bring the head back"
 	return ""
 
 
@@ -1086,18 +1090,17 @@ static func test_tired_legs_and_slips() -> String:
 	var d_tired: int = absi(tired.fighter(0).pos_x - x0)
 	if d_tired >= d_fresh or d_tired < d_fresh * 7 / 10:
 		return "tired footwork should be a bit slower, not crippled (%d vs %d mm)" % [d_tired, d_fresh]
-	# Head movement: a tired slip clears punches for fewer frames.
-	var f: FighterState = fresh.fighter(0)
-	f.evade_type = FightInput.EVADE_SLIP_LEFT
-	f.evade_frame = Cfg.EVADE_ACTIVE_END
-	if not f.is_evading_now():
-		return "a fresh slip should still be clear on its last active frame"
-	f.stamina = 0
-	if f.is_evading_now():
-		return "an empty-tank slip should leave its last active frames open"
-	f.evade_frame = Cfg.EVADE_ACTIVE_START + 2
-	if not f.is_evading_now():
-		return "an empty-tank slip should still clear the middle of the move"
+	# Head movement: a tired slip takes longer to get clear, but still gets there.
+	var clear_at: Array[int] = [0, 0]
+	for i: int in 2:
+		var s: FightSim = [fresh, tired][i]
+		s.fighter(0).stamina = Cfg.MAX_STAMINA if i == 0 else 0
+		for k: int in range(1, 12):
+			s.step(FightInput.SLIP_LEFT if k == 1 else 0, 0)
+			if clear_at[i] == 0 and s.fighter(0).is_evading_now():
+				clear_at[i] = k
+	if clear_at[0] == 0 or clear_at[1] <= clear_at[0]:
+		return "a tired slip should get clear later than a fresh one (frame %d vs %d)" % [clear_at[1], clear_at[0]]
 	return ""
 
 
@@ -1480,6 +1483,260 @@ static func test_uppercuts_and_knee_punish_duck() -> String:
 			return "ducking into a knee should take it to the head"
 	return ""
 
+
+# --------------------------------------------------------------------------- head movement
+
+## P2 holds the right stick at `deg` (0 = his right, 90 = forward), `depth` 0..100, for `frames`.
+static func _stick(sim: FightSim, deg: float, depth: int, frames: int) -> void:
+	var b: int = FightInput.head_bits(roundi(cos(deg_to_rad(deg)) * depth), roundi(sin(deg_to_rad(deg)) * depth))
+	for k: int in frames:
+		sim.step(0, b)
+
+
+static func test_every_stick_direction_is_its_own_head_position() -> String:
+	for depth: int in [25, 60, 100]:
+		var seen: Dictionary = {}
+		for deg: int in range(0, 360, 5):
+			var sim: FightSim = make_sim(2500)
+			_stick(sim, deg, depth, 16)
+			var f: FighterState = sim.fighter(1)
+			var at: Vector2 = Vector2(f.head_x, f.head_y)
+			if absf(at.length() - depth * 10) > 25.0:
+				return "stick %d deg at %d%%: the head is %.0f out" % [deg, depth, at.length()]
+			if absf(rad_to_deg(angle_difference(at.angle(), deg_to_rad(deg)))) > 2.5:
+				return "stick %d deg: the head went %.0f deg" % [deg, rad_to_deg(at.angle())]
+			seen[at] = true
+		if seen.size() != 72:
+			return "72 directions at %d%% gave only %d head positions" % [depth, seen.size()]
+	return ""
+
+
+static func test_head_never_jumps() -> String:
+	# From every direction to every other, and quick slips on top: never more than its top speed a frame.
+	var sim: FightSim = make_sim(2500)
+	var f: FighterState = sim.fighter(1)
+	var was: Vector2 = Vector2.ZERO
+	var quick: Array[int] = [FightInput.SLIP_LEFT, FightInput.SLIP_RIGHT, FightInput.DUCK, FightInput.SLIP_BACK]
+	for a: int in 12:
+		for b: int in 12:
+			for k: int in 14:
+				var deg: float = deg_to_rad((a if k < 7 else b) * 30)
+				var bits: int = FightInput.head_bits(roundi(cos(deg) * 100), roundi(sin(deg) * 100))
+				if (a * 12 + b) % 7 == 0 and k == 9:
+					bits |= quick[b % 4]
+				f.stamina = Cfg.MAX_STAMINA
+				sim.step(0, bits)
+				var now: Vector2 = Vector2(f.head_x, f.head_y)
+				if now.distance_to(was) > Cfg.QUICK_SPEED + 3 or now.length() > 1003.0:
+					return "the head jumped %.0f in a frame (to %s)" % [now.distance_to(was), now]
+				was = now
+	return ""
+
+
+static func test_quick_slips_go_out_and_come_back() -> String:
+	var quick: Array[int] = [FightInput.SLIP_LEFT, FightInput.SLIP_RIGHT, FightInput.DUCK, FightInput.SLIP_BACK]
+	for q: int in 4:
+		var sim: FightSim = make_sim(2500)
+		var f: FighterState = sim.fighter(1)
+		var clear_from: int = 0
+		var clear_to: int = 0
+		for k: int in range(1, 41):
+			sim.step(0, quick[q] if k == 1 else 0)
+			if f.head_zone == q + 1:
+				clear_from = k if clear_from == 0 else clear_from
+				clear_to = k
+		if clear_from == 0 or clear_from > 3:
+			return "quick slip %d should be off the line within 3 frames (%d)" % [q + 1, clear_from]
+		if clear_to < 9 or clear_to > 18 or f.head_x != 0 or f.head_y != 0:
+			return "quick slip %d should be short and end in the stance (clear until %d)" % [q + 1, clear_to]
+	return ""
+
+
+static func test_quick_slip_is_all_timing() -> String:
+	# A jab lands on frame 9. Pressed right it misses; too soon or too late it doesn't.
+	var clear: Array[int] = []
+	for at: int in range(2, 24):
+		var sim: FightSim = make_sim(850)
+		var ev: Array[Dictionary] = run(sim, 45, {20: FightInput.LEAD}, {at + 5: FightInput.SLIP_RIGHT})
+		if find(ev, "hit").is_empty() and not find(ev, "evaded").is_empty():
+			clear.append(at + 5)
+	if clear.size() < 6 or clear.size() > 18:
+		return "the slip should work in a window, got presses %s" % str(clear)
+	if clear[-1] - clear[0] != clear.size() - 1 or clear[-1] > 28:
+		return "one window that closes before the jab lands: %s" % str(clear)
+	return ""
+
+
+static func test_timed_slip_makes_the_counter_quicker() -> String:
+	var sim: FightSim = make_sim(850)
+	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.LEAD}, {6: FightInput.SLIP_RIGHT, 12: FightInput.REAR})
+	var e: Dictionary = find(ev, "evaded")
+	var hit: Dictionary = find(ev, "hit")
+	if e.is_empty() or not bool(e["timed"]):
+		return "a slip pressed as the jab comes is a timed one"
+	if hit.is_empty() or int(hit["attacker"]) != 1 or int(hit["mult"]) < Cfg.MULT_COUNTER_WINDOW:
+		return "the cross after it should land as a counter"
+	# Straight away: the punch starts while the head is still out, before the jab hand is home.
+	sim = make_sim(850)
+	run(sim, 13, {1: FightInput.LEAD}, {6: FightInput.SLIP_RIGHT, 12: FightInput.REAR})
+	var f: FighterState = sim.fighter(1)
+	if f.move_id != MoveDB.CROSS or f.head_x < Cfg.HEAD_CLEAR or sim.fighter(0).move_id != MoveDB.JAB:
+		return "the counter should start at once, from the slip (head at %d)" % f.head_x
+	if f.move_windup_pm != Cfg.SHARP_WINDUP_PERMILLE:
+		return "and be quicker to land (%d)" % f.move_windup_pm
+	return ""
+
+
+static func test_quick_slip_out_of_a_punch() -> String:
+	# Throw and slip: the flick waits for the punch to have done its work, not for the hand to be home.
+	var sim: FightSim = make_sim(2000)
+	var started: int = 0
+	for k: int in range(1, 30):
+		for e: Dictionary in sim.step(0, FightInput.LEAD if k == 1 else (FightInput.SLIP_LEFT if k == 9 else 0)):
+			if e["type"] == "evade_start":
+				started = k
+	var m: Dictionary = MoveDB.get_move(MoveDB.JAB)
+	if started <= int(m["windup"]) + int(m["active"]) or started >= MoveDB.total_frames(MoveDB.JAB):
+		return "slip out of a jab should start in its recovery (frame %d)" % started
+	return ""
+
+
+static func test_lean_back_is_about_distance() -> String:
+	# At the end of its range a cross is pulled away from; inside it lands, harder than on a man standing still.
+	var far: Array[Dictionary] = _vs_evade(FightInput.REAR, FightInput.SLIP_BACK, 1020)
+	if find(far, "evaded").is_empty() or not bool(find(far, "evaded")["pulled"]) or not find(far, "hit").is_empty():
+		return "leaning back should take the head out of reach of a cross at range"
+	var near: Dictionary = find(_vs_evade(FightInput.REAR, FightInput.SLIP_BACK, 800), "hit")
+	if near.is_empty() or String(near["counter_kind"]) != "leaning" or int(near["mult"]) != Cfg.MULT_CAUGHT_LEANING:
+		return "leaning back up close should get caught, chin up"
+	return ""
+
+
+static func test_coming_up_into_a_punch_is_no_dip() -> String:
+	# Aimed at a head leaned back; he comes forward: that meets the punch. Only a head that is low is under it.
+	var d: Object = FightSim.new(1).fighter(1)
+	var up: int = HeadMove.outcome(MoveDB.CROSS, 800, 1100, -130, -430, 200, 200, d)
+	var low: int = HeadMove.outcome(MoveDB.CROSS, 800, 1100, -130, -430, 0, 900, d)
+	if up != HeadMove.HITS or low != HeadMove.CLEARED:
+		return "coming up %d (should be hit), low %d (should clear)" % [up, low]
+	return ""
+
+
+static func test_same_slip_again_gets_read() -> String:
+	# The same way every time: it stops working. Mixing the sides keeps working.
+	var results: Array = []
+	for mix: bool in [false, true]:
+		var sim: FightSim = make_sim(850)
+		var line: Array[bool] = []
+		for n: int in 6:
+			var q: int = FightInput.SLIP_LEFT if mix and n % 2 == 1 else FightInput.SLIP_RIGHT
+			for i: int in 2:
+				sim.fighter(i).stamina = Cfg.MAX_STAMINA
+				sim.fighter(i).hitstun = 0
+			sim.fighter(0).pos_x = 0
+			sim.fighter(1).pos_x = 0
+			sim.fighter(0).pos_y = 425
+			sim.fighter(1).pos_y = -425
+			line.append(find(run(sim, 45, {1: FightInput.LEAD}, {6: q}), "hit").is_empty())
+		results.append(line)
+	if not results[0][0] or not results[0][1] or results[0][4] or results[0][5]:
+		return "slipping the same way 6 times in a row should work at first and then get caught: %s" % str(results[0])
+	if (results[1] as Array).has(false):
+		return "slips to alternating sides should keep working: %s" % str(results[1])
+	return ""
+
+
+static func test_punch_comes_from_where_the_head_is() -> String:
+	var dmg: Dictionary = {}
+	for side: int in [-100, 0, 100]:
+		for strike: int in [FightInput.LEAD, FightInput.REAR]:
+			var sim: FightSim = make_sim(850)
+			var hold: int = FightInput.head_bits(side, 0)
+			var hit: Dictionary = {}
+			for k: int in range(1, 45):
+				for e: Dictionary in sim.step(0, hold | (strike if k == 14 else 0)):
+					if e["type"] == "hit":
+						hit = e
+						if side != 0 and absi(sim.fighter(1).head_x) < 900:
+							return "the head came back for the punch (%d)" % sim.fighter(1).head_x
+			if hit.is_empty():
+				return "punch %d from a slip at %d should land" % [strike, side]
+			dmg[[side, strike]] = int(hit["damage"])
+	if dmg[[-100, FightInput.LEAD]] <= dmg[[100, FightInput.LEAD]] or dmg[[100, FightInput.REAR]] <= dmg[[-100, FightInput.REAR]]:
+		return "the hand the slip loads should hit harder: %s" % str(dmg)
+	return ""
+
+
+static func test_kick_waits_for_a_quick_slip() -> String:
+	var sim: FightSim = make_sim(2000)
+	var started: int = 0
+	for k: int in range(1, 30):
+		for e: Dictionary in sim.step(0, FightInput.SLIP_LEFT if k == 1 else (FightInput.KICK_REAR if k == 3 else 0)):
+			if e["type"] == "strike_start":
+				started = k
+	if started <= Cfg.QUICK_FRAMES or started > Cfg.QUICK_FRAMES + 3:
+		return "a kick pressed in a quick slip should come right after it (frame %d)" % started
+	return ""
+
+
+static func test_head_moves_while_walking() -> String:
+	var plain: FightSim = make_sim(3000)
+	var slipping: FightSim = make_sim(3000)
+	for k: int in 40:
+		plain.step(0, FightInput.MOVE_FWD)
+		slipping.step(0, FightInput.MOVE_FWD | FightInput.head_bits(100, 0))
+	var a: int = 3000 - dist(plain)
+	var b: int = 3000 - dist(slipping)
+	if slipping.fighter(1).head_x < 950 or b < a / 2 or b >= a:
+		return "he should walk with his head off the line, a bit slower (%d vs %d mm)" % [b, a]
+	return ""
+
+
+static func test_guard_keeps_the_head_in() -> String:
+	# Behind the guard the stick only rolls the head a little: no guard and slip in one.
+	var sim: FightSim = make_sim(850)
+	run(sim, 20, {}, {}, 0, FightInput.BLOCK | FightInput.head_bits(100, 0))
+	var f: FighterState = sim.fighter(1)
+	if f.head_x <= 0 or f.head_zone != 0 or f.blocking != 1:
+		return "guarding, the head should move a little and stay behind the gloves (%d)" % f.head_x
+	return ""
+
+
+static func test_leaning_body_shot_still_lands() -> String:
+	if find(_vs_evade(FightInput.REAR | FightInput.MOD_BODY, FightInput.SLIP_BACK), "hit").is_empty():
+		return "a body cross should land on a man leaning back"
+	return ""
+
+
+static func test_ai_leans_back_and_reads_habits() -> String:
+	# The CPU uses all four, and does better against a man who always goes the same way.
+	var evades: Dictionary = {}
+	var taken: Array[int] = [0, 0]
+	for mix: int in 2:
+		for sd: int in 10:
+			var sim: FightSim = FightSim.new(sd + 50)
+			var ai: DummyAI = DummyAI.new(sd + 50)
+			ai.level = DummyAI.LEVEL_RANKED
+			for k: int in 1800:
+				var b: int = FightInput.MOVE_FWD if dist(sim) > 900 else 0
+				var o: FighterState = sim.fighter(1)
+				if o.move_id != MoveDB.NONE and o.move_ticks == 4:
+					b |= [FightInput.SLIP_RIGHT, FightInput.SLIP_LEFT, FightInput.DUCK][(k / 7) % 3] if mix == 1 else FightInput.SLIP_RIGHT
+				elif k % 50 == 0:
+					b |= FightInput.LEAD
+				sim.fighter(0).stamina = Cfg.MAX_STAMINA
+				for e: Dictionary in sim.step(b, ai.think(sim.state, 1, DummyAI.MODE_SPAR)):
+					if e["type"] == "evade_start" and int(e["fighter"]) == 1:
+						evades[int(e["evade"])] = true
+					if e["type"] == "hit" and int(e["defender"]) == 0 and int(e["zone"]) == MoveDB.ZONE_HEAD:
+						taken[mix] += int(e["damage"])
+				if sim.state.winner != -1:
+					break
+	if evades.size() < 4:
+		return "the CPU should use all four quick slips over 20 fights: %s" % str(evades.keys())
+	if taken[0] <= taken[1]:
+		return "always slipping the same way should cost more head damage than mixing it (%d vs %d)" % [taken[0], taken[1]]
+	return ""
 
 static func test_wrong_counter_gets_evaded() -> String:
 	# Hooks sail over a duck; a left hook misses a slip to the right; uppercuts miss slips.

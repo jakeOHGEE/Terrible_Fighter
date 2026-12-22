@@ -94,7 +94,6 @@ const FATIGUE_LINE_PERMILLE: int = 300
 const FATIGUE_WINDUP_PERMILLE: int = 200     # strikes wind up up to 20% slower
 const FATIGUE_BLOCK_CHIP_PERMILLE: int = 150 # blocks let up to 15% more damage through
 const FATIGUE_GUARD_DAMAGE_PERMILLE: int = 500 # and the guard meter takes up to 50% more
-const FATIGUE_EVADE_FRAMES: int = 3      # an empty-tank slip / duck clears punches 3 frames less (of 10)
 const FATIGUE_MOVE_PERMILLE: int = 120   # an empty tank walks up to 12% slower (before the gassed cut)
 const STAMINA_DELAY_AFTER_ACTION: int = 6     # 0.1 s pause in recovery after any strike or slip
 const STAMINA_DELAY_EXHAUSTED: int = 60       # 1 s pause in recovery when the tank hits empty
@@ -122,21 +121,57 @@ const HEAD_REGEN_DELAY_FRAMES: int = 90     # the head starts recovering after 1
 const HEAD_REGEN_PER_STEP: int = 2          # ...and twice as fast: 60/s
 const PERMANENT_DAMAGE_PERMILLE: int = 350  # 35% of each clean hit can't be healed
 
-# Head movement
-const EVADE_COST: int = 500
-const EVADE_HOLD_FRAME: int = 7     # holding the slip/duck keeps you at its deepest point...
-const EVADE_HOLD_MAX: int = 45      # ...for up to 0.75 s...
-const EVADE_HOLD_COST: int = 18     # ...draining this much stamina per frame
-const EVADE_TOTAL_FRAMES: int = 16
-const EVADE_ACTIVE_START: int = 2
-const EVADE_ACTIVE_END: int = 11
+# Head movement (see sim/HeadMove.gd). Positions are per mille of a full slip.
+const HEAD_CLEAR: int = 450           # this far from where the strike was aimed and it misses
+const HEAD_CLEAR_DIP: int = 650       # ...going under it takes more: the head has to get below the glove
+const HEAD_SPEED: int = 125           # per frame with the stick: 8 frames (0.13 s) to a full slip
+const HEAD_RETURN_SPEED: int = 110    # stick let go: back to the stance
+const HEAD_RECOVER_SPEED: int = 90    # hit, kicking...: comes back upright by itself
+const HEAD_SETTLE_SPEED: int = 25     # stick let go with a punch on its way: he throws it from the slip
+const HEAD_PUNCH_PERMILLE: int = 600  # the stick still moves the head during a punch, slower
+const HEAD_GUARD_PERMILLE: int = 400  # behind the guard the head only rolls a little (never clear of a punch)
+const HEAD_FATIGUE_PERMILLE: int = 350 # an empty tank moves it up to 35% slower
+const HEAD_SEEN_SPEED: int = 30       # how fast the opponent's aim catches up: ~0.3 s to find a held slip
+const HEAD_FREE: int = 300            # small movement (up to here) costs nothing; past it:
+const HEAD_MOVE_COST: int = 150       # stamina for a full slip out (coming back is free)
+const HEAD_HOLD_COST: int = 9         # ...and per frame at full depth
+const HEAD_WALK_LOSS_PERMILLE: int = 300 # walks up to 30% slower with the head all the way out
+const LEAN_BACK_MM: int = 200         # a full lean back takes the chin this much further away...
+const LEAN_BACK_REACH_MM: int = 110   # ...and his own fists this much
+# Quick slip: a flick of the stick (or a tap on the keyboard).
+const EVADE_COST: int = 380
+const QUICK_SPEED: int = 260          # clear of a punch after 2 frames, all the way out after 4
+const QUICK_FRAMES: int = 9           # thrown out and held there, then he comes back (another ~5 frames clear)
+const QUICK_PUNCH_FRAME: int = 2      # from here he can punch out of it (kicks wait until it is over)
+const QUICK_CHAIN_FRAME: int = 4      # from here he can go straight into one the other way
+const QUICK_BUFFER_FRAMES: int = 8    # one pressed a moment too early (a punch still landing, stun) waits this long
+const QUICK_SHARP_FRAMES: int = 16    # a punch slipped this soon after the flick was timed: see below
+const QUICK_REFUND_PERMILLE: int = 500 # half its cost back
+const SHARP_WINDUP_PERMILLE: int = 800 # and the punch that answers it is 20% quicker to start
 const COUNTER_WINDOW_FRAMES: int = 40 # long enough for any counter strike to land
+const COUNTER_WINDOW_STICK_FRAMES: int = 28 # slipped with the stick, not a timed quick slip
+# Habits: the same direction over and over gets read (each decays on its own).
+const HABIT_PER_SLIP: int = 1000      # a quick slip
+const HABIT_PER_LEAN: int = 700       # the stick going out that way
+const HABIT_DECAY: int = 3            # per frame: one quick slip is forgotten after 5.5 s
+const HABIT_FREE: int = 1500          # up to here nothing happens (once, or twice with a pause)
+const HABIT_LEAD_PERMILLE: int = 380  # over it, strikes lead the head by this share: the 4th in a row is caught
+const HABIT_LEAD_MAX: int = 600
+const HABIT_MAX: int = 4000
+const HABIT_COST_PERMILLE: int = 150  # and each 1000 of habit makes the next quick slip that way 15% dearer
+# Punching from a slip
+const SLIP_WRONG_SIDE_LOSS: int = 150 # up to -15% from the hand the slip took the weight off
+const LEAN_BACK_POWER_LOSS: int = 250 # up to -25% leaning back
+const SLIP_KICK_WINDUP_PERMILLE: int = 250 # a kick from a slip has to gather his feet first
 
 # Counter multipliers (per-mille)
 const MULT_CAUGHT_MID_STRIKE: int = 1350
 const MULT_COUNTER_WINDOW: int = 1500
 const MULT_BOTH: int = 1750
-const MULT_PUNISH: int = 2000                 # slipped/ducked INTO the strike (rock-paper-scissors)
+const MULT_PUNISH: int = 2000                 # slipped/ducked INTO the strike (rock-paper-scissors)...
+const MULT_PUNISH_DEEP: int = 400             # ...plus up to this much the deeper he went into it
+const MULT_CAUGHT_SLIPPING: int = 1400        # held a slip too long or got read: hit out of position
+const MULT_CAUGHT_LEANING: int = 1600         # leaned back and it reached him: on his heels, chin up
 # More rock-paper-scissors (situational counters):
 const MULT_ONE_LEG: int = 1600         # caught on one leg: any strike landing while they kick
 const ONE_LEG_BALANCE_LOSS: int = 350  # ...and 35% less balance, so it staggers/drops easier
@@ -144,7 +179,8 @@ const MULT_CAUGHT_MOVING: int = 1500   # body/leg shot landing during a slip or 
 const MULT_STOP_PRESSURE: int = 1500   # teep landing on someone walking forward into it
 const PRESSURE_VEL: int = 12 * 16      # forward speed (1/16 mm per frame) that counts as walking in
 const STOP_PRESSURE_STUN: int = 8      # extra hit-stun when the teep stops them
-const PUNISH_EXTRA_STUN: int = 8
+const PUNISH_EXTRA_STUN: int = 12
+const CAUGHT_EXTRA_STUN: int = 4
 
 # Input
 const INPUT_BUFFER_FRAMES: int = 8          # a press is kept this long once you're free to act

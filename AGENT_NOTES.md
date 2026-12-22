@@ -77,13 +77,13 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | RB + A or B | Rear knee (same one) |
 | RT (hold) | High guard (head) |
 | RT + LT (hold) | Low guard (body and legs) |
-| Right stick flick L/R / down | Slip left/right / Duck |
+| Right stick (held, any direction and depth) / flicked | Head movement / quick slip that way ON SCREEN (toward him = dip, away = lean back, across = slip) |
 | Start / Back (View, Share / Create) / D-pad left / RS click | Pause / Restart / Dummy mode / Camera (side / behind) (since v0.2.21) |
 | Start on a 2nd controller | Player 2 joins (Back on that pad hands P2 back to the AI) |
 
 Controller ownership: P1 is the first pad to press a button (plus any pad pressed in the same tick, i.e. Windows/Steam duplicates). P2 stays the AI until a different pad presses Start. Extra or virtual devices can no longer switch the AI off (that was the "AI doesn't fight in the exe" bug: P2 used to go to any pad in slot 1).
 
-Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, Q+Shift+K teep, Q+Shift+L rear teep, Space+K / Space+L left / right knee, Shift+K/L right knee, Space high guard, Space+E low guard, arrows slip/duck, R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
+Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, Q+Shift+K teep, Q+Shift+L rear teep, Space+K / Space+L left / right knee, Shift+K/L right knee, Space high guard, Space+E low guard, arrows head movement (tap = quick slip that way on screen), R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
 
 ## Phase 1 mechanics in place
 
@@ -96,7 +96,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - **Rock-paper-scissors counters:** slip left is punished by the left hook, slip right by the right hook, duck by uppercuts and the knee (2x damage, extra stun, knee goes to the head). Any other head strike is evaded by an active slip/duck and opens a 40-frame counter window.
 - **Other counter multipliers:** caught mid-strike 1.35x, counter window 1.5x, both 1.75x.
 - **Guard:** two guards. High guard (RT / Space) covers the head; low guard (RT+LT / Space+E) covers body and legs. The wrong guard is a clean hit (HUD: AROUND THE GUARD). Only blocked shots drain the guard meter. Recovers 0.75 s after the last blocked shot, empty to full in ~4 s. Empty meter = guard break: at least 1 s with no guard, then it STAYS broken while the opponent is within 1.6 m (up to 4 s total) - you have to get out of range to start rebuilding; strikes thrown while broken do 60% power.
-- **Head movement:** flick to slip/duck; hold the flick to stay at the deepest point (still evading) for up to 0.75 s at 18 stamina per frame.
+- **Head movement:** see "Head movement" below (it replaced the four fixed slip / duck states; older notes on `EVADE_HOLD`, `FATIGUE_EVADE_FRAMES` and `evade_curve` describe code that is gone).
 - **Health recovery:** after 2.5 s without a clean hit, zones heal at 30/s up to a cap; 35% of every clean hit is permanent. HUD dims the recoverable part.
 - **Stamina:** strikes and slips are expensive but recovery is fast (empty to full in under 4 s); it pauses 0.1 s after each strike/slip finishes and 1 s after the tank empties. Emptying the tank makes you **gassed** for 1.5 s (and while the tank is at 0): strikes still come out but wind up 50% slower and do half damage. The strike that empties the tank is still full speed. Body shots drain stamina and max stamina; damage falls off below half a tank.
 - **Momentum:** movement accelerates and brakes (relative to the opponent); feet plant when striking. Walking into a strike (attacker's momentum when it was thrown + defender's momentum into it) adds up to +25% damage; moving away takes off up to 15%. Gassed fighters move at 75%.
@@ -386,6 +386,17 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - `_knee_shift` lets the hips go at `KNEE_HIPS_RELEASE` if the knee is cut short (it dropped him).
   - A knee to the body folds him over it, lifts him a little and turns him from the side it came from.
 - **Tests:** `test/check_knees.gd` (`KNEE_PART`), sim `test_knees_from_the_guard`, `test_both_knees_land_to_the_body`, a lead knee row in `check_reach`. Run `flow` at 60 fps (it samples once a tick). Known: a man ducking into the knee is met up to ~7 cm deep for a frame (his chest drops 15 cm a frame); a real pad can't be pressed by a headless test, only its button bits and real keyboard events.
+## Head movement (uncommitted on `main`, no version bump)
+- **Controls (`PadInput`):** the right stick is a position, not a button: any angle and depth, quantised to -100..100 per axis in bits 16-31 of the input int. The direction is the one on screen, like walking: `PadInput.screen_head_turn` turns the stick by the camera's angle (a plain turn, so every angle stays equally fine) into his right / toward him. Side camera, P1 on the left: right = dip, left = lean back, up / down = slip into / out of the picture. Quick slips take the nearest of the four. It uses the camera as drawn (walking uses `_view_xf`, where it is settling). A stick or arrow held through a camera switch keeps its direction (`_head_latch`). The sim never sees the camera. A flick adds a quick-slip bit (`FLICK_*`). Arrows: tap = quick slip, hold = stay. **Changed: Down used to be duck whatever the camera.**
+- **Sim (`sim/HeadMove.gd`, constants in `FightConfig`):** `head_x/y` (per mille, inside a circle) moves toward the target at a bounded speed; `seen_x/y` trails it = where the opponent has seen the head. A strike aims (`move_aim_x/y`) at `seen` in the first half of its wind-up and is then fixed. `HeadMove.outcome` compares that aim with the real head: HITS, CLEARED (`HEAD_CLEAR`; under it `HEAD_CLEAR_DIP`), PULLED (leaned out of reach), INTO (slipped into the punch that beats it), CAUGHT / LEANING (found out of position), MOVING (body / leg shot). Nothing is random and a quick slip has no invincible frames: same punch, same timing, same result.
+- **Quick slip (`EVADE_*`, `QUICK_*`):** faster than the stick, back by itself, can be cut into a punch from `QUICK_PUNCH_FRAME`. Timed close to the punch it refunds stamina and gives a sharp counter (`SHARP_WINDUP_PERMILLE`). A late one is simply hit.
+- **Punching while slipped:** the head stays where the stick holds it; reach follows the lean (`reach_of`).
+- **Habits:** `slip_habit[4]` per direction; a repeated direction is led (`read_lead`), so it clears less. The CPU also sets traps for a favourite (`FAVOURITE_FROM`, and it must be 60% of all slips).
+- **CPU (`DummyAI`):** small sway, all four quick slips, punches where a held head is, counters after `COUNTER_SEE`. Its slips are off the ideal moment by up to `EVADE_LATE`.
+- **Rig (`FighterRig._slip_pose`):** follows the sim's head on a stiff spring and shares it between knees, hips, trunk, shoulders and neck; leaning back sits on the rear leg and lowers the hands a little. A slipped punch goes exactly where it was thrown (`past` in the contact snap).
+- **Measured (scratch scripts, 10 fights per style, damage per minute dealt / taken, Contender):** no defence 2670 / 1720, right slip for the punch 3150 / 630, always slipping right 2830 / 1140, head held to one side 1390 / 2950, circling 1660 / 3400, random slips 1210 / 3030, leaning back all the time 1530 / 1970. Against a player who never defends Contender is about as before; Ranked and Champion punish more (Champion about 2700 a minute, was 2000).
+- **Tests:** 15 new sim tests; `test/check_head_movement.gd` (`HEAD_PARTS` = stick, back, poses, screen0, screen1, smooth, punches, fights0, fights1; 60 or 144 fps); lean and dip rows in `check_strike_contact`. `SIM_PART=k/n` and `CONTACT_PART` split the two slowest suites. Known: a slip pressed at the very last moment can still be brushed on screen (1 of 56 in 30 seeded CPU fights, 5 cm; `HEAD_PARTS=fights2` and up run more of them). A real pad's stick can't be moved by a headless test, only its values.
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).

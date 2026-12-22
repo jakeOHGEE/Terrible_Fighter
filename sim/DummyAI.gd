@@ -4,7 +4,8 @@
 ## (which strikes they throw, which way they slip, how much they block, whether they press
 ## forward or back off, whether they're throwing a lot) and adapts to it:
 ##   - jab/cross-heavy players get slipped and countered more
-##   - players who slip/duck a lot get the matching punisher (left hook / right hook / uppercut)
+##   - players who slip/duck a lot get the matching punisher (left hook / right hook / uppercut), drawn
+##     out with a jab once it's a habit; a head left hanging out there gets found
 ##   - turtles get guard-breaking hooks and uppercuts, and get hit the moment the guard drops
 ##   - pressure fighters get teeps, jabs on the back foot and more blocking
 ##   - runners get cut off and leg-kicked
@@ -25,6 +26,7 @@ const FightInput := preload("res://sim/FightInput.gd")
 const FightSim := preload("res://sim/FightSim.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const SimRng := preload("res://sim/SimRng.gd")
+const HeadMove := preload("res://sim/HeadMove.gd")
 
 const MODE_IDLE: int = 0   # stands still: free target practice
 const STRIKE_BITS: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD | FightInput.KICK_REAR
@@ -52,17 +54,18 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # feint: per mille of combos it opens with a feint (pulls the first strike back, then throws it)
 # pacing: per mille of its attacks while saving energy that really are cheap ones (else it gets
 #   greedy and throws whatever it feels like, as long as it can pay for it)
+# sway: how much its head moves by itself in range (% of a full slip; under HEAD_FREE, so it costs nothing)
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 7, "defense": 470, "wrong": 50, "punish": 380, "whiff": 50,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0, "pacing": 500},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0, "pacing": 500, "sway": 0},
 	{"react": 9, "react_rand": 6, "defense": 760, "wrong": 40, "punish": 620, "whiff": 82,
-		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0, "pacing": 650},
+		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0, "pacing": 650, "sway": 12},
 	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 650, "whiff": 84,
-		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30, "pacing": 800},
+		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30, "pacing": 800, "sway": 20},
 	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 800, "whiff": 88,
-		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60, "pacing": 880},
+		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60, "pacing": 880, "sway": 25},
 	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 90,
-		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940},
+		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940, "sway": 29},
 ]
 
 # Button shorthands for combos
@@ -131,6 +134,12 @@ const KICK_RANGE_MM: int = 1150     # kick range: kicks land, most punches fall 
 const OUTSIDE_MM: int = 1400        # outside: nothing lands without stepping in
 const KICK_STEP_OUT_CHANCE: int = 30 # % of kicks it steps back from, x the level's "defense"
 const KICK_STEP_OUT_LEAD: int = 8    # needs to start backing off this many frames before it lands
+const HELD_LOOK: int = 16           # frames a head stays off the line before it counts as left there
+const FAVOURITE_FROM: int = 1300    # one direction seen this much, and most of the time, is worth a trap
+const COUNTER_SEE: int = 13         # frames after its slip before it answers, on top of its reaction time
+const EVADE_LATE: int = 4           # its slips come up to this many frames (less one) after the ideal moment
+const TRAP_LOOK: int = 24           # how often it thinks about setting a trap for a habit
+const LEAN_SPARE_MM: int = 40       # room it wants to spare when it leans back from a strike
 const DECAY_EVERY: int = 60        # frames
 const DECAY_PERMILLE: int = 950    # keep 95% each second: habits fade over ~15-20 s
 
@@ -167,7 +176,13 @@ var _prev_out: int = 0
 
 # ---- opponent model
 var _strikes: Array[int] = []    # per move id
-var _evades: Array[int] = [0, 0, 0, 0] # per evade type
+var _evades: Array[int] = [0, 0, 0, 0, 0] # per direction (MoveDB.EVADE_*)
+var _opp_zone: int = 0           # where his head is off the line...
+var _opp_moved: int = 0          # ...the direction, on the frame it went there
+var _opp_out: int = 0            # ...and how long it has been there (frames)
+var _sway: int = 0               # its own idle head movement (FightInput head bits)
+var _sway_timer: int = 0
+var _my_habit: Array[int] = [0, 0, 0, 0] # which way it has been slipping itself (FighterState.slip_habit)
 var _block_ema: int = 0          # 0..1000: share of recent time spent behind the guard
 var _fwd_ema: int = 0            # 0..1000: share of recent time walking forward
 var _back_ema: int = 0           # 0..1000: share of recent time backing off
@@ -248,7 +263,8 @@ func think(st: Object, me: int, mode: int) -> int:
 		out &= ~FightInput.BLOCK
 	# Strikes and evades trigger on press: release for a frame between repeated presses.
 	var edge_bits: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD
-		| FightInput.KICK_REAR | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK)
+		| FightInput.KICK_REAR | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK
+		| FightInput.SLIP_BACK)
 	if out & _prev_out & edge_bits:
 		if FightInput.is_guard_knee(out, out):
 			out &= ~FightInput.BLOCK # the guard was only there for the knee
@@ -264,8 +280,11 @@ func _observe(st: Object, o: Object) -> void:
 	if o.move_id != MoveDB.NONE and o.move_ticks == 1:
 		_strikes[o.move_id] += learn
 		_strike_rate += 1000
-	if o.evade_type != 0 and o.evade_frame == 1:
-		_evades[o.evade_type] += learn
+	_opp_moved = o.head_zone if o.head_zone != _opp_zone else 0
+	_opp_out = 0 if o.head_zone != _opp_zone else mini(_opp_out + 1, 999)
+	_opp_zone = o.head_zone
+	if _opp_moved != 0 and o.hitstun == 0:
+		_evades[_opp_moved] += learn
 	var b: int = o.prev_buttons
 	_block_ema += ((1000 if o.blocking != 0 else 0) - _block_ema) / 240
 	_fwd_ema += ((1000 if b & FightInput.MOVE_FWD else 0) - _fwd_ema) / 240
@@ -357,6 +376,8 @@ func _describe() -> String:
 		notes.append("you slip right a lot - watch the right hook")
 	if _evades[FightInput.EVADE_DUCK] >= HABIT_STRONG:
 		notes.append("you duck a lot - watch the uppercut")
+	if _evades[FightInput.EVADE_BACK] >= HABIT_STRONG:
+		notes.append("you lean back a lot - watch the long shots")
 	if _turtle():
 		notes.append("you shell up - it's attacking your guard")
 	if _pressure():
@@ -392,6 +413,7 @@ func _spar(st: Object, me: int) -> int:
 	var opp_weak: bool = (o.hp_head * 100 < Cfg.MAX_HP_HEAD * 40 or o.is_gassed()
 		or o.guard_broken > 0 or o.kd_timer > 0 or _opp_tired)
 	_track_damage(f, o)
+	_my_habit = f.slip_habit
 	# Mood from how the exchanges are going (with a little hysteresis so it doesn't flicker).
 	var edge: int = _dmg_dealt - _dmg_taken
 	if opp_weak or edge > 140:
@@ -406,18 +428,21 @@ func _spar(st: Object, me: int) -> int:
 		_react_to(o.move_id, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
 
 	# ---- punish their head movement (more often if it's a habit)
-	if o.evade_type != 0 and o.evade_frame == 1 and f.is_free() and d <= PUNCH_RANGE_MM + 100:
-		var habit: int = _evades[o.evade_type]
+	# when it goes there, and again if he leaves it there.
+	if (_opp_moved != 0 or (_opp_zone != 0 and _opp_out == HELD_LOOK)) and f.is_free() and d <= PUNCH_RANGE_MM + 100:
+		var habit: int = _evades[_opp_zone]
 		var chance: int = mini(90, (25 + mini(45, habit / 100)) * _lv("punish") / 1000)
 		if _roll(100) < chance:
-			var punisher: int = LH
-			if o.evade_type == FightInput.EVADE_SLIP_RIGHT:
-				punisher = RH
-			elif o.evade_type == FightInput.EVADE_DUCK:
-				punisher = [RU, LU, KNEE, LKNEE][_roll(4)] if d < 950 else [RU, LU][_roll(2)]
+			var punisher: int = _punisher(_opp_zone, d)
 			if _roll(100) < 30:
 				punisher = [BJ, BC][_roll(2)] # body shots catch any head movement (safer read)
 			_start_plan([punisher], 40)
+
+	# ---- a habit it can count on: show him the jab, and have the punisher there when he goes
+	var fav: int = _favourite_evade()
+	if fav != 0 and _opp_zone == 0 and f.is_free() and _plan.is_empty() and not tired \
+			and d <= PUNCH_RANGE_MM + 50 and frame % TRAP_LOOK == 0 and _roll(1000) < _lv("punish") / 5:
+		_start_plan([J, _punisher(fav, d)], 60)
 
 	# ---- teep someone walking in: stops the pressure (counter damage, kills their momentum).
 	# Decided once, as they step into teep range - not re-rolled every frame they stay there.
@@ -435,15 +460,24 @@ func _spar(st: Object, me: int) -> int:
 	# ---- punish a whiffed strike in its recovery
 	if (o.move_id != MoveDB.NONE and o.move_hit_done == 1 and o.move_connected == 0
 			and not MoveDB.is_committed(o.move_id, o.move_frame)
-			and _whiff_punished != frame - o.move_ticks and f.is_free() and d <= PUNCH_RANGE_MM + 150):
+			and _whiff_punished != frame - o.move_ticks and f.evade_age >= _lv("react") + COUNTER_SEE + 6 and f.is_free() and d <= PUNCH_RANGE_MM + 150):
 		_whiff_punished = frame - o.move_ticks
 		if _roll(100) < _lv("whiff"):
 			_start_plan([[C, J, LH][_roll(3)]], 30)
 
 	# ---- counter in the window our own slip/duck opened
-	if f.counter_window > 0 and f.is_free() and _plan.is_empty() and d <= PUNCH_RANGE_MM + 150 \
+	# (a moment after the slip, not on the very next frame: it has to see that it worked).
+	if f.counter_window > 0 and f.evade_age >= _lv("react") + COUNTER_SEE and f.is_free() and _plan.is_empty() and d <= PUNCH_RANGE_MM + 150 \
 			and _roll(100) < _lv("counter"):
-		_start_plan([[C, LH, RH, C, RU][_roll(5)]], 40)
+		# With the hand the slip loaded.
+		var answers: Array[int] = [C, LH, RH, C, RU]
+		if f.head_x <= -Cfg.HEAD_CLEAR:
+			answers = [LH, LH, LU, J, C]
+		elif f.head_x >= Cfg.HEAD_CLEAR:
+			answers = [C, C, RH, RU, C]
+		elif f.head_y >= Cfg.HEAD_CLEAR:
+			answers = [LU, RU, BC, LH, C]
+		_start_plan([answers[_roll(5)]], 40)
 
 	# ---- go around a held guard: body/legs against a high guard, head against a low one
 	if o.blocking != 0 and not tired and f.is_free() and _plan.is_empty() and d <= KICK_RANGE_MM + 100 \
@@ -459,6 +493,7 @@ func _spar(st: Object, me: int) -> int:
 		_start_plan([J, C], 60)
 
 	var out: int = _scheduled_buttons(frame)
+	out |= _idle_head(d, tired)
 
 	# ---- offence: start a new combo when ready
 	_idle -= 1
@@ -591,6 +626,43 @@ func _spar(st: Object, me: int) -> int:
 	return out
 
 
+## His favourite way out, if he goes there often enough to bet on it (0 = none).
+func _favourite_evade() -> int:
+	var best: int = 0
+	var all: int = 0
+	for ev: int in range(1, 5):
+		all += _evades[ev]
+		if _evades[ev] >= FAVOURITE_FROM and _evades[ev] > _evades[best]:
+			best = ev
+	return best if _evades[best] * 10 >= all * 6 else 0 # (someone who mixes it up has no favourite)
+
+
+## The strike that catches a head going (or sitting) that way.
+func _punisher(ev: int, d: int) -> int:
+	match ev:
+		FightInput.EVADE_SLIP_LEFT:
+			return LH
+		FightInput.EVADE_SLIP_RIGHT:
+			return RH
+		FightInput.EVADE_DUCK:
+			return [RU, LU, KNEE, LKNEE][_roll(4)] if d < 950 else [RU, LU][_roll(2)]
+	return [C, C, BC, LEGK][_roll(4)] # leaning back: something long, or what he can't lean away
+
+
+## A little head movement of its own in range (stick, not slips), so it isn't a still target.
+func _idle_head(d: int, tired: bool) -> int:
+	var amount: int = _lv("sway")
+	if amount == 0 or tired or d > KICK_RANGE_MM + 150:
+		_sway_timer = 0
+		return 0
+	_sway_timer -= 1
+	if _sway_timer <= 0:
+		_sway_timer = 14 + _roll(34)
+		var way: Array = [[0, 0], [-10, 0], [10, 0], [-7, 7], [7, 7], [0, 10], [-7, -4], [7, -4]][_roll(8)]
+		_sway = FightInput.head_bits(int(way[0]) * amount / 10, int(way[1]) * amount / 10)
+	return _sway
+
+
 ## Saving energy: on when the tank runs low (or empty), off once it is well recovered. Both lines
 ## are nudged at random on every switch, so it isn't readable to the exact percent.
 func _update_conserving(f: Object) -> void:
@@ -714,40 +786,47 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear
 			guard_btn = _guard_for(MoveDB.ZONE_BODY if zone == MoveDB.ZONE_HEAD else MoveDB.ZONE_HEAD)
 		_scheduled.append([frame + delay, guard_btn, windup + int(m["active"]) + 6])
 	elif r < block_chance + evade_chance and zone == MoveDB.ZONE_HEAD:
-		var evade: int = _good_evade(move_id)
+		var evade: int = _good_evade(move_id, d)
 		if _roll(100) < _lv("wrong"):
-			evade = _wrong_evade(move_id) # guesses wrong: walks into the punish
+			evade = _wrong_evade(move_id, d) # guesses wrong: walks into the punish
 		_plan.clear()
-		_scheduled.append([frame + maxi(delay, windup - 4), evade, 1])
+		_scheduled.append([frame + maxi(delay, windup - 4 + _roll(EVADE_LATE)), evade, 1]) # its timing isn't perfect either
 	elif r < block_chance + evade_chance + trade_chance and d <= _reach(TEEP):
 		_start_plan([TEEP] if _pressure() and d > _reach(J) else [J], 20)
 
 
-func _good_evade(move_id: int) -> int:
+func _good_evade(move_id: int, d: int) -> int:
+	var m: Dictionary = MoveDB.get_move(move_id)
 	var options: Array[int] = []
-	for ev: int in [FightInput.EVADE_SLIP_LEFT, FightInput.EVADE_SLIP_RIGHT, FightInput.EVADE_DUCK]:
-		if not MoveDB.punishes(move_id, ev):
+	var stale: Array[int] = []
+	for ev: int in range(1, 5):
+		if MoveDB.punishes(move_id, ev):
+			continue
+		if ev == FightInput.EVADE_BACK \
+				and d - int(m["lunge_mm"]) + Cfg.LEAN_BACK_MM < int(m["range_mm"]) + LEAN_SPARE_MM:
+			continue # too close: it would still reach
+		# Not the same way every time: the good ones know they're being read too.
+		if _my_habit[ev - 1] > Cfg.HABIT_FREE / 2 and _roll(1000) < _lv("reads"):
+			stale.append(ev)
+		else:
 			options.append(ev)
+	if options.is_empty():
+		options = stale
 	# Against hook throwers prefer ducking hooks, otherwise mix it up.
 	if _hooks() > HABIT_STRONG and options.has(FightInput.EVADE_DUCK) and _roll(2) == 0:
 		return FightInput.DUCK
 	return _evade_button(options[_roll(options.size())])
 
 
-func _wrong_evade(move_id: int) -> int:
-	for ev: int in [FightInput.EVADE_SLIP_LEFT, FightInput.EVADE_SLIP_RIGHT, FightInput.EVADE_DUCK]:
+func _wrong_evade(move_id: int, d: int) -> int:
+	for ev: int in range(1, 5):
 		if MoveDB.punishes(move_id, ev):
 			return _evade_button(ev)
-	return _good_evade(move_id)
+	return _good_evade(move_id, d)
 
 
 func _evade_button(ev: int) -> int:
-	match ev:
-		FightInput.EVADE_SLIP_LEFT:
-			return FightInput.SLIP_LEFT
-		FightInput.EVADE_SLIP_RIGHT:
-			return FightInput.SLIP_RIGHT
-	return FightInput.DUCK
+	return FightInput.evade_bit(ev)
 
 
 func _scheduled_buttons(frame: int) -> int:

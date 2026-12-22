@@ -24,6 +24,13 @@ var fails: int = 0
 var checks: int = 0
 
 
+## CONTACT_PART=1..4 runs only that section (they don't depend on each other), 0 / unset all of them.
+## Section 1 is long: parts 1, 5 and 6 do a third of it each.
+func _part(n: int) -> bool:
+	var only: int = int(OS.get_environment("CONTACT_PART"))
+	return only == 0 or only == n
+
+
 func _check(ok: bool, what: String) -> void:
 	checks += 1
 	if not ok:
@@ -110,7 +117,7 @@ func _throw(input: int, part: String, dist: int, p2_input: int = 0, p2_at: int =
 			elif o.blockstun > 0:
 				res["outcome"] = "blocked"
 			elif not ended and f.move_hit_done == 1:
-				res["outcome"] = "evaded" if o.evade_type != 0 else "miss"
+				res["outcome"] = "evaded" if f.move_missed != 0 else "miss"
 			if String(res["outcome"]) != "miss" or (not ended and f.move_hit_done == 1):
 				res["decided"] = true
 				res["at_hit"] = gp
@@ -129,7 +136,10 @@ func _init() -> void:
 
 	# ---- 1. misses miss, hits touch (defender standing still)
 	print("Misses miss, hits touch:")
-	for s: Array in Reach.STRIKES:
+	for si: int in Reach.STRIKES.size():
+		if not _part([1, 5, 6][si % 3]):
+			continue
+		var s: Array = Reach.STRIKES[si]
 		var move_id: int = FI.strike_from(int(s[1]), int(s[1]))
 		var m: Dictionary = MoveDB.get_move(move_id)
 		var reach: int = int(m["range_mm"]) + int(m["lunge_mm"])
@@ -154,11 +164,11 @@ func _init() -> void:
 	var head_strikes: Array = [["jab", FI.LEAD, "glove"], ["cross", FI.REAR, "glove"],
 		["lead hook", FI.LEAD | FI.MOD_HOOK, "glove"], ["rear hook", FI.REAR | FI.MOD_HOOK, "glove"],
 		["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"]]
-	for s: Array in head_strikes:
+	for s: Array in head_strikes if _part(2) else []:
 		var move_id: int = FI.strike_from(int(s[1]), int(s[1]))
 		var m: Dictionary = MoveDB.get_move(move_id)
 		var dist: int = int(m["range_mm"]) + int(m["lunge_mm"]) - 120
-		for ev: Array in [["slip L", FI.SLIP_LEFT], ["slip R", FI.SLIP_RIGHT], ["duck", FI.DUCK]]:
+		for ev: Array in [["slip L", FI.SLIP_LEFT], ["slip R", FI.SLIP_RIGHT], ["dip", FI.DUCK], ["lean", FI.SLIP_BACK]]:
 			# Flick so the slip is at its deepest as the strike arrives.
 			var at: int = 2 + int(m["windup"]) - 4
 			var r: Dictionary = await _throw(int(s[1]), s[2], dist, int(ev[1]), at)
@@ -179,7 +189,7 @@ func _init() -> void:
 		["body jab", FI.LEAD | FI.MOD_BODY, "glove", FI.BLOCK | FI.MOD_BODY],
 		["body cross", FI.REAR | FI.MOD_BODY, "glove", FI.BLOCK | FI.MOD_BODY],
 		["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin", FI.BLOCK]]
-	for s: Array in blocked:
+	for s: Array in blocked if _part(3) else []:
 		var move_id: int = FI.strike_from(int(s[1]), int(s[1]))
 		var m: Dictionary = MoveDB.get_move(move_id)
 		var dist: int = int(m["range_mm"]) + int(m["lunge_mm"]) - 100
@@ -195,6 +205,9 @@ func _init() -> void:
 			s[0], float(r["guard_at"]), float(r["best"])])
 
 	# ---- 4. distance changes the strike's shape
+	if not _part(4):
+		_done()
+		return
 	print("Distance:")
 	var close: Dictionary = await _shape(FI.LEAD, 720)
 	var long: Dictionary = await _shape(FI.LEAD, 945)
@@ -211,6 +224,10 @@ func _init() -> void:
 	_check(float(kick["lead_turn"]) > 0.6,
 		"body kick: standing foot turned out %.2f rad" % float(kick["lead_turn"]))
 
+	_done()
+
+
+func _done() -> void:
 	print("%d / %d strike contact checks passed" % [checks - fails, checks])
 	quit(1 if fails > 0 else 0)
 

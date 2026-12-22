@@ -50,7 +50,7 @@ const CLIP_BLEND_PER_S: float = 4.0 # clip weights ease in over ~0.25 s...
 const CLIP_FADE_PER_S: float = 10.0 # ...and out over ~0.1 s
 ## Animation step 2: draw the fighter as one skinned humanoid body (false = the old capsules).
 const USE_HUMAN_BODY: bool = true
-const FightInput := preload("res://sim/FightInput.gd")
+const HeadMove := preload("res://sim/HeadMove.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const FightSim := preload("res://sim/FightSim.gd") # sweep outcome ids
 
@@ -222,6 +222,7 @@ const KNEE_FOLD_MIN: float = 0.8      # rad between thigh and shin: a knee folds
 const KNEE_HIPS_RELEASE: float = 1.6  # m/s: a knee cut short (it dropped him) lets the hips go this fast, not at once
 const KNEE_TOE_DOWN: float = 0.12     # the foot of a raised knee hangs, toes down
 const KICK_SHORT_EXTRA: float = 0.09 # ...a kick a little more (the shin and foot sweep across the target)
+const EVADE_DIP_OVER: float = 0.09
 const EVADE_KICK_OVER: float = 0.2 # a kick into a duck goes this far over where the head was
 const ADAPT_MIN_DIST: float = 0.5    # straight shots never aim closer than this (centre to centre, m)
 const ADAPT_FAR_SPAN: float = 0.2    # the last 20 cm of a strike's range: extend, lean and step in
@@ -259,9 +260,34 @@ var _out_move: int = -1
 var _out_frame: int = -1
 var _foot_mod: Dictionary = {"lead": Vector3.ZERO, "rear": Vector3.ZERO} # x heel lift, y pivot, z step-in
 var strike_debug: Dictionary = {}  # last frame's strike plan (tests)
-var _evade_w: float = 0.0           # how far into a slip / duck the body is (0..1)
-var _evade_kind: int = 0
-const EVADE_RETURN_PER_S: float = 9.0
+# Head movement: the sim's head position (FighterState.head_x / head_y), -1..1 each way, as shown.
+var _slip: Dictionary = {}          # "h": Vector3(x = his right, y = forward, 0), on a spring
+var _slip_v: Dictionary = {}
+var _slip_arm: float = 0.0          # 0..1 a strike is out: the arms and shoulders belong to it
+const SLIP_OMEGA: float = 90.0      # follows the sim within ~1 frame, without its hard starts and stops
+const SLIP_QUICK_OMEGA: float = 320.0 # a quick slip is out in 4 frames: no time to lag behind it
+# What a full slip does with the body. Sideways: weight onto that foot, shoulders tip and turn (the one
+# he slips toward goes back), knees give.
+const SLIP_TILT: float = 0.4
+const SLIP_TURN: float = 0.26
+const SLIP_SHIFT: float = 0.1
+const SLIP_SINK: float = 0.05
+const SLIP_HUNCH: float = 0.1
+# Dipping forward: bends at the hips AND the knees, hips back to balance it.
+const SLIP_DRIVE: float = 0.08
+const DIP_RISE: float = 0.45
+const DIP_LEAN: float = 0.44
+const DIP_SINK: float = 0.25
+const DIP_HIPS: float = 0.05
+# Leaning back: the weight goes onto the bent back leg and the trunk tips a little from there; the
+# chin stays down, the hands drop a touch.
+const BACK_LEAN: float = 0.33
+const BACK_HIPS: float = 0.1
+const BACK_SINK: float = 0.07
+const BACK_TURN: float = -0.12
+const BACK_CHIN: float = 0.2
+const BACK_HANDS: float = 0.13
+const HEAD_IN_PIVOT: Vector3 = Vector3(0, 0.76, -0.01) # NECK to the middle of the head
 var _aim_snap: Dictionary = {}    # punch put onto a moving target this frame (see CONTACT_SNAP)
 const CONTACT_SNAP: float = 0.85
 const EVADE_CLEAR: float = 0.04    # an evaded strike passes at least this far from the head (m)
@@ -559,7 +585,8 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_key_off = Vector3.ZERO
 	_drive = {"d": Vector3.ZERO}
 	_drive_v = {"d": Vector3.ZERO}
-	_evade_w = 0.0
+	_slip.clear()
+	_slip_v.clear()
 	_spr_rot = Vector3.ZERO; _spr_rot_v = Vector3.ZERO
 	_spr_head = Vector3.ZERO; _spr_head_v = Vector3.ZERO
 	_spr_off = Vector3.ZERO; _spr_off_v = Vector3.ZERO
@@ -637,7 +664,7 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 
 	_pose(f, alpha, delta, down, getting_up)
 	if _ragdoll == null and not down and not getting_up and Reaction.of(f) == Reaction.State.NORMAL \
-			and f.move_id == MoveDB.NONE and f.evade_type == 0 and f.blocking == 0 and _velocity.length() < 0.6:
+			and f.move_id == MoveDB.NONE and f.evade_type == 0 and f.head_zone == 0 and f.blocking == 0 and _velocity.length() < 0.6:
 		_remember_stand_pose()
 	if _ragdoll == null and delta > 0.0:
 		# Remember how fast each part was really moving, so a knockdown carries that motion
@@ -930,7 +957,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 
 	# ---- motion clips (animation step 3): guard bounce between exchanges, walk overlay
 	var speed_now: float = Vector2(_velocity.x, _velocity.z).length()
-	var busy: bool = f.move_id != MoveDB.NONE or f.hitstun > 0 or f.blockstun > 0 or f.evade_type != 0 \
+	var busy: bool = f.move_id != MoveDB.NONE or f.hitstun > 0 or f.blockstun > 0 or f.evade_type != 0 or f.head_zone != 0 \
 		or f.caught_leg > 0 or f.guard_broken > 0
 	var bounce_target: float = 0.0
 	if not busy:
@@ -1141,9 +1168,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		# A hook thrown into the slip it punishes follows the head: the shoulders turn further over
 		# and the hips drive in, or the slipped head would be out of the arm's reach when the sim
 		# counts the punish.
-		var opp: FighterState = _opp_state()
-		if (id == MoveDB.LEAD_HOOK or id == MoveDB.REAR_HOOK) and opp != null and opp.evade_type != 0 \
-				and MoveDB.punishes(id, opp.evade_type) and int(plan["mode"]) == OUT_HIT:
+		if (id == MoveDB.LEAD_HOOK or id == MoveDB.REAR_HOOK) and bool(plan["into"]) and int(plan["mode"]) == OUT_HIT:
 			var turn_dir: float = -1.0 if id == MoveDB.LEAD_HOOK else 1.0 # the way the hook itself turns
 			_punish_follow = minf(1.0, _punish_follow + delta * 30.0)
 			rot.y += turn_dir * PUNISH_HOOK_TURN * _punish_follow * env
@@ -1210,32 +1235,30 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		off.y += 0.035 * absf(sin(_time * 13.0))
 		rot.x += 0.08
 
-	# ---- head movement (fractional frame too). Its own timing, outside the action spring: the
-	# sim clears punches from EVADE_ACTIVE_START, so the head must already be well off the line
-	# by then (it used to be only ~11 cm off at the moment of a slipped jab, which then visibly
-	# landed). Out to ~80% by the start of the window, full soon after, back after it ends.
-	var evade_rot: Vector3 = Vector3.ZERO
-	var evade_off: Vector3 = Vector3.ZERO
-	var e_target: float = 0.0
-	if f.evade_type != 0:
-		_evade_kind = f.evade_type
-		var ef: float = maxf(0.0, float(f.evade_frame) - 1.0 + alpha)
-		e_target = evade_curve(ef)
-	# Going out follows the sim exactly; coming back is rate-limited, so a slip cut short by a
-	# hit or a restart doesn't snap the head back in one frame.
-	_evade_w = e_target if e_target >= _evade_w else move_toward(_evade_w, e_target, EVADE_RETURN_PER_S * delta)
-	if _evade_w > 0.0:
-		var e: float = _evade_w
-		match _evade_kind:
-			FightInput.EVADE_SLIP_LEFT:
-				evade_rot.z += 0.42 * e
-				evade_off.x -= 0.08 * e
-			FightInput.EVADE_SLIP_RIGHT:
-				evade_rot.z -= 0.42 * e
-				evade_off.x += 0.08 * e
-			FightInput.EVADE_DUCK:
-				evade_rot.x -= 0.45 * e
-				evade_off.y -= 0.28 * e
+	# ---- head movement (fractional frame too): the whole upper body puts the head where the sim has it.
+	# Its own timing, outside the action spring: the sim decides what a punch hits by this position, so
+	# what you see must be there too. A punch thrown from a slip goes on top of it.
+	var want_h: Vector3 = Vector3(lerpf(float(f.head_px), float(f.head_x), alpha), lerpf(float(f.head_py), float(f.head_y), alpha), 0.0) * 0.001
+	if down or f.is_ko == 1:
+		want_h = Vector3.ZERO
+	if not _slip.has("h"):
+		_slip["h"] = want_h
+		_slip_v["h"] = Vector3.ZERO
+	_settle(_slip, _slip_v, "h", want_h, SLIP_QUICK_OMEGA if f.evade_type != 0 else SLIP_OMEGA, delta)
+	_slip_arm = move_toward(_slip_arm, 1.0 if striking and MoveDB.is_punch(f.move_id) and unwound < 0.5 else 0.0, delta * 9.0)
+	var h: Vector3 = _slip["h"]
+	var slip_pose: Array[Vector3] = _slip_pose(h)
+	var evade_rot: Vector3 = slip_pose[0]
+	var evade_off: Vector3 = slip_pose[1]
+	evade_rot.y *= 1.0 - 0.7 * _slip_arm # the punch turns the shoulders its own way
+	evade_off.z -= (SLIP_DRIVE * minf(1.0, h.length()) + BACK_HIPS * 0.6 * maxf(0.0, -h.y)) * _slip_arm # and the hips drive it out of there
+	evade_off.y += DIP_SINK * DIP_RISE * maxf(0.0, h.y) * _slip_arm # (up out of a dip)
+	evade_rot.x += DIP_LEAN * DIP_RISE * maxf(0.0, h.y) * _slip_arm
+	if not striking:
+		# Hands: home by the chin as the shoulders tip; leaning back they drop a touch and reach out.
+		var hb: float = maxf(0.0, -h.y)
+		lead_hand += Vector3(0.0, -BACK_HANDS * hb, -0.05 * hb)
+		rear_hand += Vector3(0.0, -BACK_HANDS * 0.7 * hb, -0.02 * hb)
 	if f.guard_broken > 0 and not striking:
 		lead_hand = lead_hand.lerp(Vector3(-0.3, 0.3, -0.15), 0.7)
 		rear_hand = rear_hand.lerp(Vector3(0.3, 0.3, -0.1), 0.7)
@@ -1377,7 +1400,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	off.z += _knee_shift
 	_pivot.rotation = rot
 	_pivot.position = Vector3(0, HIP_Y, 0) + off
-	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3, 0, (_act["rot"] as Vector3).z * -HEAD_LEVEL + rocked * sin(_time * 2.7) * 0.15)
+	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3 - evade_rot.x * 0.25 - BACK_CHIN * maxf(0.0, -h.y) * 0.5, -evade_rot.y * 0.8, ((_act["rot"] as Vector3).z + evade_rot.z) * -HEAD_LEVEL + rocked * sin(_time * 2.7) * 0.15)
 	# ---- hips vs shoulders: the pelvis keeps only its share of the torso's turn (+ the walk swing)
 	_hip_counter = walk_hip_y
 	var hip_share: float = lerpf(HIP_YAW_SHARE, KICK_HIP_SHARE, _kick_hip_w)
@@ -1608,7 +1631,7 @@ func _track_outcome(f: FighterState) -> void:
 	var d: FighterState = _opp_state()
 	if f.move_connected == 1:
 		_outcome = OUT_BLOCK if d != null and d.blockstun > 0 and d.hitstun == 0 else OUT_HIT
-	elif d != null and d.evade_type != 0:
+	elif f.move_missed == HeadMove.CLEARED:
 		_outcome = OUT_EVADE
 	else:
 		_outcome = OUT_SHORT
@@ -1642,42 +1665,55 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 	if lunge_mm > 0 and f.move_frame < int(wu) and f.hitstun == 0:
 		lunge_left = float((lunge_mm / wind_ticks) * maxi(0, wind_ticks - f.move_ticks))
 	var impact: float = maxf(dist - lunge_left, float(Cfg.MIN_SEPARATION_MM))
-	var plan: Dictionary = {"mode": OUT_HIT, "shortfall": 0.0, "impact_dist": impact * 0.001}
+	var plan: Dictionary = {"mode": OUT_HIT, "shortfall": 0.0, "impact_dist": impact * 0.001, "into": false}
 	var mode: int = _outcome
+	range_mm = float(HeadMove.reach_of(f, f.move_id))
+	# Head movement, asked the way the sim will: his head as it will be then, against where this was thrown.
+	var to_impact: int = maxi(0, wind_ticks + 1 - f.move_ticks) if mode == OUT_PENDING else 0
+	var then: Array[int] = HeadMove.predict(d, to_impact)
+	var res: int = HeadMove.outcome(f.move_id, int(impact), int(range_mm), f.move_aim_x, f.move_aim_y, then[0], then[1], d)
+	var lean: float = float(HeadMove.lean_mm(then[1])) if int(m["zone"]) == MoveDB.ZONE_HEAD else 0.0
+	plan["head"] = Vector3(then[0], then[1], 0) * 0.001
+	plan["aim"] = Vector3(f.move_aim_x, f.move_aim_y, 0) * 0.001
+	plan["into"] = res == HeadMove.INTO
 	if mode == OUT_PENDING:
 		var zone: int = int(m["zone"])
-		var to_impact: int = maxi(0, wind_ticks + 1 - f.move_ticks)
-		var ev_at: int = d.evade_frame + to_impact
-		var evading: bool = d.evade_type != 0 and (d.is_evading_now()
-			or (ev_at >= Cfg.EVADE_ACTIVE_START and ev_at <= Cfg.EVADE_ACTIVE_END))
-		if evading and zone == MoveDB.ZONE_HEAD and not MoveDB.punishes(f.move_id, d.evade_type):
-			mode = OUT_EVADE
-		elif impact > range_mm:
+		if impact > range_mm or res == HeadMove.PULLED:
 			mode = OUT_SHORT
+		elif res == HeadMove.CLEARED:
+			mode = OUT_EVADE
+		elif res == HeadMove.INTO:
+			mode = OUT_HIT
 		elif d.blocking != 0 and d.guard_broken == 0 and not MoveDB.is_leg_kick(f.move_id) \
 				and (zone == MoveDB.ZONE_HEAD) == (d.blocking == 1):
 			mode = OUT_BLOCK
 		else:
 			mode = OUT_HIT
 	plan["mode"] = mode
-	plan["evade_at_impact"] = evade_curve(float(d.evade_frame + maxi(0, wind_ticks + 1 - f.move_ticks))) if d.evade_type != 0 else 0.0
 	if mode == OUT_SHORT:
 		# Capped: far out of range the strike just runs out of reach; pulling a leg back further
 		# than this folds the knee the wrong way (check_joints, knee at 1.8 m).
-		plan["shortfall"] = minf(maxf(impact - range_mm, 0.0) * 0.001, SHORT_MAX) + SHORT_MARGIN
+		plan["shortfall"] = minf(maxf(impact + lean - range_mm, 0.0) * 0.001, SHORT_MAX) + SHORT_MARGIN
 	return plan
 
 
-## Where the head would be without any slip or duck (world): an evaded strike goes through here.
-func head_line_world() -> Vector3:
-	return _body.global_transform * (Vector3(0, HIP_Y - _hip_drop, 0) + NECK + Vector3(0, 0.16, -0.01))
+## Where the head would be with the sim's head at `h` (world): an evaded strike goes through where it
+## was thrown at.
+func head_line_world(h: Vector3 = Vector3.ZERO) -> Vector3:
+	return _body.global_transform * (Vector3(0, HIP_Y - _hip_drop, 0) + HEAD_IN_PIVOT + _slip_reach(h))
+
+
+## How far (world) the head still has to go to be where the sim will have it at `h`.
+func head_to_come(h: Vector3) -> Vector3:
+	return _body.global_transform.basis * (_slip_reach(h) - _slip_reach(_slip.get("h", Vector3.ZERO)))
 
 
 ## The point a strike lands on for its plan (world) and that surface's radius.
 func _plan_target(zone: int, plan: Dictionary, striking_from: Vector3, striking_kick: bool = false) -> Array:
 	var mode: int = int(plan["mode"])
 	if mode == OUT_EVADE:
-		var line: Vector3 = opponent.call("head_line_world")
+		var line: Vector3 = opponent.call("head_line_world", plan["aim"])
+		line.y += EVADE_DIP_OVER * maxf(0.0, (plan["head"] as Vector3).y) # a dipped head goes under it
 		if striking_kick:
 			# A ducked head drops toward the kicker, into the slope of the shin: kick over it.
 			line.y += EVADE_KICK_OVER
@@ -1699,12 +1735,9 @@ func _plan_target(zone: int, plan: Dictionary, striking_from: Vector3, striking_
 		var at: Vector3 = gl if near_lead else gr
 		return [at, opponent.call("glove_support", "lead" if near_lead else "rear", (at - striking_from).normalized())]
 	var tp: Array = _target_point(zone)
-	var ew: float = float(opponent.get("_evade_w"))
-	if zone == MoveDB.ZONE_HEAD and ew > 0.05 and float(plan.get("evade_at_impact", 0.0)) > ew:
-		# Punished slip / duck: the head is moving into the shot fast. Aim where it will be at
-		# impact (the slip still to come scaled from how far it has gone), or the glove arrives late.
-		var line: Vector3 = opponent.call("head_line_world")
-		tp[0] = line + ((tp[0] as Vector3) - line) * minf(float(plan["evade_at_impact"]) / ew, 3.0)
+	if zone == MoveDB.ZONE_HEAD and plan.has("head") and not opponent.call("is_ragdolled"):
+		# The head is moving: aim where it will be at impact, or the glove arrives late.
+		tp[0] = (tp[0] as Vector3) + (opponent.call("head_to_come", plan["head"]) as Vector3)
 	return tp
 
 
@@ -1890,9 +1923,13 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	# the active frames; the recovery is the spring's again. (CPU fights measured ~6% of landed
 	# punches 3-10 cm short before this.)
 	var contact: bool = int(plan["mode"]) == OUT_HIT or int(plan["mode"]) == OUT_BLOCK
-	# (Not for a miss: put exactly on its stop point the glove came too close on an uppercut -
+	# And a slipped punch goes exactly where it was thrown, past the head: if he slips at the last moment
+	# the glove was already on its way to the face, and the spring would let it brush through him.
+	var past: bool = int(plan["mode"]) == OUT_EVADE
+	contact = contact or past
+	# (Not for one that falls short: put exactly on its stop point the glove came too close on an uppercut -
 	# check_strike_contact, 0.4 cm. The spring's lag is what keeps it clear.)
-	var snap: float = CONTACT_SNAP * smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc)) * hold if contact else 0.0
+	var snap: float = (1.0 if past else CONTACT_SNAP) * smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc)) * hold if contact else 0.0
 	return {"side": side, "point": point, "w": w, "mode": plan["mode"], "snap": snap, "dir": dir}
 
 
@@ -1930,6 +1967,15 @@ func _weight_shift(local_v: Vector3, feet_share: float = 1.0) -> Vector3:
 
 
 ## Critically damped spring: moves store[key] toward target smoothly (no overshoot, no lag spikes).
+## The same spring worked out exactly, for ones too stiff to step through at a low frame rate.
+static func _settle(store: Dictionary, vel: Dictionary, key: String, target: Vector3, omega: float, delta: float) -> void:
+	var d: Vector3 = (store[key] as Vector3) - target
+	var c: Vector3 = (vel[key] as Vector3) + d * omega
+	var e: float = exp(-omega * delta)
+	store[key] = target + (d + c * delta) * e
+	vel[key] = ((vel[key] as Vector3) - c * omega * delta) * e
+
+
 static func _follow(store: Dictionary, vel: Dictionary, key: String, target: Vector3, omega: float,
 		delta: float) -> void:
 	var x: Vector3 = store[key]
@@ -3987,13 +4033,21 @@ static func _sphere(radius: float, mat: StandardMaterial3D, parent: Node3D) -> M
 	return mi
 
 
-## How far into a slip / duck the body is at fractional evade frame `ef` (0..1): out to ~80% by
-## the frame the sim starts clearing punches, full soon after, back once the window has closed.
-static func evade_curve(ef: float) -> float:
-	var e_in: float = 1.0 - pow(1.0 - clampf(ef / float(Cfg.EVADE_ACTIVE_START + 2), 0.0, 1.0), 2.5)
-	var e_out: float = 1.0 - smoothstep(float(Cfg.EVADE_ACTIVE_END), float(Cfg.EVADE_TOTAL_FRAMES), ef)
-	return e_in * e_out
+## The body's part in a head position `h` (x = his right, y = forward, -1..1): [rot, off] of the trunk.
+## In a dip the knees go first, so the head is under the punch before it is further forward.
+## Continuous, so every direction is its own pose and none of them snaps into the next.
+static func _slip_pose(h: Vector3) -> Array[Vector3]:
+	var side: float = absf(h.x)
+	var dip: float = maxf(0.0, h.y)
+	var back: float = maxf(0.0, -h.y)
+	return [Vector3(-SLIP_HUNCH * side - DIP_LEAN * dip + BACK_LEAN * back, -SLIP_TURN * h.x + BACK_TURN * back, -SLIP_TILT * h.x),
+		Vector3(SLIP_SHIFT * h.x, -SLIP_SINK * side - DIP_SINK * lerpf(dip, dip * (2.0 - dip), 0.7) - BACK_SINK * back, DIP_HIPS * dip + BACK_HIPS * back)]
 
+
+## How far (m, body space) that takes the middle of the head from the stance.
+static func _slip_reach(h: Vector3) -> Vector3:
+	var p: Array[Vector3] = _slip_pose(h)
+	return Basis.from_euler(p[0]) * HEAD_IN_PIVOT - HEAD_IN_PIVOT + p[1]
 
 ## Sends the reaction signals when the sim's reaction state changes (see the signals at the top).
 func _track_reaction(f: FighterState) -> void:
