@@ -290,6 +290,43 @@ const STUN_DRAIN: int = 3                  # per frame (empties in ~5.5 s withou
 const STUN_BALANCE_LOSS: int = 450         # full stun meter takes 45% off balance
 const STAGGER_MAX_EXTRA_STUN: int = 12     # frames
 const STAGGER_PUSH_PER_EFF: int = 300      # extra push (mm) per 1000 eff
+# Brawling (graded hit reactions, sim/Reaction.gd). The same power-against-balance number ("eff")
+# decides how bad a clean hit is. A strike's stun (MoveDB hit_stun) is split: first LOCKED (hitstun,
+# no controls), then HURT: he can fight back, cover up or slip again, but impaired (hurt_pm).
+const GRADE_HEAVY: int = 640               # eff from here: heavy (BALANCE_FLINCH up to here: moderate)
+const GRADE_LOCK_PERMILLE: Array[int] = [750, 720, 1000, 1250] # share of the stun that locks him: minor, moderate, heavy, severe
+const LOCK_KICK_PERMILLE: int = 900        # kicks at least this share: the kicker needs the time to get his leg back
+# Every further clean hit while he is still locked locks him this much less: the first follow-up of
+# a combination can be relied on, a long one leaves him gaps. (Heavy: half. Severe and counters: not at all.)
+const COMBO_LOOSEN_FRAMES: int = 4
+const LOCK_MIN_FRAMES: int = 8
+const HURT_FROM_EFF: int = 100             # eff at which being hurt starts to show...
+const HURT_FULL_EFF: int = 900             # ...and where it is as bad as it gets
+const HURT_FRAMES_MIN: int = 8             # how long he fights impaired after the lock...
+const HURT_FRAMES_MAX: int = 66            # ...at its worst
+const HURT_FADE_FRAMES: int = 24           # it wears off over the last this many frames
+# What being hurt does at its worst (scaled by hurt_pm):
+const HURT_WINDUP_PERMILLE: int = 300      # strikes wind up slower
+const HURT_POWER_PERMILLE: int = 300       # ...and have less behind them
+const HURT_AIM_LOSS: int = 230             # ...and are easier to slip (off HEAD_CLEAR / HEAD_CLEAR_DIP)
+const HURT_REACH_MM: int = 45              # ...and fall short sooner
+const HURT_HEAD_PERMILLE: int = 350        # head movement is slower
+const HURT_MOVE_PERMILLE: int = 300        # so are the feet
+const HURT_GUARD_LAG: int = 10             # frames after the lock before his hands are back up...
+const HURT_GUARD_LAG_MIN: int = 2          # ...even after a light one
+const HURT_BLOCK_LEAK_PERMILLE: int = 500  # and his guard leaks like that of a man this tired
+# Punching through a shot: a strike on its way is only stopped by a hit that beats its "hold". That
+# grows with how far along it is and how much is behind it; once it is let go (the last frames of the
+# wind-up and the active ones) it takes a heavy shot to stop it. Counters stop everything.
+const HOLD_FROM_PERMILLE: int = 400        # nothing holds in the first 40% of the wind-up
+const HOLD_BASE: int = 200
+const HOLD_PER_DAMAGE: int = 2             # a hook is harder to stop than a jab
+const HOLD_RELEASED_FRAMES: int = 2
+const HOLD_RELEASED: int = 250
+const HOLD_TIRED_LOSS: int = 300           # up to 30% less on an empty tank...
+const HOLD_HURT_LOSS: int = 400            # ...and up to 40% less while hurt
+const HOLD_LEGS_PERMILLE: int = 600        # a shot to the legs stops hands this much less than its power says
+const ABSORB_POWER_LOSS: int = 300         # what he walked through comes off his own shot, up to this much
 const CAGE_RESTITUTION: int = 400          # bounce off the fence (per-mille of the push kept)
 const CAGE_STUN: int = 120                 # slamming into the fence rattles you
 

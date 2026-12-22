@@ -108,12 +108,18 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
 - Physics pass (done, uncommitted on `main`, look only, owner's brief): the head no longer comes off the neck in a knockdown, punches go
   through the body by weight and direction, heavier falls, get-ups off a planted hand from however he lies, solid fence. Fight results
   untouched. Not yet seen by the owner. See AGENT_NOTES "Physics pass".
+- Brawling, phase 2 (done, uncommitted on `main`, owner's brief "Dynamic Brawling & Combat Momentum"): hits come in four grades, a hurt man can
+  punch, cover up or slip again sooner but badly, light shots don't stop a punch that is nearly there, long combinations loosen. Seeded fights differ
+  from before. Not yet played by the owner. Next: phase 3 momentum (only if play shows a gap), phase 4 CPU, phase 5 animation and full testing.
+  See AGENT_NOTES "Brawling, phase 2".
+- Temporary fighter model (done, on local `main` as 324cf44 and 8e34455, not pushed, look only, owner's brief): human-shaped body, face, hair and loose shorts instead of tubes, in
+  `world/FighterMesh.gd`; rig and fight untouched. Not yet seen by the owner. See AGENT_NOTES "Temporary fighter model".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (180 sim tests) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (222 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
@@ -123,6 +129,8 @@ Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.g
 Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-fps 60`.
 Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
 guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).
+Also `check_brawling.gd` (`--fixed-fps 60`, 21 checks).
+Also `check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks).
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.

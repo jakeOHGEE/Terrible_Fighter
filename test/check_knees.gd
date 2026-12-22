@@ -338,7 +338,8 @@ func _controls() -> void:
 
 func _fights(part: int) -> void:
 	print("CPU fights:")
-	await _drawn([4, 5, 56, 62] if part == 0 else [46, 50, 60, 86])
+	# (The first eight fights in which a knee lands clean. When the fight rules change, pick them again.)
+	await _drawn([3, 4, 6, 7] if part == 0 else [8, 9, 14, 15])
 
 
 func _usage() -> void:

@@ -56,7 +56,12 @@ var since_move: int = 0        # frames since last_move finished
 var chain_len: int = 0         # strikes in the current combination (1 = single shot)
 var chain_hits: int = 0        # clean hits landed in the current combination
 
-var hitstun: int = 0
+var hitstun: int = 0           # locked by a clean hit: no controls
+var hurt: int = 0              # frames left of fighting impaired after that (only runs once hitstun is over)
+var hurt_sev: int = 0          # how badly, 0..1000 (hurt_pm() is what counts right now)
+var guard_lag: int = 0         # frames before his hands are back up after it
+var combo_taken: int = 0       # clean hits taken in a row without getting out of the lock
+var move_hurt: int = 0         # hurt_pm() when he threw the current strike: slower, weaker, less accurate
 var blockstun: int = 0
 var evade_type: int = 0        # quick slip under way (MoveDB.EVADE_*)
 var evade_frame: int = 0
@@ -148,6 +153,7 @@ func copy_from(o: Object) -> void:
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	move_moving_pm = o.move_moving_pm; move_surge = o.move_surge
 	hitstun = o.hitstun; blockstun = o.blockstun
+	hurt = o.hurt; hurt_sev = o.hurt_sev; guard_lag = o.guard_lag; combo_taken = o.combo_taken; move_hurt = o.move_hurt
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
 	push_x = o.push_x; push_y = o.push_y
@@ -170,7 +176,7 @@ func to_ints() -> PackedInt64Array:
 		still_frames, move_planted, guard_break_age, evade_age, evade_buf, evade_buf_frames, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, caught_age, slip_timer, feint_lock, since_feint, stumble, landed_last,
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
-		cut_focus,
+		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
 	])
 	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped]:
@@ -205,6 +211,18 @@ func fatigue_pm() -> int:
 	if line <= 0 or stamina >= line:
 		return 0
 	return (line - stamina) * 1000 / line
+
+
+## How impaired he is by the last hits, 0..1000: full until it starts to wear off at the end.
+func hurt_pm() -> int:
+	return hurt_sev * mini(hurt, Cfg.HURT_FADE_FRAMES) / Cfg.HURT_FADE_FRAMES
+
+
+func clear_hurt() -> void:
+	hurt = 0
+	hurt_sev = 0
+	guard_lag = 0
+	combo_taken = 0
 
 
 ## His head is off the line right now (which strikes that beats: HeadMove.outcome).

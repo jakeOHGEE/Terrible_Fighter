@@ -158,7 +158,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 
 	# High guard covers the head; add the body modifier for the low guard (body and legs).
 	f.blocking = 0
-	if (buttons & FightInput.BLOCK) != 0 and f.guard_broken == 0:
+	if (buttons & FightInput.BLOCK) != 0 and f.guard_broken == 0 and f.guard_lag == 0: # (still hurt: hands on their way up)
 		f.blocking = 2 if (buttons & FightInput.MOD_BODY) != 0 else 1
 		# A fresh tap of the guard (not one that's been held): times checks and catches.
 		if (pressed & FightInput.BLOCK) != 0 \
@@ -323,6 +323,10 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	elif f.counter_window > 0 and f.counter_sharp == 1:
 		f.move_windup_pm = f.move_windup_pm * Cfg.SHARP_WINDUP_PERMILLE / 1000
 	f.counter_sharp = 0
+	# Fighting back hurt: slower and weaker here, less accurate and shorter in HeadMove (outcome, reach_of).
+	f.move_hurt = f.hurt_pm()
+	f.move_windup_pm = f.move_windup_pm * (1000 + f.move_hurt * Cfg.HURT_WINDUP_PERMILLE / 1000) / 1000
+	f.move_power_pm = f.move_power_pm * (1000 - f.move_hurt * Cfg.HURT_POWER_PERMILLE / 1000) / 1000
 	f.move_slow = 1 if was_gassed else 0
 	f.move_momentum = f.vel_fwd
 	f.move_planted = 1 if f.still_frames >= Cfg.PLANTED_FRAMES + f.leg_damage_pm() * Cfg.LEG_PLANT_EXTRA_FRAMES / 1000 else 0
@@ -483,6 +487,7 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 			# Heavy legs: footwork slows as the tank runs low, more again when gassed.
 			speed_pm = speed_pm * (1000 - f.fatigue_pm() * Cfg.FATIGUE_MOVE_PERMILLE / 1000) / 1000
 			speed_pm = speed_pm * (1000 - HeadMove.length(f.head_x, f.head_y) * Cfg.HEAD_WALK_LOSS_PERMILLE / 1000) / 1000
+			speed_pm = speed_pm * (1000 - f.hurt_pm() * Cfg.HURT_MOVE_PERMILLE / 1000) / 1000
 			if f.is_gassed():
 				speed_pm = speed_pm * Cfg.GASSED_MOVE_PERMILLE / 1000
 			if want_f != 0 and want_s != 0:
@@ -797,8 +802,13 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	# Distance: smothered straight shots and crowded kicks lose power, short shots gain inside.
 	var range_pm: int = _range_power(a.move_id, CombatMath.isqrt(dist_sq))
 	dmg = dmg * range_pm / 1000
+	# A real counter (he was made to miss, was on one leg, walked or moved into it...), not just both
+	# punching at once: that stops any strike. The hold is read here, before either hit is applied,
+	# so a trade comes out the same whoever is P1.
+	var real_counter: bool = not blocked and (punish or a.counter_window > 0
+		or (counter_kind != "" and counter_kind != "around_guard"))
 	return {"kind": "blocked" if blocked else "hit", "damage": dmg, "mult": mult, "zone": zone,
-		"range_pm": range_pm,
+		"range_pm": range_pm, "real_counter": real_counter, "hold": Reaction.strike_hold(d),
 		"move": a.move_id, "punish": punish, "evade": _into_which(a, d) if punish else 0, "out_of_position": out_of_position and not blocked,
 		"momentum": momentum_pm if not blocked else 0, "planted": planted and not blocked,
 		"one_leg": one_leg and not blocked, "stopped": stopped, "counter_kind": counter_kind}
@@ -903,7 +913,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 
 	if kind == "blocked":
 		# A tired blocker lets more through, and absorbing the shot costs him stamina.
-		var tired_pm: int = _fatigue_pm(d)
+		var tired_pm: int = maxi(_fatigue_pm(d), d.hurt_pm() * Cfg.HURT_BLOCK_LEAK_PERMILLE / 1000)
 		var chip: int = dmg * (Cfg.BLOCK_CHIP_PERMILLE + tired_pm * Cfg.FATIGUE_BLOCK_CHIP_PERMILLE / 1000) / 1000
 		_spend_stamina(d, int(m["stamina_cost"]) * Cfg.BLOCK_STAMINA_PERMILLE / 1000)
 		_damage_zone(d, zone, chip)
@@ -946,27 +956,22 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	if Scoring.is_significant_move(move_id):
 		state.add_stat(a_idx, Scoring.SIG_LANDED)
 	a.counter_window = 0
-	d.hitstun = int(m["hit_stun"])
-	if bool(r.get("punish", false)):
-		d.hitstun += Cfg.PUNISH_EXTRA_STUN
-	elif bool(r.get("out_of_position", false)):
-		d.hitstun += Cfg.CAUGHT_EXTRA_STUN
-	if String(r.get("counter_kind", "")) == "stopped":
-		d.hitstun += Cfg.STOP_PRESSURE_STUN
-	# Hit with the guard down: the guard meter is untouched (it only drains on blocked shots).
-	d.move_id = MoveDB.NONE # interrupted
-	d.move_frame = 0
-	d.caught_leg = 0 # a caught leg is let go when the punch lands
-	d.last_move = MoveDB.NONE # getting hit breaks your combination
-	d.chain_len = 0
-	d.chain_hits = 0
-	d.landed_last = 0
 	a.chain_hits += 1
 	a.landed_last = 1
-	d.evade_type = 0
-	d.evade_buf = MoveDB.EVADE_NONE # that one came too late
-	d.evade_buf_frames = 0
-	d.blocking = 0
+	# How bad it is, and whether it stops what he was throwing (sim/Reaction.gd).
+	# Hit with the guard down: the guard meter is untouched (it only drains on blocked shots).
+	var eff: int = _shot_eff(d, dmg, bool(r.get("one_leg", false)))
+	var real_counter: bool = bool(r["real_counter"])
+	var grade: int = Reaction.grade_of(eff, real_counter)
+	var stops: int = eff * Cfg.HOLD_LEGS_PERMILLE / 1000 if zone == MoveDB.ZONE_LEGS else eff
+	var absorbed: bool = not real_counter and stops < Cfg.GRADE_HEAVY and stops < int(r["hold"])
+	if absorbed:
+		# He punches through it: the strike goes on with less behind it, and he feels it afterwards.
+		d.combo_taken = 0
+		d.move_power_pm = d.move_power_pm * (1000 - Cfg.ABSORB_POWER_LOSS * stops / Cfg.GRADE_HEAVY) / 1000
+	else:
+		_stop_and_lock(d, m, r, eff, grade, real_counter)
+	_set_hurt(d, eff)
 	d.stamina = maxi(0, d.stamina - int(m["stamina_drain"]))
 	d.max_stamina = maxi(Cfg.MIN_MAX_STAMINA,
 		d.max_stamina - int(m["max_stamina_drain"]) * Cfg.MAX_STAMINA_DRAIN_PERMILLE / 1000)
@@ -979,7 +984,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 	events.append({"type": "hit", "attacker": a_idx, "defender": d_idx, "move": move_id,
 		"damage": dmg, "zone": zone, "counter": mult > 1000, "mult": mult,
 		"chain_hits": a.chain_hits, "planted": bool(r.get("planted", false)), "surge": a.move_surge != 0,
-		"counter_kind": String(r.get("counter_kind", "")),
+		"counter_kind": String(r.get("counter_kind", "")), "grade": grade, "absorbed": absorbed,
 		"punish": bool(r.get("punish", false)), "evade": int(r.get("evade", 0)),
 		"momentum": int(r.get("momentum", 0)), "range_pm": int(r.get("range_pm", 1000))})
 	if zone == MoveDB.ZONE_HEAD:
@@ -989,7 +994,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			events.append(cut)
 
 	# Balance: flinch, stagger, or knocked off his feet (even with health left).
-	var balance_drop: bool = _balance_check(a_idx, d_idx, dmg, events, bool(r.get("one_leg", false)))
+	var balance_drop: bool = _balance_check(a_idx, d_idx, dmg, events, bool(r.get("one_leg", false)), absorbed)
 
 	d.recent_damage += dmg
 	# Accumulated damage (decays fast): a flurry can drop him even with health left.
@@ -1114,6 +1119,7 @@ func _kneel(d_idx: int, events: Array[Dictionary], sweep: bool = false) -> void:
 		d.kneel_timer = Cfg.KNEEL_MIN_FRAMES \
 			+ (Cfg.KNEEL_MAX_FRAMES - Cfg.KNEEL_MIN_FRAMES) * state.roll_permille() / 1000
 	d.kneel_sweep = 1 if sweep else 0
+	d.clear_hurt() # (the knee is the reaction now)
 	d.burst_body = 0
 	d.burst_head = 0
 	d.move_id = MoveDB.NONE
@@ -1235,6 +1241,8 @@ func _sweep_stumble(d_idx: int, events: Array[Dictionary]) -> void:
 	if Reaction.is_down(d):
 		return
 	d.stumble = maxi(d.stumble, Cfg.SWEEP_STUMBLE_FRAMES)
+	d.move_id = MoveDB.NONE # (a punch he was throwing through the kick goes with his footing)
+	d.move_frame = 0
 	d.buffered_move = MoveDB.NONE
 	d.buffered_move2 = MoveDB.NONE
 	d.buffer_frames = 0
@@ -1250,6 +1258,7 @@ func _slip(d_idx: int, events: Array[Dictionary]) -> void:
 	if not Reaction.can_enter(d, Reaction.State.RAGDOLLED):
 		return
 	d.slip_timer = Cfg.SLIP_FRAMES
+	d.clear_hurt()
 	d.move_id = MoveDB.NONE
 	d.move_frame = 0
 	d.buffered_move = MoveDB.NONE
@@ -1264,21 +1273,63 @@ func _slip(d_idx: int, events: Array[Dictionary]) -> void:
 	events.append({"type": "slipped_down", "fighter": d_idx})
 
 
-## Returns true if the hit knocks him off his feet.
-func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
-		one_leg: bool = false) -> bool:
-	var a: FighterState = fighter(a_idx)
-	var d: FighterState = fighter(d_idx)
+## A clean hit gets through to him: whatever he was doing stops, and he has no controls while the lock
+## lasts. Shorter the longer the combination goes on (Reaction.lock_frames), never after a counter.
+func _stop_and_lock(d: FighterState, m: Dictionary, r: Dictionary, eff: int, grade: int, counter: bool) -> void:
+	var stun: int = int(m["hit_stun"])
+	if bool(r.get("punish", false)):
+		stun += Cfg.PUNISH_EXTRA_STUN
+	elif bool(r.get("out_of_position", false)):
+		stun += Cfg.CAUGHT_EXTRA_STUN
+	if String(r.get("counter_kind", "")) == "stopped":
+		stun += Cfg.STOP_PRESSURE_STUN
+	d.combo_taken = d.combo_taken + 1 if d.hitstun > 0 else 1
+	d.hitstun = Reaction.lock_frames(stun, grade, d.combo_taken, counter, bool(m["kick"]))
+	d.guard_lag = Cfg.HURT_GUARD_LAG_MIN + Cfg.HURT_GUARD_LAG * Reaction.hurt_severity(eff) / 1000
+	d.move_id = MoveDB.NONE
+	d.move_frame = 0
+	d.caught_leg = 0 # a caught leg is let go when the punch lands
+	d.last_move = MoveDB.NONE # getting hit breaks your combination
+	d.chain_len = 0
+	d.chain_hits = 0
+	d.landed_last = 0
+	# What he had queued is gone with it; what he presses from now on comes out when the lock ends.
+	d.buffered_move = MoveDB.NONE
+	d.buffered_move2 = MoveDB.NONE
+	d.buffer_frames = 0
+	d.evade_type = 0
+	d.evade_buf = MoveDB.EVADE_NONE # that one came too late
+	d.evade_buf_frames = 0
+	d.blocking = 0
+
+
+## Impaired once he can act again. A light shot never shortens what a big one did.
+func _set_hurt(d: FighterState, eff: int) -> void:
+	var sev: int = Reaction.hurt_severity(eff)
+	var before: int = d.hurt_pm()
+	d.hurt = maxi(d.hurt, Cfg.HURT_FRAMES_MIN + (Cfg.HURT_FRAMES_MAX - Cfg.HURT_FRAMES_MIN) * sev / 1000)
+	d.hurt_sev = maxi(before, sev)
+
+
+## A clean hit's power against his balance: his weight, the legs under him, and how rattled he already is.
+func _shot_eff(d: FighterState, dmg: int, one_leg: bool) -> int:
 	var power: int = dmg * 1000 / Cfg.BALANCE_POWER_DAMAGE
-	# Balance: weight, legs under him, and how rattled he already is.
 	var legs: int = 700 + 300 * d.hp_legs / Cfg.MAX_HP_LEGS
 	var bal: int = d.weight() * legs / 1000 * (1000 - Cfg.STUN_BALANCE_LOSS * d.stun / 1000) / 1000
 	if one_leg:
 		bal = bal * (1000 - Cfg.ONE_LEG_BALANCE_LOSS) / 1000 # caught standing on one leg
 	if d.kd_protect > 0:
 		bal = bal * Cfg.KD_PROTECT_BALANCE_PERMILLE / 1000
-	var eff: int = power * 1000 / maxi(1, bal)
-	d.stun = mini(1000, d.stun + power * Cfg.STUN_PER_POWER / 1000)
+	return power * 1000 / maxi(1, bal)
+
+
+## Returns true if the hit knocks him off his feet.
+func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
+		one_leg: bool = false, absorbed: bool = false) -> bool:
+	var a: FighterState = fighter(a_idx)
+	var d: FighterState = fighter(d_idx)
+	var eff: int = _shot_eff(d, dmg, one_leg)
+	d.stun = mini(1000, d.stun + dmg * 1000 / Cfg.BALANCE_POWER_DAMAGE * Cfg.STUN_PER_POWER / 1000)
 	if eff >= Cfg.BALANCE_FALL:
 		_spend_stamina(d, Cfg.STAGGER_FALL_STAMINA)
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff, "save": true, "fall": true})
@@ -1286,11 +1337,15 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 	if eff >= Cfg.BALANCE_FLINCH and Reaction.can_enter(d, Reaction.State.STAGGERED):
 		# Stagger: extra stun and pushed further, scaled by how far over the flinch line it was.
 		var over: int = (eff - Cfg.BALANCE_FLINCH) * 1000 / (Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH)
-		d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * over / 1000
-		_push(a, d, eff * Cfg.STAGGER_PUSH_PER_EFF / 1000)
+		if eff >= Cfg.GRADE_HEAVY:
+			d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * over / 1000
+		if not absorbed: # (he is sat down on his own punch: it costs him, but doesn't move him)
+			_push(a, d, eff * Cfg.STAGGER_PUSH_PER_EFF / 1000)
 		# Fighting for balance burns stamina, more the worse the stagger (phase 4).
 		_spend_stamina(d, Cfg.STAGGER_STAMINA_MIN
 			+ (Cfg.STAGGER_STAMINA_MAX - Cfg.STAGGER_STAMINA_MIN) * mini(over, 1000) / 1000)
+		if absorbed:
+			return false
 		events.append({"type": "stagger", "fighter": d_idx, "eff": eff,
 			"save": eff >= Cfg.BALANCE_SAVE, "fall": false})
 	return false
@@ -1354,6 +1409,7 @@ func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 
 	d.vel_fwd = 0
 	d.vel_side = 0
 	d.hitstun = 0
+	d.clear_hurt()
 	d.move_id = MoveDB.NONE
 	d.evade_type = 0
 	d.blocking = 0
@@ -1414,6 +1470,7 @@ func _settle_after_fight(f: FighterState) -> void:
 	f.evade_type = 0
 	HeadMove.step(f, 0) # his head comes back over his feet
 	f.hitstun = maxi(0, f.hitstun - 1)
+	f.hurt = maxi(0, f.hurt - 1)
 	f.blockstun = maxi(0, f.blockstun - 1)
 	f.stumble = maxi(0, f.stumble - 1)
 	f.slip_timer = maxi(0, f.slip_timer - 1)
@@ -1507,6 +1564,11 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.stun = maxi(0, f.stun - Cfg.STUN_DRAIN)
 	if f.hitstun > 0:
 		f.hitstun -= 1
+	else:
+		f.guard_lag = maxi(0, f.guard_lag - 1)
+		f.hurt = maxi(0, f.hurt - 1)
+		if f.hurt == 0:
+			f.hurt_sev = 0
 	if f.blockstun > 0:
 		f.blockstun -= 1
 	if f.counter_window > 0:
@@ -1523,7 +1585,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 			f.buffered_move2 = MoveDB.NONE
 			f.buffer_frames = 0
 	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0 \
-			and f.evade_type == 0:
+			and f.evade_type == 0 and f.hitstun == 0: # (pressed while locked: he fires back as it ends)
 		f.buffer_frames -= 1
 		if f.buffer_frames == 0:
 			f.buffered_move = MoveDB.NONE
@@ -1718,6 +1780,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 		f.move_hit_done = 0
 		f.move_connected = 0
 		f.hitstun = 0
+		f.clear_hurt()
 		f.blockstun = 0
 		HeadMove.reset(f)
 		f.slip_habit = [0, 0, 0, 0]
@@ -1766,6 +1829,7 @@ func _phase_corner_reset(inputs: Array[int], events: Array[Dictionary]) -> void:
 		f.buffered_move2 = MoveDB.NONE
 		f.buffer_frames = 0
 		f.hitstun = 0
+		f.clear_hurt()
 		f.blockstun = 0
 		f.caught_leg = 0
 		f.evade_type = 0

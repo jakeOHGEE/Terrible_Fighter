@@ -2729,15 +2729,19 @@ func _other_nearly_down(side: String) -> bool:
 # =========================================================================== hit reaction springs
 
 ## Physical kick to the springs from a landed (or blocked) strike.
-func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) -> void:
+## `through`: he punches through it (FightSim "absorbed"): his body takes it, his arms stay on their strike.
+func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool, through: bool = false) -> void:
 	if _kneel_rag and _ragdoll != null and _rag_blend < 0.0 and not blocked:
 		_kneel_hit(zone, damage, counter)
 	var s: float = clampf(float(damage) / 90.0, 0.25, 2.0) * (1.5 if counter else 1.0)
 	var hard: float = s # how hard it landed, whatever the reduced motion setting shows of it
 	if reduced_motion:
 		s *= 0.5
+	if through:
+		s *= HIT_THROUGH # set behind his own punch: the head still goes, the trunk gives less
+		hard *= HIT_THROUGH
 	var was: Array[Vector3] = [_spr_head_v, _spr_rot_v, _spr_off_v]
-	if not blocked:
+	if not blocked and not through:
 		# Tone drop: the arms go loose and get thrown back, seeded from the hit (no randomness).
 		_tone = maxf(_tone, clampf(s * 0.6, 0.0, 1.0))
 		var seed_value: float = float(damage * 31 + move_id * 7 + zone)
@@ -2780,7 +2784,7 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 				_spr_off_v += Vector3(0, 0.25, 0.3) * s
 			else:
 				# Straight shots snap the head back; the hands flinch up to cover.
-				_flinch = 0.42
+				_flinch = 0.0 if through else 0.42 # (or his hands would jump up as his own punch ends)
 				_spr_head_v += Vector3(10.0, 0, 0) * s
 				_spr_rot_v += Vector3(3.0, 0, 0) * s
 				_spr_off_v += Vector3(0, 0, 0.6) * s
@@ -2810,6 +2814,8 @@ func on_hit(zone: int, damage: int, move_id: int, counter: bool, blocked: bool) 
 
 
 # How a shot goes through him (look only: damage, balance and knockdowns are the sim's).
+const HIT_THROUGH: float = 0.7       # share of a shot that shows on a man punching through it
+const HURT_TONE: float = 0.4         # still hurt: how loose he stays while he fights on (1 = limp)
 const HIT_TO_NEXT: float = 0.035     # s from the struck part to the next one (head -> shoulders, ribs -> head)...
 const HIT_TO_HIPS: float = 0.075     # ...and on down to the hips and knees
 const HIT_TRUNK: float = 1.5         # how much of a shot of about 90 damage goes into the trunk...
@@ -2946,7 +2952,7 @@ func _step_springs(delta: float, f: FighterState) -> void:
 	_flinch = maxf(0.0, _flinch - delta)
 	_save = maxf(0.0, _save - delta)
 	var rocked: float = clampf(1.0 - float(f.hp_head) / (Cfg.MAX_HP_HEAD * 0.3), 0.0, 1.0)
-	_tone = maxf(rocked * 0.5, _tone - delta * 1.6)
+	_tone = maxf(maxf(rocked * 0.5, float(f.hurt_pm()) * 0.001 * HURT_TONE), _tone - delta * 1.6)
 	var c: float = 2.0 * sqrt(SPRING_K) * SPRING_ZETA
 	var cs: float = 2.0 * sqrt(SPRING_K_SHIFT) * 0.6
 	var steps: int = clampi(int(ceil(delta / (1.0 / 240.0))), 1, 8)
@@ -4051,6 +4057,7 @@ const THIGH_BACK_MAX: float = 0.39  # thigh may point at most ~23 degrees behind
 const ELBOW_MIN_DOT: float = -0.05  # elbow bend vs outward / down / back
 const HAND_BEHIND_MAX: float = 0.12 # hand at most this far behind its shoulder (m)
 const HAND_CROSS_MAX: float = 0.12  # hand at most this far past the body's centre line (m)
+const HAND_NEAR_MIN: float = 0.17   # ...and never folded in closer to it than this (limp arms after a big shot: the elbow would flip round)
 const HAND_ABOVE_MAX: float = 0.45
 const HAND_BELOW_MAX: float = 0.8
 
@@ -4169,6 +4176,12 @@ static func _limit_hand(side: String, shoulder: Vector3, hand: Vector3,
 		h.x = minf(h.x, cross_max)
 	else:
 		h.x = maxf(h.x, -cross_max)
+	var out: Vector3 = h - shoulder
+	var near: float = out.length()
+	if near < HAND_NEAR_MIN:
+		# Out along the way it already is, more and more to the front the closer it got.
+		out += Vector3(0, 0, -(HAND_NEAR_MIN - near))
+		h = shoulder + (out.normalized() if out.length() > 0.001 else Vector3.FORWARD) * HAND_NEAR_MIN
 	return h
 
 
@@ -4775,7 +4788,7 @@ func _track_reaction(f: FighterState) -> void:
 		Reaction.State.KO_STUMBLING, Reaction.State.KO_DOWN:
 			if was != Reaction.State.KO_STUMBLING:
 				ko_started.emit(index)
-		Reaction.State.RECOVERING, Reaction.State.NORMAL:
+		Reaction.State.RECOVERING, Reaction.State.NORMAL, Reaction.State.HURT:
 			if was >= Reaction.State.KNEELING and was <= Reaction.State.RAGDOLLED:
 				recovered.emit(index)
 

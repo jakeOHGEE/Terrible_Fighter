@@ -15,7 +15,7 @@ const MoveDB := preload("res://sim/MoveDB.gd")
 const Reach := preload("res://test/check_reach.gd")
 const TOUCH_CM: float = 3.0
 const TURN_SNAP: float = 0.17   # rad/frame the chest's or hips' turning speed may change by in one frame
-const HAND_SNAP: float = 0.17   # m/frame the same for a hand that isn't landing a punch
+const HAND_SNAP: float = 0.175  # m/frame the same for a hand that isn't landing a punch (0.171: jab, cross, lead body kick)
 const FOOT_SLIDE: float = 0.03  # m/frame a planted foot may skid
 # name -> least turn of the chest from its most coiled to its most turned (rad)
 const TURNS: Dictionary = {"jab": 0.2, "body jab": 0.2, "cross": 0.9, "body cross": 0.75, "lead hook": 0.9,

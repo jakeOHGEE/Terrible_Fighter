@@ -3097,6 +3097,8 @@ static func test_reaction_state_follows_the_timers() -> String:
 	var cases: Array = [
 		[{}, Reaction.State.NORMAL],
 		[{"kd_protect": 30}, Reaction.State.RECOVERING],
+		[{"hurt": 5, "kd_protect": 30}, Reaction.State.HURT],
+		[{"stumble": 5, "hurt": 5}, Reaction.State.STUMBLING],
 		[{"stumble": 5, "kd_protect": 30}, Reaction.State.STUMBLING],
 		[{"hitstun": 5, "stumble": 5}, Reaction.State.STAGGERED],
 		[{"kneel_timer": 50, "hitstun": 5, "kd_protect": 30}, Reaction.State.KNEELING],
@@ -3116,7 +3118,272 @@ static func test_reaction_state_follows_the_timers() -> String:
 	return ""
 
 
+# --------------------------------------------------------------------------- brawling: graded hits, punching through, fighting hurt
+
+const HOOK: int = FightInput.LEAD | FightInput.MOD_HOOK
+
+
+## Fighter `first` throws `a` on frame 1, the other one `b` on frame 1 + gap (-gap: the other way round).
+static func _overlap(first: int, a: int, b: int, gap: int, mm: int = 740) -> Array[Dictionary]:
+	var sim: FightSim = make_sim(mm)
+	var pa: Dictionary = {1 + maxi(0, -gap): a}
+	var pb: Dictionary = {1 + maxi(0, gap): b}
+	return run(sim, 70, pa if first == 0 else pb, pb if first == 0 else pa)
+
+
+static func _hits_by(ev: Array[Dictionary], who: int) -> int:
+	var n: int = 0
+	for e: Dictionary in ev:
+		if e["type"] == "hit" and int(e["attacker"]) == who:
+			n += 1
+	return n
+
+
+static func test_hit_grades_follow_power() -> String:
+	var G: Dictionary = Reaction.Grade
+	var got: Array[int] = []
+	for b: int in [FightInput.LEAD, FightInput.REAR, FightInput.KICK_REAR | FightInput.MOD_HOOK]:
+		got.append(int(find(run(make_sim(900), 40, {1: b}, {}), "hit").get("grade", -1)))
+	if got != [G["MINOR"], G["MODERATE"], G["HEAVY"]]:
+		return "jab, cross, head kick should be minor, moderate, heavy; got %s" % [got]
+	if Reaction.grade_of(Cfg.BALANCE_SAVE, false) != G["SEVERE"]:
+		return "nearly off his feet should be severe"
+	if Reaction.grade_of(10, true) != G["MODERATE"]:
+		return "a real counter is never just a flinch"
+	var prev: int = 0
+	for g: int in Reaction.Grade.values():
+		var lock: int = Reaction.lock_frames(24, g, 1, false)
+		if g >= G["HEAVY"] and lock <= prev:
+			return "a worse hit should lock him longer (grade %d: %d after %d)" % [g, lock, prev]
+		prev = lock
+	return ""
+
+
+static func test_long_combinations_leave_gaps() -> String:
+	# The first follow-up can be relied on; hit after hit in a row he gets more room. Not after a counter.
+	var a: int = Reaction.lock_frames(26, Reaction.Grade.MODERATE, 1, false)
+	var b: int = Reaction.lock_frames(26, Reaction.Grade.MODERATE, 3, false)
+	if b >= a or b < Cfg.LOCK_MIN_FRAMES:
+		return "the third hit in a row should lock him less than the first (%d, %d)" % [a, b]
+	if Reaction.lock_frames(26, Reaction.Grade.MODERATE, 3, true) != a:
+		return "a counter always gets its full lock"
+	# On a man who just holds his guard from the first hit on: jab-cross lands, the chain doesn't go on for ever.
+	var sim: FightSim = make_sim(760)
+	run(sim, 12, {}, {})
+	var chain: Array[int] = [FightInput.LEAD, FightInput.REAR, HOOK, FightInput.REAR, HOOK, FightInput.REAR, HOOK]
+	var i: int = 0
+	var hits: int = 0
+	for k: int in 300:
+		var press: int = chain[i] if k % 2 == 0 and i < chain.size() and sim.fighter(0).buffered_move == MoveDB.NONE else 0
+		for e: Dictionary in sim.step(press, FightInput.BLOCK if hits > 0 else 0):
+			if e["type"] == "strike_start":
+				i += 1
+			elif e["type"] == "hit":
+				hits += 1
+			elif e["type"] == "blocked":
+				return "" if hits >= 2 and hits <= 4 else "got his guard up after %d hits, expected 2-4" % hits
+			elif e["type"] == "knockdown":
+				return "went down before he could get his guard up"
+	return "never got to block anything (%d hits)" % hits
+
+
+static func test_light_shot_does_not_stop_a_hook_on_its_way() -> String:
+	for first: int in 2: # the same whoever is P1
+		# The jab lands just before the hook does: he takes it and the hook still lands.
+		var late: Array[Dictionary] = _overlap(first, FightInput.LEAD, HOOK, -4, 800)
+		if _hits_by(late, first) != 1 or _hits_by(late, 1 - first) != 1:
+			return "a jab on a hook that is nearly there: both should land (P%d jabs: %d, %d)" % [first + 1, _hits_by(late, first), _hits_by(late, 1 - first)]
+		if not bool(find(late, "hit").get("absorbed", false)):
+			return "the jab should be marked as absorbed"
+		# The jab lands while the hook is only starting: it stops it.
+		var early: Array[Dictionary] = _overlap(first, FightInput.LEAD, HOOK, 5, 800)
+		if _hits_by(early, first) != 1 or _hits_by(early, 1 - first) != 0:
+			return "a jab on a hook that is only starting should stop it"
+	return ""
+
+
+static func test_overlapping_crosses_trade_only_when_close() -> String:
+	for first: int in 2:
+		for gap: int in [0, 2]:
+			var ev: Array[Dictionary] = _overlap(first, FightInput.REAR, FightInput.REAR, gap, 850)
+			if _hits_by(ev, 0) != 1 or _hits_by(ev, 1) != 1:
+				return "crosses %d frames apart should both land (%d, %d)" % [gap, _hits_by(ev, 0), _hits_by(ev, 1)]
+		var beaten: Array[Dictionary] = _overlap(first, FightInput.REAR, FightInput.REAR, 6, 850)
+		if _hits_by(beaten, first) != 1 or _hits_by(beaten, 1 - first) != 0:
+			return "a cross 6 frames sooner should beat the other one"
+	return ""
+
+
+static func test_walking_through_a_shot_costs() -> String:
+	# A cross thrown through a jab: it loses power, and he is hurt by what he walked into.
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	var absorbed: bool = false
+	for k: int in 60:
+		var power: int = d.move_power_pm
+		var hp: int = d.hp_head
+		for e: Dictionary in sim.step(FightInput.LEAD if k == 2 else 0, FightInput.REAR if k == 0 else 0):
+			if e["type"] != "hit":
+				continue
+			if int(e["attacker"]) == 0:
+				absorbed = bool(e["absorbed"])
+				if not absorbed or d.move_id != MoveDB.CROSS:
+					return "the cross should go on through the jab"
+				if d.move_power_pm >= power:
+					return "punching through a shot should take something off his own (%d, was %d)" % [d.move_power_pm, power]
+				if d.hp_head >= hp or d.hurt == 0:
+					return "he should still take the damage and feel it"
+			elif absorbed:
+				return ""
+	return "the jab and then the cross should both have landed"
+
+
+static func test_heavy_shots_and_counters_stop_any_strike() -> String:
+	# Same moment, one frame before his hook lands: a jab goes by, a big shot or a real counter doesn't.
+	for c: Array in [[FightInput.LEAD, 0, true], [FightInput.LEAD, 40, false], [FightInput.REAR | FightInput.MOD_CLOSE, 0, false]]:
+		var sim: FightSim = make_sim(740)
+		var a: FighterState = sim.fighter(0)
+		var d: FighterState = sim.fighter(1)
+		run(sim, 12, {}, {})
+		sim.step(int(c[0]), HOOK)
+		a.move_frame = int(MoveDB.get_move(a.move_id)["windup"]) + 1
+		a.counter_window = int(c[1])
+		d.move_frame = 13
+		var hit: Dictionary = find(sim.step(0, 0), "hit")
+		if hit.is_empty():
+			return "the set-up strike should land"
+		if bool(hit["absorbed"]) != bool(c[2]) or (d.move_id != MoveDB.NONE) != bool(c[2]):
+			return "%s with counter window %d: went through = %s, expected %s" % [MoveDB.get_move(int(hit["move"]))["name"], c[1], hit["absorbed"], c[2]]
+	return ""
+
+
+static func test_fighting_back_hurt_is_worse() -> String:
+	var fresh: FightSim = make_sim(850)
+	var hurt: FightSim = make_sim(850)
+	hurt.fighter(0).hurt = Cfg.HURT_FRAMES_MAX
+	hurt.fighter(0).hurt_sev = 1000
+	var at: Array[int] = [0, 0]
+	var dmg: Array[int] = [0, 0]
+	for k: int in 2:
+		var s: FightSim = [fresh, hurt][k]
+		for n: int in range(1, 40):
+			for e: Dictionary in s.step(FightInput.REAR if n == 1 else 0, 0):
+				if e["type"] == "hit":
+					at[k] = n
+					dmg[k] = int(e["damage"])
+	if dmg[1] == 0:
+		return "a hurt fighter must still be able to hit someone in front of him"
+	if at[1] <= at[0] or dmg[1] >= dmg[0]:
+		return "hurt: should be slower and softer (frame %d / %d, damage %d / %d)" % [at[0], at[1], dmg[0], dmg[1]]
+	var a: FighterState = FighterState.new()
+	var d: FighterState = FighterState.new()
+	var small: int = Cfg.HEAD_CLEAR - 100 # a slip too small to get clear of a fresh cross
+	var ok: int = HeadMove.outcome(MoveDB.CROSS, 850, 1000, 0, 0, small, 0, d, a)
+	var reach: int = HeadMove.reach_of(a, MoveDB.CROSS)
+	a.move_hurt = 1000
+	if ok != HeadMove.HITS or HeadMove.outcome(MoveDB.CROSS, 850, 1000, 0, 0, small, 0, d, a) != HeadMove.CLEARED:
+		return "a small slip should beat a hurt man's cross, not a fresh one's"
+	if HeadMove.reach_of(a, MoveDB.CROSS) >= reach:
+		return "a hurt man's punch should fall short sooner"
+	return ""
+
+
+static func test_punch_pressed_while_locked_comes_out() -> String:
+	var sim: FightSim = make_sim(850)
+	var pressed: bool = false
+	var free: bool = false
+	for k: int in 80:
+		var d: FighterState = sim.fighter(1)
+		var press: int = 0
+		if d.hitstun > 0 and not pressed:
+			press = FightInput.REAR # right at the start of the lock
+			pressed = true
+		for e: Dictionary in sim.step(FightInput.LEAD if k == 0 else 0, press):
+			if e["type"] == "strike_start" and int(e["fighter"]) == 1:
+				if d.hurt == 0:
+					return "he should still be hurt when it comes out"
+				free = true
+	return "" if free else "a punch pressed while locked should come out when the lock ends"
+
+
+static func test_guard_is_late_after_a_hit() -> String:
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	for k: int in 30:
+		if d.hitstun == 0:
+			sim.step(FightInput.REAR if k == 0 else 0, 0)
+	if d.hitstun == 0:
+		return "the cross should have landed"
+	var gap: int = 0
+	for k: int in 80:
+		sim.step(0, FightInput.BLOCK)
+		if d.hitstun == 0 and sim.state.hitstop == 0:
+			if d.blocking != 0:
+				return "" if gap >= Cfg.HURT_GUARD_LAG_MIN else "the guard was up at once"
+			gap += 1
+	return "the guard never came up"
+
+
+static func test_hurt_wears_off_and_is_saved() -> String:
+	var sim: FightSim = make_sim(850)
+	run(sim, 20, {1: FightInput.REAR}, {})
+	var d: FighterState = sim.fighter(1)
+	if d.hurt == 0 or d.hurt_sev == 0:
+		return "a clean cross should leave him hurt"
+	var copy: Object = sim.state.duplicate_state()
+	if copy.checksum() != sim.state.checksum():
+		return "a copy should have the same checksum"
+	for field: String in ["hurt", "hurt_sev", "guard_lag", "combo_taken", "move_hurt"]:
+		var f: Object = copy.fighters[1]
+		var was: int = f.get(field)
+		if was != int(d.get(field)):
+			return "%s isn't copied" % field
+		f.set(field, was + 1)
+		if copy.checksum() == sim.state.checksum():
+			return "%s isn't in the checksum" % field
+		f.set(field, was)
+	var worst: int = 1001
+	for k: int in 120:
+		sim.step(0, 0)
+		if d.hurt_pm() > worst:
+			return "it should only wear off"
+		worst = d.hurt_pm()
+	if d.hurt != 0 or d.hurt_sev != 0 or Reaction.of(d) != Reaction.State.NORMAL:
+		return "he should be himself again after two seconds"
+	return ""
+
+
+static func test_brawl_replays_and_rolls_back() -> String:
+	# Both swinging at close range all the time: same inputs, same fight, also from a saved state.
+	var inputs: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
+	var s: int = 4242
+	for k: int in 900:
+		for i: int in 2:
+			s = SimRng.next(s)
+			var b: int = FightInput.MOVE_FWD
+			if k % 2 == 0 and s % 100 < 60:
+				b |= [FightInput.LEAD, FightInput.REAR, HOOK, FightInput.REAR | FightInput.MOD_CLOSE][(s >> 8) % 4]
+			inputs[i].append(b)
+	var one: FightSim = make_sim(800)
+	var two: FightSim = make_sim(800)
+	var through: int = 0
+	for k: int in 900:
+		for e: Dictionary in one.step(inputs[0][k], inputs[1][k]):
+			if e["type"] == "hit" and bool(e["absorbed"]):
+				through += 1
+		two.step(inputs[0][k], inputs[1][k])
+		if k == 300:
+			var saved: Object = two.state.duplicate_state()
+			for j: int in range(301, 360):
+				two.step(inputs[0][j], inputs[1][j])
+			two.state.copy_from(saved)
+		if one.state.checksum() != two.state.checksum():
+			return "the two fights came apart on frame %d" % k
+	return "" if through > 0 else "nobody ever punched through anything: the test isn't testing it"
+
+
 static func test_reaction_priority() -> String:
+
 	var f: FighterState = FighterState.new()
 	f.hitstun = 10
 	if not Reaction.can_enter(f, Reaction.State.RAGDOLLED):

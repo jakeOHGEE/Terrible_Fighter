@@ -6,7 +6,7 @@ it looks and feels. Press **O** in a fight for the debug overlay (states, sweep 
 Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** CPU level, **R** restart.
 
 ## 1. Reaction states
-- [ ] With the overlay on, hit an idle dummy: State goes to STAGGERED and back to NORMAL.
+- [ ] With the overlay on, hit an idle dummy: State goes to STAGGERED, then HURT, then back to NORMAL.
 - [ ] After any knockdown or sweep it says RECOVERING for about a second once he's up.
 
 ## 2. Body-shot knee
@@ -92,3 +92,12 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] RT + LB + X up close: both hands on his chest, he goes back. From further away: nothing but air, and you can be hit.
 - [ ] Push him with his back to the fence: he stays inside the cage.
 - [ ] FPS counter bottom right; F3 and Settings switch it off and on, and it remembers.
+
+## 13. Brawling
+Stand close and trade with a fighting dummy (**Tab** to spar) or a second player.
+- [ ] Throw a hook or cross just as he jabs you: sometimes "PUNCHES THROUGH IT" and yours still lands. Start it late and his jab stops it.
+- [ ] A big shot or a proper counter always stops your punch.
+- [ ] Get hit and press a punch straight away: it comes out as soon as you can move, a bit slower and softer than normal.
+- [ ] Get hit and hold guard: the hands come up late, not at once. After a hard shot, later still.
+- [ ] Jab-cross still lands together. A long string on someone who covers up or slips doesn't go on for ever.
+- [ ] Your own punches still feel quick and heavy when you aren't hurt.

@@ -69,6 +69,7 @@ static func _goal(f: Object, buttons: int, evade_type: int, blocking: bool) -> A
 			or f.stumble > 0 or f.caught_leg > 0:
 		return [0, 0, Cfg.HEAD_RECOVER_SPEED] # no say in it: he comes back upright
 	var speed: int = 1000 - f.fatigue_pm() * Cfg.HEAD_FATIGUE_PERMILLE / 1000
+	speed = speed * (1000 - f.hurt_pm() * Cfg.HURT_HEAD_PERMILLE / 1000) / 1000
 	if evade_type != 0:
 		return [DIR_X[evade_type], DIR_Y[evade_type], Cfg.QUICK_SPEED * speed / 1000]
 	var punching: bool = false
@@ -231,7 +232,9 @@ static func outcome(move_id: int, dist: int, reach: int, ax: int, ay: int, hx: i
 		return PULLED
 	# Forward only gets under it if the head is really down there: coming up out of a lean meets the punch.
 	var under: bool = dy > absi(dx)
-	if clear >= (Cfg.HEAD_CLEAR_DIP if under else Cfg.HEAD_CLEAR) and (not under or hy >= Cfg.HEAD_CLEAR):
+	# Thrown hurt, it isn't put on the spot: less of a slip gets clear of it.
+	var wild: int = a.move_hurt * Cfg.HURT_AIM_LOSS / 1000 if a != null else 0
+	if clear >= (Cfg.HEAD_CLEAR_DIP if under else Cfg.HEAD_CLEAR) - wild and (not under or hy >= Cfg.HEAD_CLEAR - wild):
 		# Leaning straight back only gets away from a strike by its reach (above).
 		if hy >= 0 or absi(dx) >= Cfg.HEAD_CLEAR:
 			return CLEARED
@@ -255,6 +258,7 @@ static func reach_of(a: Object, move_id: int) -> int:
 	var r: int = int(MoveDB.get_move(move_id)["range_mm"])
 	if MoveDB.is_punch(move_id):
 		r -= maxi(0, -a.head_y) * Cfg.LEAN_BACK_REACH_MM / 1000
+		r -= a.move_hurt * Cfg.HURT_REACH_MM / 1000 # thrown hurt: no legs under it
 		r = maxi(r, Cfg.MIN_SEPARATION_MM + 20) # chest to chest it still gets there
 	return r
 

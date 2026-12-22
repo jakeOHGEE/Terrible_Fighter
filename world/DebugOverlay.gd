@@ -111,6 +111,7 @@ func _fighter_rows(sim: FightSim, i: int, ai: DummyAI) -> Array:
 		mode = ai.mode_text()
 	return [
 		["State", state],
+		["Hurt", "%d%%  hits in a row %d" % [f.hurt_pm() / 10, f.combo_taken if f.hitstun > 0 else 0]],
 		["Stamina", "%d%% of %d%%%s" % [f.stamina * 100 / maxi(1, f.max_stamina),
 			f.max_stamina * 100 / Cfg.MAX_STAMINA, "  GASSED" if f.is_gassed() else ""]],
 		["Sweep meter", sweep],
@@ -137,6 +138,8 @@ static func _state_frames(f: FighterState, st: int) -> int:
 	match st:
 		Reaction.State.RECOVERING:
 			return f.kd_protect
+		Reaction.State.HURT:
+			return f.hurt
 		Reaction.State.STUMBLING:
 			return f.stumble
 		Reaction.State.STAGGERED:

@@ -422,6 +422,21 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - **FPS counter:** `DebugArena._update_fps` (`Engine.get_frames_per_second`, four times a second). F3 or Settings, saved as `video/show_fps`. The controls panel has three pages now (the System section had not been on any of them).
 - **Tests:** SimScenarios (caught guard, letting go, knees by height and line, high teeps, push-off, replay) and `test/check_close_range.gd` (`CLOSE_PART`).
 
+## Brawling, phase 2: graded hits, punching through, fighting back hurt (uncommitted on `main`, no version bump)
+
+Owner's brief "Dynamic Brawling & Combat Momentum". Phase 1 was the audit, this is phase 2. Still to come: phase 3 momentum (only if play shows it is needed; behaviour only, never damage), phase 4 CPU, phase 5 animation and full testing.
+
+- **Grades (`Reaction.grade_of`):** `eff` (power against balance, `FightSim._shot_eff`, the number staggers always used) makes a clean hit minor / moderate / heavy (`GRADE_HEAVY`) / severe (`BALANCE_SAVE`). Fresh man: jab ~200, cross ~390, hooks ~480-520, head kick ~680 (650 at full reach, so keep `GRADE_HEAVY` under that). A real counter is at least moderate.
+- **Lock, then hurt:** `hit_stun` is no longer all lock-out. `hitstun` is a share of it by grade (`GRADE_LOCK_PERMILLE`; kicks at least `LOCK_KICK_PERMILLE`), then `hurt` frames run at `hurt_sev`: he can do everything, but winds up slower, hits softer, reaches less far, is easier to slip, moves feet and head slower, gets his guard up late (`guard_lag`) and it leaks. `hurt_pm()` is what counts now. New state `HURT` between RECOVERING and STUMBLING. Dizziness (`stun`) and balance work as before.
+- **Combinations loosen:** each clean hit in a row on a locked man (`combo_taken`) locks him `COMBO_LOOSEN_FRAMES` less (half for heavy, none for severe or counters). The first follow-up stays reliable.
+- **Punching through (`Reaction.strike_hold`):** a strike on its way is only stopped by a hit whose `eff` beats its hold, which grows with the wind-up and the strike's own damage, and drops when tired or hurt. Heavy shots and real counters (slip, one leg, walking in...) stop anything. He still takes all the damage, stun and stamina loss, and his own shot loses power. Event `hit` has `grade` and `absorbed`. The hold is read in `_check_hit`, before either hit is applied, so P1 and P2 are treated alike.
+- **Pressing early:** a strike pressed while locked waits and comes out when the lock ends (the buffer stops counting down). What was queued before the hit is dropped.
+- No new randomness. New fields: `hurt`, `hurt_sev`, `guard_lag`, `combo_taken`, `move_hurt` (in `copy_from` and `to_ints`; `clear_hurt()` on knee, slip, knockdown, bell and corner reset).
+- **Look:** `on_hit(..., through)` leaves the arms on their punch; `HURT_TONE` keeps him loose while hurt; message PUNCHES THROUGH IT, state text ROCKED, a Hurt row in the overlay. `HAND_NEAR_MIN`: a limp hand no longer folds into the shoulder (the elbow flipped round there).
+- **Measured, before -> after.** Two scripted fighters swinging at each other (40 bouts): clean hits on a man still locked 58% -> 29%, runs of 3+ unanswered hits 65% -> 52%, the exchange changes hands every 3.3 s -> 1.9 s, 0% -> 11% of mid-punch hits punched through, knockdowns 125 -> 114. CPU v CPU (24 fights a level): hits answered within 10 frames 2.6 / 4.9 / 5.2% -> 7.3 / 8.6 / 10.1% (Amateur / Contender / Champion), knockdowns per fight 3.4 / 4.4 / 4.8 -> 3.6 / 4.2 / 5.3.
+- **Known:** the CPU doesn't use any of this on purpose yet: it still waits about half a second after being hit before it throws (phase 4). A tight jab-cross-hook-cross at chest-to-chest range can still floor a man who only punches back; covering up or slipping gets him out.
+- **Tests:** 11 new sim tests (`test_hit_grades_follow_power` to `test_brawl_replays_and_rolls_back`), `test/check_brawling.gd` (`--fixed-fps 60`, 21 checks). No old sim test had to change its expectation. `check_knees` fights use new seeds (no knee landed in the old ones); `check_gloves` leaves the push-off's open palm out of the wrist limit and allows 2.1x instead of 2x a depth limit for a single frame; `check_strike_flow` `HAND_SNAP` 0.17 -> 0.175.
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
@@ -455,6 +470,21 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - `Blood.gd`: emission per cut, thrown drops, canvas pools (two MultiMeshes, no nodes spawned), the towel wiping mask rows during the break. About 0.3 ms a frame for both fighters.
 - **From the active-ragdoll toolkit** (`active_ragdoll.zip`): its wound record (place, severity, open / closed, re-openable), clotting and merging capped pools are ported. The package itself isn't installed: its float / `randf()` damage model would break the deterministic sim, and its `Subject` humanoid would replace FighterRig's own Jolt ragdoll.
 - Tests: 15 new sim tests; `test/check_blood.gd` (`--fixed-fps 60`, 16 checks). `check_leg_reach`'s CPU fight part is seeded from the clock and fails now and then (3 of 8 runs on the code before this change).
+
+## Temporary fighter model (on local `main`, commits 324cf44 and 8e34455, not pushed; look only, no version bump)
+
+Owner's brief: less capsule, more human, still a placeholder. Rig, sim, animation, blood and damage code untouched; `FighterRig.gd` was not edited.
+
+- **`world/FighterMesh.gd` (new) is only the shape**, made in code, no asset files. Rings with their own width / front / back (`TORSO`, `ARM`, `LEG`, `HEAD`, ...) and muscle bumps (`*_FORMS`); change those numbers to change him. Built once (~80 ms) and shared by all fighters. `LOOKS` = hair and ankle supports per fighter index. About 17,400 triangles a fighter; frame and GPU time measured the same as before.
+- **`HumanBody.gd`** still hangs it on the rig's parts. The skin is now drawn in one straight rest pose (`FighterMesh.rest_pose`) instead of the pose he stood in when it was built. `SURFACE` has `head` too, so the rig hides the head capsule by itself (standing and ragdolled); the head is its own mesh in the head part's space and wears `_head_mat`, which is what `blood_skin.gdshader` needs.
+- **Blood:** `PROFILE` (chest, neck) is still the simple shape `SkinBlood` runs trickles over; the skin shows them at the same angle and height (UV / UV2 as before). Neck and chest maps meet at `NECK_FROM`. The brows sit just under the brow cuts so those stay visible.
+- **Joints (second pass, owner: seamless, no clipping):** arms are joined point by point into openings in the trunk (`_open_arms`, `_arm`; `HOLE_ROWS` x `HOLE_COLS` must stay = `ARM_SEGS` points round), and the shorts are one piece from waist to both hems (`_shorts`). Both sides of a join must carry the same weights or a gap opens. The rest pose holds the arms out from the sides (`ARM_OUT`).
+- **Helper bones (`HumanBody.gd`):** `_joint` = halfway between two parts, measured as turns away from rest (halving the raw frames added a false twist when a limb swung sideways). `_shoulder` = 3 bones round the bend + 2 that take up the upper arm's twist. The `_crook` ones push out the skin inside a folded elbow / behind the knee, or a hole shows there.
+- **Ankle support** covers the heel, with no skin under the bend, so nothing comes through when the foot points.
+- **To replace him with a real character:** swap `FighterMesh.body()` / `head()` in `HumanBody.build` and keep the part names in `SURFACE` / `PARENT`. `FighterMesh` repeats the rig's limb lengths; if those change, the mesh stretches to fit.
+- **Known:** in the get-up the rear foot goes about 11 cm through the canvas for a moment. The rig does that (measured the same on the old model).
+- **`check_leg_reach` "fight (CPU v CPU) rear" is not this model:** the same 24 seeded fights gave identical numbers with the old and the new one, 3 of 24 failing on both. The test's fight is clock-seeded, so it fails now and then.
+- **Test:** `test/check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks): sound mesh, own materials, feet and wrists in all weight classes, stretch of skin and shorts through a fight and knockdowns, joins never open.
 
 ## Main menu (contributor branch `feature/main-menu`, not a release, no version bump)
 

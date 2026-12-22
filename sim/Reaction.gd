@@ -20,17 +20,23 @@
 ##                 knockdown, and wide open: he can be hit, and a hard shot puts him down
 ##   STAGGERED     in hit-stun after a clean hit (incl. the extra stun of a stagger)
 ##   STUMBLING     legs gave way / overran a missed momentum teep (stumble)
+##   HURT          the lock has worn off but the shot hasn't (hurt): he can do everything, badly
 ##   RECOVERING    just got up: the grace period (kd_protect)
 ##   NORMAL
 ## Deterministic: integers only, no Nodes (see AGENT_NOTES "Determinism rules").
 extends RefCounted
 
 const Cfg := preload("res://sim/FightConfig.gd")
+const MoveDB := preload("res://sim/MoveDB.gd")
 
-enum State { NORMAL, RECOVERING, STUMBLING, STAGGERED, KNEELING, KNEE_DOWN, RAGDOLLED, KO_STUMBLING, KO_DOWN }
+enum State { NORMAL, RECOVERING, HURT, STUMBLING, STAGGERED, KNEELING, KNEE_DOWN, RAGDOLLED, KO_STUMBLING, KO_DOWN }
+
+## How bad a clean hit is, from its power against his balance (FightSim._shot_eff).
+enum Grade { MINOR, MODERATE, HEAVY, SEVERE }
+const GRADE_NAMES: Array[String] = ["minor", "moderate", "heavy", "severe"]
 
 ## Names for logs, HUD and debug output (same order as State).
-const NAMES: Array[String] = ["NORMAL", "RECOVERING", "STUMBLING", "STAGGERED", "KNEELING",
+const NAMES: Array[String] = ["NORMAL", "RECOVERING", "HURT", "STUMBLING", "STAGGERED", "KNEELING",
 	"KNEE_DOWN", "RAGDOLLED", "KO_STUMBLING", "KO_DOWN"]
 
 ## What each state allows. "hittable": a strike can land on him at all. "damage": per mille of a
@@ -43,6 +49,8 @@ const RULES: Dictionary = {
 		"damage": Cfg.REACTION_DAMAGE_NORMAL_PERMILLE},
 	State.RECOVERING:   {"move": true,  "attack": true,  "block": true,  "hittable": true,
 		"damage": Cfg.REACTION_DAMAGE_RECOVERING_PERMILLE},
+	State.HURT:         {"move": true,  "attack": true,  "block": true,  "hittable": true,
+		"damage": Cfg.REACTION_DAMAGE_NORMAL_PERMILLE},
 	State.STUMBLING:    {"move": false, "attack": false, "block": true,  "hittable": true,
 		"damage": Cfg.REACTION_DAMAGE_STUMBLING_PERMILLE},
 	State.STAGGERED:    {"move": false, "attack": false, "block": false, "hittable": true,
@@ -70,6 +78,8 @@ static func of(f: Object) -> int:
 		return State.STAGGERED
 	if f.stumble > 0:
 		return State.STUMBLING
+	if f.hurt > 0:
+		return State.HURT
 	if f.kd_protect > 0:
 		return State.RECOVERING
 	return State.NORMAL
@@ -95,6 +105,47 @@ static func damage_taken_pm(f: Object) -> int:
 	if f.kd_protect > 0 and of(f) != State.RECOVERING:
 		pm = pm * Cfg.REACTION_DAMAGE_RECOVERING_PERMILLE / 1000
 	return pm
+
+
+## Grade of a clean hit. A real counter is never brushed off.
+static func grade_of(eff: int, counter: bool) -> int:
+	if eff >= Cfg.BALANCE_SAVE:
+		return Grade.SEVERE
+	if eff >= Cfg.GRADE_HEAVY:
+		return Grade.HEAVY
+	return Grade.MODERATE if eff >= Cfg.BALANCE_FLINCH or counter else Grade.MINOR
+
+
+## Frames without controls after a hit of this grade. `stun`: the strike's whole stun; `taken`: clean
+## hits in a row he has taken without getting out of it (this one included).
+static func lock_frames(stun: int, grade: int, taken: int, counter: bool, kick: bool = false) -> int:
+	var lock: int = stun * maxi(Cfg.GRADE_LOCK_PERMILLE[grade], Cfg.LOCK_KICK_PERMILLE if kick else 0) / 1000
+	if grade == Grade.SEVERE or counter:
+		return lock
+	var loosen: int = Cfg.COMBO_LOOSEN_FRAMES * maxi(0, taken - 1)
+	if grade == Grade.HEAVY:
+		loosen /= 2
+	return maxi(mini(lock, Cfg.LOCK_MIN_FRAMES), lock - loosen)
+
+
+## How badly a hit impairs him once he can act again, 0..1000.
+static func hurt_severity(eff: int) -> int:
+	return clampi((eff - Cfg.HURT_FROM_EFF) * 1000 / (Cfg.HURT_FULL_EFF - Cfg.HURT_FROM_EFF), 0, 1000)
+
+
+## How hard f's strike is to stop right now (same scale as a hit's eff). 0 = anything stops it.
+static func strike_hold(f: Object) -> int:
+	if f.move_id == MoveDB.NONE or f.move_hit_done == 1 or f.caught_leg > 0 or MoveDB.is_push(f.move_id):
+		return 0
+	var m: Dictionary = MoveDB.get_move(f.move_id)
+	var w: int = m["windup"]
+	var from: int = w * Cfg.HOLD_FROM_PERMILLE / 1000
+	var along: int = clampi((f.move_frame - from) * 1000 / maxi(1, w - from), 0, 1000)
+	var hold: int = (Cfg.HOLD_BASE + int(m["damage"]) * Cfg.HOLD_PER_DAMAGE) * along / 1000
+	if f.move_frame > w - Cfg.HOLD_RELEASED_FRAMES:
+		hold += Cfg.HOLD_RELEASED
+	hold = hold * (1000 - f.fatigue_pm() * Cfg.HOLD_TIRED_LOSS / 1000) / 1000
+	return hold * (1000 - f.hurt_pm() * Cfg.HOLD_HURT_LOSS / 1000) / 1000
 
 
 ## In the grace period after getting up (from a knockdown or a sweep).

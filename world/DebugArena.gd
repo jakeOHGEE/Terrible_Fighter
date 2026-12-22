@@ -692,7 +692,8 @@ func _on_event(e: Dictionary) -> void:
 			var d: int = e["defender"]
 			_flash[d] = HIT_FLASH_FRAMES
 			_last_hit[d] = e
-			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false)
+			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false,
+				bool(e.get("absorbed", false)))
 			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
 				int(e.get("momentum", 0)))
 			# Light shots nudge the camera a little; power shots and counters punch it in.
@@ -716,6 +717,8 @@ func _on_event(e: Dictionary) -> void:
 					"leaning": "CAUGHT LEANING BACK", "out_of_position": "FOUND THE HEAD"}
 				_message("%s  x%.2f" % [names.get(String(e["counter_kind"]), "COUNTER"),
 					float(e["mult"]) / 1000.0], Color(1, 0.8, 0.2))
+			elif bool(e.get("absorbed", false)):
+				_message("PUNCHES THROUGH IT", Color(1, 0.75, 0.45), 30)
 			elif bool(e["counter"]):
 				_message("COUNTER  x%.2f" % (float(e["mult"]) / 1000.0), Color(1, 0.8, 0.2))
 			elif int(e.get("range_pm", 1000)) < 800:
@@ -1851,6 +1854,8 @@ func _state_text(f: FighterState) -> String:
 		return "GUARD BROKEN"
 	if f.move_id != MoveDB.NONE:
 		return String(MoveDB.get_move(f.move_id)["name"]).to_upper()
+	if f.hurt_pm() >= 350:
+		return "ROCKED"
 	if f.head_zone != 0:
 		return ["", "SLIP L", "SLIP R", "DIP", "LEAN BACK"][f.head_zone]
 	if f.blocking == 1:
