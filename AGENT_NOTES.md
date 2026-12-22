@@ -36,6 +36,10 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/CombatMath.gd`, `sim/SimRng.gd` | Integer sqrt, multipliers, RNG, hashing |
 | `sim/Scoring.gd` | Fight stats layout, the three judges, 10-point must, decisions |
 | `sim/Reaction.gd` | Hit-reaction state machine: derived state (NORMAL / RECOVERING / STUMBLING / STAGGERED / KNEELING / RAGDOLLED / KO_STUMBLING / KO_DOWN), priority, per-state rules (move / attack / block / hittable / damage) |
+| `sim/Cuts.gd` | Facial cuts: four spots per fighter, where strikes land, cut chance, corner treatment |
+| `world/Blood.gd`, `world/SkinBlood.gd` | Blood from those cuts (presentation only): drops and pools / the mask painted on a fighter's skin |
+| `world/blood_skin.gdshader`, `world/blood_pool.gdshader` | Draw the cuts, bruises and blood as a second pass on the skin / the pools on the canvas |
+| `world/CutMap.gd` | HUD face map of the four cuts, and the corner prompts |
 | `sim/DummyAI.gd` | Sparring AI (Idle / Block / Spar). Reads the player (strike and evade habits, blocking, pressure/retreat, whiffs) and adapts; movement follows the fight (presses when winning, backs off and pivots off the cage when losing, in-and-out rhythm when even); seeded and deterministic |
 | `world/PadInput.gd` | Controller/keyboard → input int (the only place analog values exist); screen-relative stick → MOVE bits through the camera |
 | `world/FighterRig.gd` | Mannequin fighter: IK limbs, shuffle footwork, spring hit reactions, Jolt ragdoll (presentation only) |
@@ -379,6 +383,20 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - Joint limits (animated rig): knees only bend forward or sideways relative to the pelvis (which turns over on kicks), the thigh can't swing more than ~24 degrees behind straight down, elbows can't fold inward-up, and hands stay in an envelope around the shoulder (max 12 cm behind it, 12 cm past the centre line). `test/check_joints.gd` runs every strike at three distances plus a minute of hit reactions and fails if any limit is broken (before the limits: a head kick's recovery bent the knee fully backward, -0.97).
 - Physics get-up: after a knockdown the ragdoll is driven (velocity tracking, strength ramping up) toward key poses chosen from how it landed: face up sits up -> one knee -> stand; face down -> hands and knees -> one knee -> stand. Then it blends back to the animated rig.
 - Jolt rigid-body ragdoll on knockdowns and KOs; knockdowns blend back to the get-up. Every limb of a standing fighter has a kinematic collider, so ragdolls land against, slide off and get shoved by the other fighter. Physics never feeds back into the fight result.
+
+## Facial cuts and blood (no version bump)
+
+- **Sim (`sim/Cuts.gd`, constants `CUT_*` in FightConfig):** spots in order left cheek, left brow, right cheek, right brow (always the cut man's own left / right). `FighterState` has `cut_sev` (how open: what bleeds), `cut_peak` (its worst), `cut_wear` (bruising), `cut_taped`, four ints each, plus `cut_focus`; all in `copy_from` (duplicated, never shared) and `to_ints`.
+  - Only clean head hits count. One roll picks the spot from the strike's `LANDS` table (left hook / left head kick only his right side, and the other way round), a second one decides if it cuts. Chance and size grow with damage x `EDGE`, bruising there, and an old cut there. A plain jab can't cut.
+  - Open cuts slow head health recovery by up to 40% (`CUT_REGEN_LOSS_PERMILLE`; 0 turns it off). Nothing else in combat reads them.
+  - Corner: `Cuts.treat` runs in `_phase_break`, one cut at a time, 2 per frame (600 a break), and stays on it until it's done. Hands pick eyebrows, kicks pick cheeks, lead = left. A cut never worse than 450 closes; above that half of the rest stays. `cut_peak` and `cut_wear` are never healed.
+  - Events: `cut` (fighter, spot, severity, gain, opened, reopened), `cut_treated` (fighter, spot, severity, closed).
+  - Measured (200 CPU vs CPU fights): 6-8% of clean head shots cut; most fighters end with 0-2 cut spots. Fight length, finishes and knockdowns are within noise of before (60 fights each at levels 0, 2 and 4).
+- **Blood on the skin (`world/SkinBlood.gd`):** a 256 x 416 mask per fighter wrapped round head, neck and chest (r = amount, g = when, so the shader dries it without touching the mask). Trickles crawl over the parts' surfaces, downhill in world space, and paint. `HumanBody` puts each vertex's rest position in UV / UV2 for this. It's the materials' `next_pass`, so it has no geometry to float or clip and the ragdoll wears it too; no pass at all while he's clean.
+  - `FighterRig.part_node(part)` = the part or its ragdoll piece. Low head health now flushes the head instead of painting it solid red, which hid the blood.
+  - `Blood.gd`: emission per cut, thrown drops, canvas pools (two MultiMeshes, no nodes spawned), the towel wiping mask rows during the break. About 0.3 ms a frame for both fighters.
+- **From the active-ragdoll toolkit** (`active_ragdoll.zip`): its wound record (place, severity, open / closed, re-openable), clotting and merging capped pools are ported. The package itself isn't installed: its float / `randf()` damage model would break the deterministic sim, and its `Subject` humanoid would replace FighterRig's own Jolt ragdoll.
+- Tests: 15 new sim tests; `test/check_blood.gd` (`--fixed-fps 60`, 16 checks). `check_leg_reach`'s CPU fight part is seeded from the clock and fails now and then (3 of 8 runs on the code before this change).
 
 ## Main menu (contributor branch `feature/main-menu`, not a release, no version bump)
 

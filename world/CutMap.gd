@@ -1,0 +1,142 @@
+extends HBoxContainer
+## HUD: a fighter's four facial cuts, each on its own (reads the fight state, draws only).
+##
+## A little face with the cuts where they are, and one line per spot. His left is drawn on the left,
+## like the buttons that pick it. Between rounds it shows which cut the corner is working on and, for
+## a human player, the button that sends the corner to another one. Hidden until he is cut.
+
+const Cfg := preload("res://sim/FightConfig.gd")
+const Cuts := preload("res://sim/Cuts.gd")
+
+const SHORT: Array[String] = ["L cheek", "L brow", "R cheek", "R brow"]
+const GRID_ORDER: Array[int] = [Cuts.LEFT_BROW, Cuts.RIGHT_BROW, Cuts.LEFT_CHEEK, Cuts.RIGHT_CHEEK]
+const FACE_SIZE: Vector2 = Vector2(50, 62)
+const FACE_POS: Array[Vector2] = [Vector2(-13, 9), Vector2(-11, -10), Vector2(13, 9), Vector2(11, -10)]
+
+var prompts: Array[String] = ["", "", "", ""] # button per spot, as text for `make_prompt`
+var make_prompt: Callable                     # (text, size) -> Control: the arena's button icons
+var _face: Control
+var _labels: Array[Label] = []
+var _holders: Array[Control] = []
+var _head_label: Label
+var _sev: Array = [0, 0, 0, 0]
+var _peak: Array = [0, 0, 0, 0]
+var _taped: Array = [0, 0, 0, 0]
+var _target: int = -1
+var _shown_key: String = ""
+
+
+func _init() -> void:
+	visible = false
+	add_theme_constant_override("separation", 10)
+	_face = Control.new()
+	_face.custom_minimum_size = FACE_SIZE
+	_face.draw.connect(_draw_face)
+	add_child(_face)
+	var col: VBoxContainer = VBoxContainer.new()
+	col.add_theme_constant_override("separation", 1)
+	add_child(col)
+	_head_label = _label(12, Color(0.8, 0.8, 0.85))
+	col.add_child(_head_label)
+	var grid: GridContainer = GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 1)
+	col.add_child(grid)
+	_labels.resize(Cuts.COUNT)
+	_holders.resize(Cuts.COUNT)
+	for s: int in GRID_ORDER:
+		var row: HBoxContainer = HBoxContainer.new()
+		row.custom_minimum_size = Vector2(108, 19)
+		row.add_theme_constant_override("separation", 4)
+		_holders[s] = HBoxContainer.new()
+		row.add_child(_holders[s])
+		_labels[s] = _label(13, Color.WHITE)
+		row.add_child(_labels[s])
+		grid.add_child(row)
+
+
+static func _label(size_px: int, col: Color) -> Label:
+	var l: Label = Label.new()
+	l.add_theme_font_size_override("font_size", size_px)
+	l.add_theme_color_override("font_color", col)
+	return l
+
+
+## `pick` = a human plays him, so show the buttons that choose the cut.
+func update(f: Object, in_break: bool, pick: bool) -> void:
+	var any: bool = false
+	for s: int in Cuts.COUNT:
+		any = any or int(f.cut_peak[s]) > 0
+	visible = any
+	if not any:
+		return
+	_target = Cuts.target(f) if in_break else -1
+	var key: String = "%s%s%s%d%s%s%s" % [f.cut_sev, f.cut_peak, f.cut_taped, _target, in_break, pick, prompts]
+	if key == _shown_key:
+		return
+	_shown_key = key
+	_sev = f.cut_sev.duplicate()
+	_peak = f.cut_peak.duplicate()
+	_taped = f.cut_taped.duplicate()
+	var loss: int = Cuts.regen_loss_pm(f) / 10
+	if _target >= 0:
+		_head_label.text = "CORNER: closing the %s" % Cuts.NAMES[_target]
+	elif in_break:
+		_head_label.text = "CORNER: all he can do"
+	elif loss > 0:
+		_head_label.text = "BLEEDING: head recovers %d%% slower" % loss
+	else:
+		_head_label.text = "CUTS: closed"
+	for s: int in Cuts.COUNT:
+		_labels[s].text = "%s %s" % [SHORT[s], _word(s)]
+		_labels[s].add_theme_color_override("font_color", Color(1, 0.9, 0.4) if s == _target else _color(s))
+		var want: String = prompts[s] if in_break and pick and Cuts.treatable(f, s) else ""
+		if String(_holders[s].get_meta("shown", "")) != want:
+			_holders[s].set_meta("shown", want)
+			for c: Node in _holders[s].get_children():
+				c.queue_free()
+			if want != "" and make_prompt.is_valid():
+				_holders[s].add_child(make_prompt.call(want, 12))
+	_face.queue_redraw()
+
+
+func _word(s: int) -> String:
+	if int(_peak[s]) == 0:
+		return "ok"
+	if int(_sev[s]) == 0:
+		return "closed"
+	return "%d%%" % maxi(1, int(_sev[s]) / 10)
+
+
+func _color(s: int) -> Color:
+	if int(_peak[s]) == 0:
+		return Color(0.6, 0.62, 0.68)
+	if int(_sev[s]) == 0:
+		return Color(0.65, 0.9, 0.65)
+	return Color(1.0, 0.62, 0.5).lerp(Color(1.0, 0.22, 0.2), float(_sev[s]) / 1000.0)
+
+
+func _draw_face() -> void:
+	var c: Vector2 = FACE_SIZE * 0.5
+	_face.draw_set_transform(c, 0.0, Vector2(0.76, 1.0))
+	_face.draw_circle(Vector2.ZERO, 30.0, Color(0.1, 0.1, 0.14, 0.85))
+	_face.draw_circle(Vector2.ZERO, 28.0, Color(0.72, 0.58, 0.48))
+	_face.draw_set_transform(c)
+	for x: float in [-9.0, 9.0]:
+		_face.draw_line(Vector2(x - 4, -4), Vector2(x + 4, -4), Color(0.25, 0.2, 0.2), 2.0)
+	_face.draw_line(Vector2(-6, 18), Vector2(6, 18), Color(0.4, 0.25, 0.22), 2.0)
+	for s: int in Cuts.COUNT:
+		if int(_peak[s]) == 0:
+			continue
+		var p: Vector2 = FACE_POS[s]
+		var half: float = lerpf(3.0, 7.5, float(_peak[s]) / 1000.0)
+		var open: float = float(_sev[s]) / 1000.0
+		if open > 0.0: # how far down it runs = how badly it bleeds
+			_face.draw_line(p, p + Vector2(0, 4.0 + 16.0 * open), Color(0.7, 0.05, 0.07), 1.5 + 2.0 * open)
+		_face.draw_line(p - Vector2(half, 0), p + Vector2(half, 0), Color(0.45, 0.02, 0.04), 1.5 + 2.5 * open)
+		if int(_taped[s]) == 1:
+			for k: float in [-0.5, 0.5]:
+				_face.draw_line(p + Vector2(half * k, -4), p + Vector2(half * k, 4), Color(0.95, 0.93, 0.88), 2.0)
+		if s == _target:
+			_face.draw_arc(p, half + 4.0, 0.0, TAU, 20, Color(1, 0.9, 0.4), 1.5, true)

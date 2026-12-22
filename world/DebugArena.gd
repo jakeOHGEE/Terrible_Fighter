@@ -22,6 +22,8 @@ const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
 const Blood := preload("res://world/Blood.gd")
+const CutMap := preload("res://world/CutMap.gd")
+const Cuts := preload("res://sim/Cuts.gd")
 const DebugOverlay := preload("res://world/DebugOverlay.gd")
 const MainMenu := preload("res://world/MainMenu.gd")
 ## Blood and cuts (priority 12). False = none.
@@ -369,6 +371,7 @@ func _restart() -> void:
 		_summary.queue_free()
 		_summary = null
 	if _blood != null:
+		_blood.state = sim.state
 		_blood.reset()
 	if _debug != null:
 		_debug.reset()
@@ -476,6 +479,9 @@ func _process(delta: float) -> void:
 		_rigs[i].reduced_motion = reduced_motion
 		_rigs[i].update_visual(sim.fighter(i), _render_pos[i], _render_pos[1 - i], alpha, delta,
 			_flash[i] > 0, frozen and i == _last_defender)
+	if _blood != null:
+		_blood.state = sim.state
+		_blood.paused = paused
 	_update_camera(delta)
 	_update_fence_focus()
 	_update_hud()
@@ -681,6 +687,10 @@ func _on_event(e: Dictionary) -> void:
 				_message("%d-HIT COMBO" % int(e["chain_hits"]), P_COLORS[int(e["attacker"])].lightened(0.4))
 			elif bool(e.get("surge", false)):
 				_message("MOMENTUM TEEP", Color(0.9, 0.9, 0.9), 30)
+		"cut":
+			_message("P%d %s  -  %s" % [int(e["fighter"]) + 1, "CUT REOPENED" if bool(e["reopened"]) \
+				else ("CUT" if bool(e["opened"]) else "CUT GETS WORSE"),
+				String(Cuts.NAMES[int(e["spot"])]).to_upper()], Color(1, 0.25, 0.25), 60)
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -1189,6 +1199,10 @@ func _build_hud() -> void:
 			holder.add_child(bar)
 			box.add_child(row)
 			bars[key] = bar
+		var cut_map: CutMap = CutMap.new()
+		cut_map.make_prompt = _prompt
+		box.add_child(cut_map)
+		bars["cuts"] = cut_map
 		var status: Label = _label("", 14, Color(0.8, 0.8, 0.85))
 		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		status.custom_minimum_size = Vector2(300, 0)
@@ -1337,6 +1351,10 @@ const CONTROLS: Array = [
 		["Y, A", "I, K", "Cross into lead kick: flows"],
 		["Kick first", "Kick first", "Slower: the leg must land"],
 		["Y, Y", "I, I", "Same rear hand: slow"],
+	]],
+	["CORNER  (between rounds)", [
+		["X / Y", "J / I", "Close the left / right eyebrow cut"],
+		["A / B", "K / L", "Close the left / right cheek cut"],
 	]],
 	["SYSTEM", [
 		["Start", "P", "Pause"],
@@ -1632,7 +1650,7 @@ func _fill_controls() -> void:
 	for c: Node in _controls_body.get_children():
 		c.queue_free()
 	# Sections laid out two per row so the panel stays short.
-	var pairs: Array = [[0, 1], [2, 3]] if _controls_page == 0 else [[4, 5], [6]]
+	var pairs: Array = [[0, 1], [2, 3]] if _controls_page == 0 else [[4, 5], [6, 7]]
 	for pair: Array in pairs:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 18)
@@ -1681,6 +1699,10 @@ func _update_hud() -> void:
 		# The dim part shows the tank you still have; the empty end is what's gone for good.
 		(bars["StaminaCap"] as ProgressBar).value = f.max_stamina * 1000 / Cfg.MAX_STAMINA
 		(bars["Guard"] as ProgressBar).value = f.guard
+		var cut_map: CutMap = bars["cuts"]
+		# In the corner: hands pick the eyebrows, kicks the cheeks (Cuts.focus_from).
+		cut_map.prompts.assign(["K", "J", "L", "I"] if _scheme == SCHEME_KEYS else ["A", "X", "B", "Y"])
+		cut_map.update(f, sim.state.break_frames_left > 0, not p1_cpu if i == 0 else _p2_pad >= 0)
 		var s: String = _state_text(f)
 		s += "   max stamina %d%%   KDs %d/%d this round (%d total)" % [
 			f.max_stamina * 100 / Cfg.MAX_STAMINA, f.round_knockdowns, Cfg.TKO_KNOCKDOWNS_PER_ROUND,

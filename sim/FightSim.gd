@@ -17,6 +17,7 @@ const FightState := preload("res://sim/FightState.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
+const Cuts := preload("res://sim/Cuts.gd")
 
 var state: FightState = FightState.new()
 
@@ -858,6 +859,11 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		"counter_kind": String(r.get("counter_kind", "")),
 		"punish": bool(r.get("punish", false)), "evade": int(r.get("evade", 0)),
 		"momentum": int(r.get("momentum", 0)), "range_pm": int(r.get("range_pm", 1000))})
+	if zone == MoveDB.ZONE_HEAD:
+		# Clean shots to the face bruise the spot they land on and now and then split it open.
+		var cut: Dictionary = Cuts.on_head_hit(state, d_idx, move_id, dmg)
+		if not cut.is_empty():
+			events.append(cut)
 
 	# Balance: flinch, stagger, or knocked off his feet (even with health left).
 	var balance_drop: bool = _balance_check(a_idx, d_idx, dmg, events, bool(r.get("one_leg", false)))
@@ -1373,7 +1379,11 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 	if f.head_regen_delay > 0:
 		f.head_regen_delay -= 1
 	elif regen_tick:
-		f.hp_head = mini(f.cap_head, f.hp_head + Cfg.HEAD_REGEN_PER_STEP)
+		# Bleeding slows it: the lost share is taken off as whole points spread over the ticks.
+		var tick: int = state.frame / Cfg.HP_REGEN_EVERY_FRAMES
+		var loss: int = Cfg.HEAD_REGEN_PER_STEP * Cuts.regen_loss_pm(f)
+		f.hp_head = mini(f.cap_head, f.hp_head + Cfg.HEAD_REGEN_PER_STEP
+			- ((tick + 1) * loss / 1000 - tick * loss / 1000))
 	if f.regen_delay > 0:
 		f.regen_delay -= 1
 	elif regen_tick:
@@ -1600,6 +1610,9 @@ func _phase_corner_reset(inputs: Array[int], events: Array[Dictionary]) -> void:
 func _phase_break(inputs: Array[int], events: Array[Dictionary]) -> void:
 	for i: int in 2:
 		var f: FighterState = fighter(i)
+		var picked: Dictionary = Cuts.treat(f, i, inputs[i] & ~f.prev_buttons)
+		if not picked.is_empty():
+			events.append(picked)
 		f.prev_buttons = inputs[i]
 		if state.frame % Cfg.HP_REGEN_EVERY_FRAMES == 0:
 			f.hp_head = mini(f.cap_head, f.hp_head + 1)
@@ -1613,4 +1626,5 @@ func _phase_break(inputs: Array[int], events: Array[Dictionary]) -> void:
 	state.place_fighters()
 	for i: int in 2:
 		fighter(i).round_knockdowns = 0
+		fighter(i).cut_focus = -1
 	events.append({"type": "round_start", "round": state.round})
