@@ -9,7 +9,7 @@
 ## (hooks and knees step in, so their reach at contact is range_mm + lunge_mm).
 ## punishes: head-movement types this strike "catches". Rock-paper-scissors:
 ##   slip left  -> eaten by the left (lead) hook      slip right -> eaten by the right (rear) hook
-##   duck       -> eaten by uppercuts and the knee
+##   duck       -> eaten by uppercuts and the knees
 ## Any other head strike is evaded by an active slip/duck. Punishes do PUNISH multiplier damage.
 ## limb: which hand or leg throws it. Combo flow between two strikes comes from the limbs
 ## (see flow() below), so a new strike only needs its limb to chain properly.
@@ -33,17 +33,23 @@ const LEAD_LEG_KICK: int = 13
 const LEAD_BODY_KICK: int = 14
 const LEAD_HEAD_KICK: int = 15
 const REAR_TEEP: int = 16
-const COUNT: int = 17
+const LEAD_KNEE: int = 17
+const COUNT: int = 18
 
 ## Short shots made for close range: stronger inside.
 static func is_inside_strike(id: int) -> bool:
 	return id == LEAD_HOOK or id == REAR_HOOK or id == LEAD_UPPERCUT or id == REAR_UPPERCUT \
-		or id == REAR_KNEE
+		or is_knee(id)
 
 
-## Hand strikes (not kicks or the knee).
+## The knees: rear (right) and lead (left).
+static func is_knee(id: int) -> bool:
+	return id == REAR_KNEE or id == LEAD_KNEE
+
+
+## Hand strikes (not kicks or the knees).
 static func is_punch(id: int) -> bool:
-	return not bool(MOVES[id]["kick"]) and id != REAR_KNEE
+	return not bool(MOVES[id]["kick"]) and not is_knee(id)
 
 
 ## Leg kicks (can be checked).
@@ -126,9 +132,9 @@ const MOVES: Array[Dictionary] = [
 	},
 	{ # REAR_KNEE
 		"limb": LIMB_REAR_LEG, "name": "Rear Knee", "windup": 14, "active": 4, "recovery": 20,
-		"damage": 110, "stamina_cost": 740, "range_mm": 700, "zone": ZONE_BODY,
+		"damage": 110, "stamina_cost": 740, "range_mm": 790, "zone": ZONE_BODY,
 		"guard_damage": 180, "hit_stun": 28, "block_stun": 14, "push_mm": 60,
-		"lunge_mm": 260, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [EVADE_DUCK],
+		"lunge_mm": 170, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [EVADE_DUCK],
 	},
 	{ # REAR_HOOK
 		"limb": LIMB_REAR_HAND, "name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
@@ -189,6 +195,13 @@ const MOVES: Array[Dictionary] = [
 		"damage": 70, "stamina_cost": 720, "range_mm": 1150, "zone": ZONE_BODY,
 		"guard_damage": 140, "hit_stun": 24, "block_stun": 13, "push_mm": 550,
 		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": true, "punishes": [],
+	},
+	{ # LEAD_KNEE - the front knee, off a quick step-up of the back foot: sooner and cheaper than the
+		# rear knee, but lighter (the same trade as the lead-leg kicks), with a shorter step in.
+		"limb": LIMB_LEAD_LEG, "name": "Lead Knee", "windup": 12, "active": 4, "recovery": 18,
+		"damage": 85, "stamina_cost": 600, "range_mm": 780, "zone": ZONE_BODY,
+		"guard_damage": 145, "hit_stun": 26, "block_stun": 12, "push_mm": 50,
+		"lunge_mm": 180, "stamina_drain": 540, "max_stamina_drain": 140, "kick": true, "punishes": [EVADE_DUCK],
 	},
 ]
 

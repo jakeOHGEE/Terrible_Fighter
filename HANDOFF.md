@@ -20,7 +20,7 @@ depth first; features second. The controls "feel really good right now" - don't 
    Every field in `FighterState` / `FightState` must be in `copy_from()` and `to_ints()` (checksum).
    - `FightSim.gd` - the fight: controls, movement, strikes, hit checks, damage, knockdowns, rounds.
    - `FightConfig.gd` - every tuning number, commented.
-   - `MoveDB.gd` - the 17 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
+   - `MoveDB.gd` - the 18 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
    - `FightInput.gd` - button bit layout and how buttons map to strikes.
    - `DummyAI.gd` - the CPU (5 levels in `LEVELS`; every number must only get better with level).
    - `Scoring.gd` - stats and judges.
@@ -45,7 +45,7 @@ depth first; features second. The controls "feel really good right now" - don't 
 ## Controls (pad / keyboard)
 Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
-RB / Shift = close (uppercut, knee). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
+RB / Shift = close (uppercut, right knee). Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Slips: right stick / arrows. Start / P pause, Share-View / R restart,
 D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
@@ -91,34 +91,34 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   always on the canvas, first step comes at once, hips stand turned (never square) and square up into strikes,
   heel push-off, support knee bends on kicks. Sim speeds / balance untouched. Not yet seen by the owner. See
   AGENT_NOTES "Weight-transfer pass".
-<<<<<<< HEAD
 - Strike animation rework (done, uncommitted on `main`, rig only, from the owner's two fight videos): every punch and kick
   is driven from the feet and hips, hooks turn the right way, combos carry on from the last strike's turn, moving strikes
   lean with the travel. Fight results untouched. Not yet seen by the owner. See AGENT_NOTES "Strike animation rework".
-=======
 - Contributor's reaction rework, phase 5 (done, merged): the CPU manages its stamina -
   saves energy under ~30% until ~60%, never throws what it can't pay for, presses a tired player. Contender and up are
   harder to outlast. See AGENT_NOTES.
 - Contributor's reaction rework, phase 6, the last one (done, branch `feature/tuning-pass`, not merged): debug overlay
   on O, fix for fighters frozen after the fight ends, `TEST_CHECKLIST.md`, and two balance changes
   (sweep meter fills at 700, body-shot knee after ~6 body punches). Not yet played by a person. See AGENT_NOTES.
->>>>>>> 0f11a0d0269a017e2f3ad7ad9245801caeff29c0
+- Boxing glove rework (done, uncommitted on `main`, rig only, owner's brief): new modelled glove, wrist and fist angle set per punch, gloves
+  stop on what they touch instead of sinking in, padding squashes on impact. See AGENT_NOTES "Boxing gloves".
+- Knee strikes (done, uncommitted on `main`, owner's brief and video): right knee re-animated, new left knee, hold RT + A / B. New strike
+  `LEAD_KNEE` in the sim, so seeded fights differ from before. Not yet felt on a real pad by the owner. See AGENT_NOTES "Knee strikes".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (163 sim tests) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (180 sim tests) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
-<<<<<<< HEAD
-Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.gd` (`--fixed-fps 60`, 149 checks) and `check_kick_knee.gd` (`--fixed-fps 60`, 4 checks).
-=======
-Also `check_main_menu.gd` (40 checks), `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), all `--fixed-fps 60`.
->>>>>>> 0f11a0d0269a017e2f3ad7ad9245801caeff29c0
+Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.gd` (`--fixed-fps 60`, 151 checks) and `check_kick_knee.gd` (`--fixed-fps 60`, 4 checks).
+Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-fps 60`.
+Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
+guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 

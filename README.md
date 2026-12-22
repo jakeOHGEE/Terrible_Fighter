@@ -20,7 +20,8 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 | Lead (left) leg / body / head kick | A / LT + A / LB + A | K / E + K / Q + K |
 | Rear (right) leg / body / head kick | B / LT + B / LB + B | L / E + L / Q + L |
 | Teep (push kick) | LB + RB + A | Q + Shift + K |
-| Knee | RB + A / B | Shift + K / L |
+| Left / right knee | RT (hold) + A / B | Space (hold) + K / L |
+| Right knee (other way) | RB + A / B | Shift + K / L |
 | High guard (head) | RT (hold) | Space (hold) |
 | Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
 | Slip left / right (hold to stay slipped) | Right stick flick left / right | Arrow left / right |

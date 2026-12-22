@@ -53,3 +53,19 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Between rounds the towel cleans him from the top down and strips go on the cut being closed. The buttons by
       the face map switch to another cut. A deep cut still bleeds next round.
 - [ ] Next round, hit a closed cut hard: sometimes "CUT REOPENED" and the strips are gone.
+
+## 9. Gloves
+- [ ] Throw every punch at an idle dummy: the front of the glove (the knuckles) arrives first and the wrist is straight.
+- [ ] The glove stops on his face or body, squashes a little and comes back. It doesn't sink in or stop short.
+- [ ] Put him on block (**Tab**) and punch the guard: glove meets glove, neither goes through the other.
+- [ ] Hold high guard, low guard, and walk around: your own gloves never cut into your face or chest.
+- [ ] Knock someone down: the gloves stay on his hands and lie on the canvas.
+
+## 10. Knees
+- [ ] Hold RT, press A: left knee. Hold RT, press B: right knee. (Space + K / L on the keyboard.)
+- [ ] Let go of RT: A and B are leg kicks again. RT + LT + A / B is still a body kick.
+- [ ] Kick first, then press RT early: the kick is still a feint.
+- [ ] The knee lands under his ribs, he folds over it, and your leg comes back down into your stance.
+- [ ] Knee him while he ducks: big damage. Knee him in low guard (dummy on block doesn't do this; use CPU): blocked.
+- [ ] Cross into left knee, jab into right knee: no snap between the two.
+- [ ] CPU vs CPU (**V**): both fighters throw both knees now and then, up close.

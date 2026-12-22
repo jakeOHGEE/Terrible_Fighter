@@ -32,7 +32,7 @@ func measure(rig, tag: String) -> void:
 		if rig.ik_debug.has(side + "_arm"):
 			var A: Array = rig.ik_debug[side + "_arm"]
 			var s: Vector3 = A[0]; var e: Vector3 = A[1]; var w: Vector3 = A[2]
-			var line2: Vector3 = (w - s).normalized()
+			var line2: Vector3 = ((A[3] as Vector3) - s).normalized() # shoulder to wrist: the hand can bend off it
 			var b2: Vector3 = (e - s) - line2 * (e - s).dot(line2)
 			var outward: Vector3 = Vector3(-1, 0, 0) if side == "lead" else Vector3(1, 0, 0)
 			var allowed: Vector3 = (outward + Vector3(0, -0.6, 0) + Vector3(0, 0, 0.4)).normalized()

@@ -100,7 +100,8 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 
 	# The guard button calls off the queued strikes; early in a wind-up it pulls the strike
 	# itself back (a feint), which keeps its full stamina cost and takes a moment to recover.
-	if (pressed & FightInput.BLOCK) != 0 and (f.move_id != MoveDB.NONE or f.buffered_move != MoveDB.NONE):
+	# (Not when guard and kick go down together: that press is a knee.)
+	if (pressed & FightInput.BLOCK) != 0 and not FightInput.is_guard_knee(pressed, buttons) and (f.move_id != MoveDB.NONE or f.buffered_move != MoveDB.NONE):
 		f.buffered_move = MoveDB.NONE
 		f.buffered_move2 = MoveDB.NONE
 		f.buffer_frames = 0

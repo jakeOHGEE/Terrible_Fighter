@@ -529,6 +529,70 @@ static func test_lead_kick_controls() -> String:
 	return ""
 
 
+static func test_knees_from_the_guard() -> String:
+	var rt: int = FightInput.BLOCK
+	var cases: Array = [
+		[rt, FightInput.KICK_LEAD, MoveDB.LEAD_KNEE, "RT held + A"], [rt, FightInput.KICK_REAR, MoveDB.REAR_KNEE, "RT held + B"],
+		[0, FightInput.LEAD_KNEE_CHORD, MoveDB.LEAD_KNEE, "RT + A together"], [0, FightInput.REAR_KNEE_CHORD, MoveDB.REAR_KNEE, "RT + B together"],
+		[rt | FightInput.MOD_BODY, FightInput.KICK_LEAD, MoveDB.LEAD_BODY_KICK, "low guard + A"],
+		[rt | FightInput.MOD_BODY, FightInput.KICK_REAR, MoveDB.BODY_KICK, "low guard + B"],
+		[0, FightInput.KICK_LEAD, MoveDB.LEAD_LEG_KICK, "A alone"], [0, FightInput.KICK_REAR, MoveDB.REAR_LEG_KICK, "B alone"],
+	]
+	for c: Array in cases:
+		var sim: FightSim = make_sim(1000)
+		for k: int in 12:
+			sim.step(int(c[0]), 0)
+		sim.step(int(c[0]) | int(c[1]), 0)
+		if sim.fighter(0).move_id != int(c[2]):
+			return "%s should throw %s, got %d" % [c[3], MoveDB.get_move(int(c[2]))["name"], sim.fighter(0).move_id]
+	# The guard pressed after a kick has started is still a feint.
+	var sim2: FightSim = make_sim(1000)
+	run(sim2, 5, {1: FightInput.KICK_REAR, 5: FightInput.BLOCK}, {})
+	if sim2.fighter(0).move_id != MoveDB.NONE or sim2.fighter(0).feint_lock == 0:
+		return "RT after B should still feint the kick"
+	return ""
+
+
+static func test_both_knees_land_to_the_body() -> String:
+	for chord: int in [FightInput.LEAD_KNEE_CHORD, FightInput.REAR_KNEE_CHORD]:
+		var id: int = FightInput.strike_from(chord, chord)
+		var m: Dictionary = MoveDB.get_move(id)
+		var reach: int = int(m["range_mm"]) + int(m["lunge_mm"])
+		for dist: int in [650, 800, reach - 20, reach + 60]:
+			var sim: FightSim = make_sim(dist)
+			var hp: int = sim.fighter(1).hp_body
+			var gas: int = sim.fighter(1).stamina
+			var ev: Array[Dictionary] = run(sim, 30, {1: chord}, {})
+			var hit: Dictionary = find(ev, "hit")
+			if dist > reach:
+				if not hit.is_empty():
+					return "%s should fall short at %d mm" % [m["name"], dist]
+				continue
+			if hit.is_empty() or int(hit["zone"]) != MoveDB.ZONE_BODY or sim.fighter(1).hp_body >= hp:
+				return "%s should land to the body at %d mm" % [m["name"], dist]
+			if sim.fighter(1).stamina >= gas:
+				return "%s should take his wind" % m["name"]
+		# The low guard stops it, the high guard doesn't.
+		for g: Array in [[FightInput.BLOCK, "hit"], [FightInput.BLOCK | FightInput.MOD_BODY, "blocked"]]:
+			var sim3: FightSim = make_sim(800)
+			var ev3: Array[Dictionary] = []
+			for k: int in 30:
+				ev3.append_array(sim3.step(chord if k == 5 else 0, int(g[0])))
+			if find(ev3, g[1]).is_empty():
+				return "%s into guard %d should be %s" % [m["name"], g[0], g[1]]
+		if not MoveDB.punishes(id, MoveDB.EVADE_DUCK) or not MoveDB.is_knee(id) or MoveDB.is_punch(id) or MoveDB.is_catchable(id):
+			return "%s: ducks run into it, and it is no punch and can't be caught" % m["name"]
+	# The lead knee is the quick one, the rear knee the heavy one.
+	var l: Dictionary = MoveDB.get_move(MoveDB.LEAD_KNEE)
+	var r: Dictionary = MoveDB.get_move(MoveDB.REAR_KNEE)
+	for key: String in ["windup", "recovery", "damage", "stamina_cost", "guard_damage"]:
+		if int(l[key]) >= int(r[key]):
+			return "lead knee should have less %s than the rear knee" % key
+	if MoveDB.flow(MoveDB.CROSS, MoveDB.LEAD_KNEE) != MoveDB.FLOW_NATURAL or MoveDB.flow(MoveDB.JAB, MoveDB.REAR_KNEE) != MoveDB.FLOW_NATURAL:
+		return "a hand into the opposite knee should flow"
+	return ""
+
+
 static func test_lead_kicks_land() -> String:
 	var zones: Dictionary = {FightInput.KICK_LEAD: "hp_legs", FightInput.KICK_LEAD | FightInput.MOD_BODY: "hp_body",
 		FightInput.KICK_LEAD | FightInput.MOD_HOOK: "hp_head"}

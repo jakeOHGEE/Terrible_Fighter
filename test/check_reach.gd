@@ -1,4 +1,4 @@
-## Strikes only count on contact: throws all 16 strikes from 0.60 m to 1.60 m and checks that
+## Strikes only count on contact: throws every strike from 0.60 m to 1.60 m and checks that
 ## whenever the sim counts a hit, the striking part is actually touching the target on screen
 ## (glove for punches, shin or instep for round kicks, sole for the teep, knee for the knee).
 ## Also prints each strike's furthest touching distance, for tuning ranges.
@@ -15,6 +15,7 @@ const STRIKES: Array = [
 	["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["rear upper", FI.REAR | FI.MOD_CLOSE, "glove"],
 	["body jab", FI.LEAD | FI.MOD_BODY, "glove"], ["body cross", FI.REAR | FI.MOD_BODY, "glove"],
 	["teep", FI.TEEP_CHORD, "sole"], ["rear teep", FI.REAR_TEEP_CHORD, "sole"], ["knee", FI.KICK_REAR | FI.MOD_CLOSE, "knee"],
+	["lead knee", FI.LEAD_KNEE_CHORD, "knee"],
 	["leg kick", FI.KICK_REAR, "shin"], ["body kick", FI.KICK_REAR | FI.MOD_BODY, "shin"],
 	["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"], ["lead leg kick", FI.KICK_LEAD, "shin"],
 	["lead body kick", FI.KICK_LEAD | FI.MOD_BODY, "shin"], ["lead head kick", FI.KICK_LEAD | FI.MOD_HOOK, "shin"],

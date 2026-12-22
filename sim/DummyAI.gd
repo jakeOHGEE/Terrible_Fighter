@@ -80,7 +80,8 @@ const LLK: int = FightInput.KICK_LEAD
 const LBK: int = FightInput.KICK_LEAD | FightInput.MOD_BODY
 const LHK: int = FightInput.KICK_LEAD | FightInput.MOD_HOOK
 const LEGK: int = FightInput.KICK_REAR
-const KNEE: int = FightInput.KICK_REAR | FightInput.MOD_CLOSE
+const KNEE: int = FightInput.REAR_KNEE_CHORD
+const LKNEE: int = FightInput.LEAD_KNEE_CHORD
 const HK: int = FightInput.KICK_REAR | FightInput.MOD_HOOK
 const BK: int = FightInput.KICK_REAR | FightInput.MOD_BODY
 
@@ -104,7 +105,10 @@ const COMBOS: Array = [
 	[[J, RU, LH], 4],
 	[[RH], 4],
 	[[BC, LH], 4],
-	[[KNEE], 3],
+	[[KNEE], 4],
+	[[LKNEE], 4],
+	[[LH, KNEE], 3],
+	[[C, LKNEE], 3],
 	[[LH, RH], 3],
 	[[RU, LH, C], 3],
 	[[BK], 4],
@@ -240,12 +244,14 @@ func think(st: Object, me: int, mode: int) -> int:
 	# by accident while throwing, only when the CPU means to feint.
 	var f: Object = st.fighters[me]
 	if (f.move_id != MoveDB.NONE and f.move_hit_done == 0 and not _feinting_now
-			and (_prev_out & FightInput.BLOCK) == 0):
+			and (_prev_out & FightInput.BLOCK) == 0 and not FightInput.is_guard_knee(out, out)):
 		out &= ~FightInput.BLOCK
 	# Strikes and evades trigger on press: release for a frame between repeated presses.
 	var edge_bits: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD
 		| FightInput.KICK_REAR | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK)
 	if out & _prev_out & edge_bits:
+		if FightInput.is_guard_knee(out, out):
+			out &= ~FightInput.BLOCK # the guard was only there for the knee
 		out &= ~edge_bits
 	_prev_out = out
 	return out
@@ -295,7 +301,8 @@ func _hooks() -> int:
 
 
 func _uppers() -> int:
-	return _strikes[MoveDB.LEAD_UPPERCUT] + _strikes[MoveDB.REAR_UPPERCUT] + _strikes[MoveDB.REAR_KNEE]
+	return _strikes[MoveDB.LEAD_UPPERCUT] + _strikes[MoveDB.REAR_UPPERCUT] + _strikes[MoveDB.REAR_KNEE] \
+		+ _strikes[MoveDB.LEAD_KNEE]
 
 
 func _kicks() -> int:
@@ -407,7 +414,7 @@ func _spar(st: Object, me: int) -> int:
 			if o.evade_type == FightInput.EVADE_SLIP_RIGHT:
 				punisher = RH
 			elif o.evade_type == FightInput.EVADE_DUCK:
-				punisher = [RU, LU, KNEE][_roll(3)] if d < 950 else [RU, LU][_roll(2)]
+				punisher = [RU, LU, KNEE, LKNEE][_roll(4)] if d < 950 else [RU, LU][_roll(2)]
 			if _roll(100) < 30:
 				punisher = [BJ, BC][_roll(2)] # body shots catch any head movement (safer read)
 			_start_plan([punisher], 40)
@@ -693,7 +700,7 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear
 		_scheduled.append([frame + at2, FightInput.BLOCK | FightInput.MOD_BODY, windup + int(m["active"]) + 2 - at2])
 		return
 	# A kick seen early enough: step back out of its reach.
-	if bool(m["kick"]) and move_id != MoveDB.REAR_KNEE and delay + KICK_STEP_OUT_LEAD < windup \
+	if bool(m["kick"]) and not MoveDB.is_knee(move_id) and delay + KICK_STEP_OUT_LEAD < windup \
 			and _roll(100) < KICK_STEP_OUT_CHANCE * _lv("defense") / 1000:
 		_plan.clear()
 		_scheduled.append([frame + delay, FightInput.MOVE_BACK, windup + int(m["active"]) - delay])
@@ -778,6 +785,8 @@ func _pick_combo(f: Object, o: Object, d: int) -> void:
 		if _can_afford(f, int((c[0] as Array)[0])) \
 				and (not cheap or _combo_cost(c[0]) <= CONSERVE_COMBO_COST):
 			w = _weight(c, d)
+			if cheap and (int((c[0] as Array)[0]) == KNEE or int((c[0] as Array)[0]) == LKNEE):
+				w /= 5 # one strike, but a dear one: hardly ever while saving energy
 		weights.append(w)
 		total += w
 	if total == 0:
@@ -810,7 +819,8 @@ func _weight(c: Array, d: int) -> int:
 	var buttons: Array = c[0]
 	var has_lh: bool = buttons.has(LH)
 	var has_rh: bool = buttons.has(RH)
-	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE)
+	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE) \
+		or buttons.has(LKNEE)
 	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK) \
 		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK) or buttons.has(RTEEP)
 	# Set traps for their favourite head movement.

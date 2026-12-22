@@ -29,7 +29,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | Path | What |
 |---|---|
 | `sim/FightConfig.gd` | All tuning constants |
-| `sim/MoveDB.gd` | Frame data for the 11 strikes, cancel routes, punish table |
+| `sim/MoveDB.gd` | Frame data for the 18 strikes, cancel routes, punish table |
 | `sim/FightInput.gd` | Input bit layout, button → move mapping |
 | `sim/FighterState.gd`, `sim/FightState.gd` | Plain int state, copy/restore, checksum |
 | `sim/FightSim.gd` | `step(p1_input, p2_input) -> events` |
@@ -73,7 +73,8 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | B / LT + B / LB + B | Rear leg / body / head kick |
 | LB + RB + A | Teep (`FightInput.TEEP_CHORD`) |
 | LB + RB + B | Rear teep (`FightInput.REAR_TEEP_CHORD`); any teep thrown walking forward = momentum teep |
-| RB + A or B | Rear knee |
+| RT (hold) + A / B | Lead (left) knee / rear (right) knee |
+| RB + A or B | Rear knee (same one) |
 | RT (hold) | High guard (head) |
 | RT + LT (hold) | Low guard (body and legs) |
 | Right stick flick L/R / down | Slip left/right / Duck |
@@ -82,7 +83,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 
 Controller ownership: P1 is the first pad to press a button (plus any pad pressed in the same tick, i.e. Windows/Steam duplicates). P2 stays the AI until a different pad presses Start. Extra or virtual devices can no longer switch the AI off (that was the "AI doesn't fight in the exe" bug: P2 used to go to any pad in slot 1).
 
-Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, Q+Shift+K teep, Q+Shift+L rear teep, Shift+K/L knee, Space high guard, Space+E low guard, arrows slip/duck, R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
+Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, Q+Shift+K teep, Q+Shift+L rear teep, Space+K / Space+L left / right knee, Shift+K/L right knee, Space high guard, Space+E low guard, arrows slip/duck, R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
 
 ## Phase 1 mechanics in place
 
@@ -364,6 +365,27 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - `check_ragdoll_weight` changed on purpose: "still moving when the get-up starts" is now allowed for 2 of 6. It is chance: 13 of 90 knockouts on the old rig, 6 of 90 on the new one. Every knockdown must still reach the canvas.
   - Six seeded CPU v CPU fights end identically on the old and new rig. Known limit (old too): a guard dropping on the exact impact frame leaves the glove up to ~20 cm off the head on that frame; it usually closes over the next 1-3 frames (still over 3 cm after three frames: 2 of 106 hits, 7 before).
 
+## Known flaky check
+- `check_camera_controls` "camera moves smoothly" (limit 0.03 m/frame) fails now and then: its CPU fights are not seeded, and a jolt of 0.030-0.032 along the fence happens with the code from before the gloves and knees too (1 run in 3).
+
+## Boxing gloves (uncommitted on `main`, rig only, no version bump)
+- `world/GloveMesh.gd` builds the glove in code (shell, thumb, cuff, strap; no asset files), `world/glove.gdshader` colours it (leather, seams, cuff) and squashes the padding (`_glove_squash`). One mesh per hand is shared. Glove space: +Y out through the knuckles, +Z back of the hand; the origin (middle of the fist) is what the rig aims.
+- One capsule measures everything about a glove (`GloveMesh.RADIUS`, `HALF_LEN`): aim, contact, clipping and the ragdoll's hand. It is presentation only: hits are still decided by `CombatMath` / `MoveDB` in the sim.
+- Wrist: the hand follows the forearm and may bend at most `WRIST_BEND_MAX` (17 deg); punches use up to `WRIST_AIM_MAX` of it to put the knuckles on the target. `StrikePoses.FISTS` says which way the back of the hand faces for each punch (straight: down; hook: outward/up; uppercut: palm to himself); the forearm rolls there late in the punch (`FIST_OMEGA_STRIKE`). `FIST_FLIP` stops it changing its mind about which way round to roll.
+- Contact: a glove stops on the opponent's surface, gives by its squash and follows through; gloves are pushed out of his own head and chest, the other glove and the opponent when nothing is being hit.
+- Test: `test/check_gloves.gd` (`GLOVE_PART`): every punch at many distances, standing / walking / slipping / guards / weight classes, plus drawn CPU fights. Limits: 2 cm short, 3.5 cm deep on contact. Known: single frames in a scramble with up to ~5 cm of glove in glove; a glove can turn ~41 deg in one frame when an arm is folded tight in a hard recoil (`ELBOW_SWING_IDLE` caps how fast that elbow swings round).
+
+## Knee strikes (uncommitted on `main`, no version bump; from the owner's reference video)
+- **Controls:** hold RT + A = left knee, hold RT + B = right knee (Space + K / L). `FightInput.LEAD_KNEE_CHORD` / `REAR_KNEE_CHORD` are BLOCK | KICK_*. The MOD_* checks run first, so LT + RT + A / B is still a body kick, and RB + A / B is still the right knee. Guard and kick in the same tick is a knee; guard pressed after a kick has started is still a feint (`is_guard_knee`).
+- **Sim:** new strike `MoveDB.LEAD_KNEE` (17; the table has 18): the quick, light one (wind-up 12, recovery 18, damage 85). Rear knee damage and timing unchanged; range 700 -> 790 and lunge 260 -> 170, the same total reach, so the body stands further off and has room to drive the hips. No new state fields. A new strike the CPU picks means seeded CPU fights are not the ones from before.
+- **CPU:** four knee entries in the combos, and either knee as a duck punisher; together about 4% of CPU strikes, see `check_knees` part `usage`. While saving energy knees weigh a fifth (they are single strikes, so the "cheap" rule let them through and tired CPUs threw dearer strikes than fresh ones).
+- **Rig:** key poses in `StrikePoses` (REAR_KNEE, LEAD_KNEE, `KNEES`), then in `FighterRig`:
+  - `_aim_knee` traces the kneecap (`KNEE_RADIUS`) onto the opponent's trunk and moves the HIPS so the thigh gets there; while the knee is still coming up it holds the hips back so it doesn't scrape up his belly. Knees are left out of `_kick_aim`.
+  - `_knee_leg` swings the leg as one arc from wherever it was (a stance, a jab, the other knee) with the shin folded, never tighter than `KNEE_FOLD_MIN`.
+  - `_knee_stand` gives the standing foot its own step and locks it to the canvas; the walking code doesn't touch it until `KNEE_STAND_UNTIL`.
+  - `_knee_shift` lets the hips go at `KNEE_HIPS_RELEASE` if the knee is cut short (it dropped him).
+  - A knee to the body folds him over it, lifts him a little and turns him from the side it came from.
+- **Tests:** `test/check_knees.gd` (`KNEE_PART`), sim `test_knees_from_the_guard`, `test_both_knees_land_to_the_body`, a lead knee row in `check_reach`. Run `flow` at 60 fps (it samples once a tick). Known: a man ducking into the knee is met up to ~7 cm deep for a frame (his chest drops 15 cm a frame); a real pad can't be pressed by a headless test, only its button bits and real keyboard events.
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
@@ -378,7 +400,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - Flinch: forearms snap up after a straight to the head. Stagger lean and save-hand. Cage slam reaction.
 - Ragdoll elbows and knees are one-way hinges (2 to 140 degrees; Godot's hinge limit sign verified by a physics test). Legs keep tone for weak knockdowns so the fall is a slower topple; arms reach for the canvas just before landing (catch-fall).
 - Movement: almost no sideways lean (it read as toppling); the hips ride over the planted foot while the other one steps, with a small bob, and lead slightly in the direction of travel (`_weight_shift`).
-- Knee: lifts, then the hips drive it through with the thigh level and shin hanging back, leaning back a touch with the hands pulling down. Rear kicks use `_roundhouse(height)`: knee chambers out wide, shin sweeps across on a curve to the target height (leg 0.5 m), with a counterbalance arm swing and hip turnover.
+- Knee (old version, replaced; see "Knee strikes"): lifts, then the hips drive it through with the thigh level and shin hanging back, leaning back a touch with the hands pulling down. Rear kicks use `_roundhouse(height)`: knee chambers out wide, shin sweeps across on a curve to the target height (leg 0.5 m), with a counterbalance arm swing and hip turnover.
 - Transitions: the body pose from strikes, head movement and guard posture runs through a fast critically damped spring (omega 34), so combo cancels, interrupted strikes and guard changes blend instead of snapping; a kick that ends or is cut short brings the foot back down on a spring instead of teleporting it. Measured worst single-frame torso jump on a jab-cross-hook cancel: 0.47 rad before, 0.12 rad after; kick foot snap on a kick-to-cross cancel: 0.79 m before, 0.18 m after.
 - Joint limits (animated rig): knees only bend forward or sideways relative to the pelvis (which turns over on kicks), the thigh can't swing more than ~24 degrees behind straight down, elbows can't fold inward-up, and hands stay in an envelope around the shoulder (max 12 cm behind it, 12 cm past the centre line). `test/check_joints.gd` runs every strike at three distances plus a minute of hit reactions and fails if any limit is broken (before the limits: a head kick's recovery bent the knee fully backward, -0.97).
 - Physics get-up: after a knockdown the ragdoll is driven (velocity tracking, strength ramping up) toward key poses chosen from how it landed: face up sits up -> one knee -> stand; face down -> hands and knees -> one knee -> stand. Then it blends back to the animated rig.
