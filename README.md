@@ -63,6 +63,14 @@ can push code to players.
 3. Commit and push `updater/BuildInfo.gd`, then build and share a new exe once. Builds made
    before this step never update.
 
+**One more person who can release**
+1. On their PC: set `TF_KEY_DIR` to a folder outside the repo (`%USERPROFILE%\TerribleFighter-key` is found by
+   itself later) and run `make_keys.gd` as above with `-- extra` at the end. It adds their public key to
+   `EXTRA_PUBLIC_KEYS` in `updater/BuildInfo.gd`; their private key never leaves their PC.
+2. Commit that file, then publish a release **with the full game**. The exe decides which keys it trusts, so
+   players must download the new full game once before that person's updates work for them.
+3. To take access away: delete their key from `EXTRA_PUBLIC_KEYS` and release that.
+
 **Every release, the quick way:** double-click `tools\publish_update.bat` on an up-to-date `main`. It checks
 everything first, runs the fight tests, raises the version, builds and seals the update, then asks you to type
 PUBLISH before it pushes the version and creates the GitHub release. If anything fails before that, it puts the

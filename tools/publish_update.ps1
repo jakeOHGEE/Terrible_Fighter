@@ -74,7 +74,11 @@ try {
     if (Get-Command gh -ErrorAction SilentlyContinue) { $canPush = "$(& gh api "repos/$Repo" --jq .permissions.push)" }
     Show-Result ($canPush -eq "true") "GitHub account can publish releases" "not signed in to GitHub with access to $Repo (run: gh auth login)."
 
-    $keyDir = if ($env:TF_KEY_DIR) { $env:TF_KEY_DIR } else { Join-Path $env:USERPROFILE "OneDrive\Documents\key" }
+    # TF_KEY_DIR, else your own folder outside OneDrive, else make_keys.gd's usual place.
+    $keyDir = @($env:TF_KEY_DIR, (Join-Path $env:USERPROFILE "TerribleFighter-key")) |
+        Where-Object { $_ -and (Test-Path (Join-Path $_ "private.key")) } | Select-Object -First 1
+    if (-not $keyDir) { $keyDir = Join-Path $env:USERPROFILE "OneDrive\Documents\key" }
+    $env:TF_KEY_DIR = $keyDir # make_release.gd reads this
     Show-Result (Test-Path (Join-Path $keyDir "private.key")) "signing key found" "no signing key at $keyDir\private.key. Without one players' games refuse the update. See README."
 
     if ($haveGodot) {
@@ -82,6 +86,9 @@ try {
         $t = Invoke-Godot @("-s", "res://test/run_sim_tests.gd")
         $sum = "$($t.Text | Where-Object { $_ -match 'sim tests passed' } | Select-Object -Last 1)"
         Show-Result ($t.Code -eq 0 -and $sum -ne "") $sum "the fight tests fail: $sum"
+        $t = Invoke-Godot @("-s", "res://test/check_update_keys.gd")
+        $bad = ($t.Text | Where-Object { $_ -match '^\s*FAIL' }) -join "; "
+        Show-Result ($t.Code -eq 0) "update checks passed" "the update checks fail: $bad"
     }
 
     if ($Check) {

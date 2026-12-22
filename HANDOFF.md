@@ -36,7 +36,10 @@ depth first; features second. The controls "feel really good right now" - don't 
    private key (kept outside the repo, never ask for it). See AGENT_NOTES v0.2.24 and README.
    Releases: double-click `tools/release.bat`, upload `build/release/*` to a GitHub release.
    Or `tools/publish_update.bat` (contributor): checks, tests, builds, seals, asks, then publishes; `-Check` changes nothing.
-   `make_keys.gd` breaks `BuildInfo.gd` if a PUBLIC_KEY is already set (it replaces only the first line): don't rerun it.
+   A second person can release with their own key (`EXTRA_PUBLIC_KEYS`, README). Old exes only trust the main key:
+   players need the new full game once.
+   **The main scene must stay `updater/Boot.tscn`**: 0.0.6.2 to 0.0.9 had it on the arena, so full games built from those
+   download updates but never use them. `test/check_update_keys.gd` and the release tool check it.
    The updater reads GitHub's *latest* release - keep the newest release marked Latest.
 
 ## Controls (pad / keyboard)
