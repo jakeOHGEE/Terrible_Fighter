@@ -143,9 +143,10 @@ static func _key(code: Key, down: bool) -> void:
 func _poses() -> void:
 	print("Poses round the circle:")
 	await _setup(2600)
+	var rig: Node3D = scene._rigs[0]
+	rig.get("_idle").still = true # measured against one stance, not one that rocks
 	for k: int in 20:
 		await _tick(0)
-	var rig: Node3D = scene._rigs[0]
 	var home: Dictionary = _look(rig)
 	for depth: int in [50, 100]:
 		var wrong: Array[String] = []
@@ -196,14 +197,16 @@ func _poses() -> void:
 		await _tick(0)
 	var back: Dictionary = _look(rig)
 	_check((back["head"] as Vector3).distance_to(home["head"]) < 0.05, "let go: back in the stance")
+	rig.get("_idle").still = false
 
 
 func _back() -> void:
 	print("Leaning back:")
 	await _setup(2600)
+	var rig: Node3D = scene._rigs[0]
+	rig.get("_idle").still = true # measured against one stance, not one that rocks
 	for k: int in 20:
 		await _tick(0)
-	var rig: Node3D = scene._rigs[0]
 	var home: Dictionary = _look(rig)
 	for k: int in 16:
 		await _tick(_dir(270))
@@ -216,6 +219,7 @@ func _back() -> void:
 	_check(hips.y < -0.03 and knee_now < 172.0, "back knee bent (%.0f deg)" % knee_now)
 	var dy: float = maxf((l["lead"] as Vector3).y - (home["lead"] as Vector3).y, (l["rear"] as Vector3).y - (home["rear"] as Vector3).y)
 	_check(dy < -0.03, "hands lower (%.0f cm)" % (dy * 100.0))
+	rig.get("_idle").still = false
 
 
 func _knee(rig: Node3D, side: String) -> float:

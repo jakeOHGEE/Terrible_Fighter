@@ -13,6 +13,9 @@
 ##   - gassed, tired or hurt opponents get pressed
 ## It LOOKS AFTER ITS OWN STAMINA: low on it, it saves energy (backs off, circles, covers up, picks
 ## cheap shots or real openings) until it has recovered, and never starts a strike it can't pay for.
+## It BRAWLS (the better ones on purpose, "nerve" and "brawl" in LEVELS): hit clean, it pulls itself together
+## while still locked and fires back, covers up or slips the next one the moment it can; and it throws
+## through a shot it sees coming when its own is far enough along to hold (Reaction.strike_hold).
 ## It stays beatable: reactions have a human delay, only some strikes get a reaction, and it
 ## sometimes slips the wrong way.
 ##
@@ -27,6 +30,8 @@ const FightSim := preload("res://sim/FightSim.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const HeadMove := preload("res://sim/HeadMove.gd")
+const Reaction := preload("res://sim/Reaction.gd")
+const FighterState := preload("res://sim/FighterState.gd")
 
 const MODE_IDLE: int = 0   # stands still: free target practice
 const STRIKE_BITS: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD | FightInput.KICK_REAR
@@ -54,18 +59,21 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # feint: per mille of combos it opens with a feint (pulls the first strike back, then throws it)
 # pacing: per mille of its attacks while saving energy that really are cheap ones (else it gets
 #   greedy and throws whatever it feels like, as long as it can pay for it)
+# nerve: % of clean hits it answers at once (fires back, covers up or slips) instead of losing half a second
+# brawl: % of strikes it throws its own through, when it sees that it would hold (or land first)
+# headkick: % of good chances for a head kick (he is rattled, or his hands are low) that it goes for
 # sway: how much its head moves by itself in range (% of a full slip; under HEAD_FREE, so it costs nothing)
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 7, "defense": 470, "wrong": 50, "punish": 380, "whiff": 50,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0, "pacing": 500, "sway": 0},
-	{"react": 9, "react_rand": 6, "defense": 760, "wrong": 40, "punish": 620, "whiff": 82,
-		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0, "pacing": 650, "sway": 12},
-	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 650, "whiff": 84,
-		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30, "pacing": 800, "sway": 20},
-	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 800, "whiff": 88,
-		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60, "pacing": 880, "sway": 25},
-	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 90,
-		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940, "sway": 29},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0, "pacing": 500, "sway": 0, "nerve": 5, "brawl": 2, "headkick": 4},
+	{"react": 9, "react_rand": 6, "defense": 760, "wrong": 38, "punish": 620, "whiff": 82,
+		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0, "pacing": 650, "sway": 12, "nerve": 25, "brawl": 15, "headkick": 12},
+	{"react": 6, "react_rand": 5, "defense": 1120, "wrong": 28, "punish": 720, "whiff": 86,
+		"counter": 60, "pace": 1230, "reads": 650, "drop": 14, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30, "pacing": 800, "sway": 20, "nerve": 42, "brawl": 30, "headkick": 18},
+	{"react": 4, "react_rand": 3, "defense": 1375, "wrong": 14, "punish": 1100, "whiff": 89,
+		"counter": 74, "pace": 1075, "reads": 1075, "drop": 5, "guard": 850, "shell": 650, "check": 34, "catch": 16, "feint": 70, "pacing": 880, "sway": 25, "nerve": 60, "brawl": 45, "headkick": 24},
+	{"react": 3, "react_rand": 3, "defense": 1600, "wrong": 5, "punish": 1450, "whiff": 90,
+		"counter": 88, "pace": 980, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940, "sway": 29, "nerve": 85, "brawl": 65, "headkick": 30},
 ]
 
 # Button shorthands for combos
@@ -123,7 +131,7 @@ const COMBOS: Array = [
 	[[BK], 4],
 	[[J, BK], 4],
 	[[J, C, HK], 2],
-	[[LH, HK], 2],
+	[[J, HK], 2], # (not off a hook: from there he is too close, it comes out as a body kick)
 	[[LLK], 3],
 	[[C, LLK], 4],
 	[[J, C, LBK], 3],
@@ -152,6 +160,26 @@ const LEAN_SPARE_MM: int = 40       # room it wants to spare when it leans back 
 const DECAY_EVERY: int = 60        # frames
 const DECAY_PERMILLE: int = 950    # keep 95% each second: habits fade over ~15-20 s
 
+# ---- brawling (AGENT_NOTES "Brawling, phase 4")
+const ANSWER_LATE: int = 20          # an answer not thrown this many frames after it was decided is dropped
+const ANSWER_STEP_MM: int = 200      # this far out of reach it steps in to answer
+const COVER_MIN: int = 12            # after the lock it keeps covering up this long...
+const COVER_RAND: int = 16           # ...plus up to this
+const DECIDE_LEFT: int = 4           # this many frames before the lock ends it looks what he is doing, and answers that
+const RATTLED_PM: int = 350          # hurt this much (FighterState.hurt_pm) it is more careful, and so worth going after
+const EFF_PER_DAMAGE_X10: int = 46   # about how hard a strike hits (Reaction.grade_of), from its damage: jab ~200, hook ~480
+const HEAD_KICK_LOOK: int = 12       # how often it looks for a head kick...
+const HEAD_KICK_ROOM_MM: int = 30    # ...with this much more room than the leg needs to come round
+
+# ---- which guard it holds when it can't see what is coming
+const BODY_COVER_PM: int = 1000      # a body shot can't be slipped: this much of its slip chance goes into the low guard instead
+const BODY_HABIT_BLOCK: int = 18     # someone who keeps going to the body: this many % more low guards, at every level...
+const BODY_HABIT_WRONG_PM: int = 450 # ...and it guesses the wrong height this much as often
+const GUESS_FRAMES: int = 24         # it picks high or low again this often (plus up to as much)
+const GUESS_KNOWN: int = 2000        # what it assumes before it has seen much (in _strikes counts)...
+const GUESS_LOW_PM: int = 200        # ...is this share to the body and legs
+const GUESS_LOW_MAX_PM: int = 700    # never lower more often than this: the head is still what ends fights
+const GUESS_SORE_PM: int = 150       # sore body (under half): this much more
 # ---- stamina (per mille of its current max). Two lines, so it doesn't flicker between modes.
 const CONSERVE_BELOW_PM: int = 300   # under this it starts saving energy...
 const CONSERVE_UNTIL_PM: int = 600   # ...and goes back to normal above this
@@ -201,6 +229,16 @@ var _was_in_teep_range: bool = false
 var _crowded: int = 0            # frames he has been on top of it
 var _cover_leg: int = 0          # its kick is caught: 1 = it covers up as soon as it can, 2 = it forgets to
 var _last_read: String = "watching..."
+var _guess_low: bool = false     # the guard it holds on a guess is the low one...
+var _guess_until: int = 0        # ...until this frame
+
+# ---- brawling
+var _prev_lock: int = 0          # hitstun a frame ago: it going up is a new clean hit
+var _answer: Array[int] = []     # strikes it is about to fire back with...
+var _answer_at: int = 0          # ...from this frame on
+var _gathering: bool = false     # hit, but it has its wits about it: decides what to do as the lock ends
+var _fired_back: bool = false    # its plan is the rest of an answer: pressed while locked, so don't drop it
+var _probe: FighterState = FighterState.new() # scratch, to ask Reaction how well a strike would hold
 
 # ---- how the fight is going for the AI (drives its movement)
 var _dmg_dealt: int = 0          # decaying health taken off the opponent recently
@@ -351,6 +389,14 @@ func _low_shots() -> int:
 	return n
 
 
+func _body_shots() -> int:
+	var n: int = 0
+	for id: int in MoveDB.COUNT:
+		if int(MoveDB.get_move(id)["zone"]) == MoveDB.ZONE_BODY:
+			n += _strikes[id]
+	return n
+
+
 func _head_shots() -> int:
 	var n: int = 0
 	for id: int in MoveDB.COUNT:
@@ -362,6 +408,18 @@ func _head_shots() -> int:
 ## The guard that covers `zone` (high for the head, low for body and legs).
 static func _guard_for(zone: int) -> int:
 	return FightInput.BLOCK if zone == MoveDB.ZONE_HEAD else FightInput.BLOCK | FightInput.MOD_BODY
+
+
+## Where it expects the next shot when it has to guess: as often to the body as he has been going there.
+func _guess_zone(f: Object, frame: int) -> int:
+	if frame >= _guess_until:
+		var low: int = _body_shots() + (_low_shots() - _body_shots()) / 2 # (the legs: half, a low guard is a dear way to save a leg)
+		var pm: int = (low * 1000 + GUESS_KNOWN * GUESS_LOW_PM) / (_low_shots() + _head_shots() + GUESS_KNOWN)
+		if f.hp_body * 2 < Cfg.MAX_HP_BODY:
+			pm += GUESS_SORE_PM
+		_guess_low = _roll(1000) < mini(pm, GUESS_LOW_MAX_PM)
+		_guess_until = frame + GUESS_FRAMES + _roll(GUESS_FRAMES)
+	return MoveDB.ZONE_BODY if _guess_low else MoveDB.ZONE_HEAD
 
 
 func _turtle() -> bool:
@@ -416,6 +474,8 @@ func _spar(st: Object, me: int) -> int:
 	if f.kd_timer > 0 or f.is_ko == 1 or f.slip_timer > 0 or st.break_frames_left > 0 or st.kd_reset > 0:
 		_plan.clear()
 		_scheduled.clear()
+		_forget_answer()
+		_prev_lock = 0
 		return 0
 	var d: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y))
 	_update_conserving(f)
@@ -450,9 +510,26 @@ func _spar(st: Object, me: int) -> int:
 	else:
 		_cover_leg = 0
 
+	# ---- just been hit clean: does it pull itself together, or lose the next half second?
+	var rattled: bool = f.hurt_pm() > RATTLED_PM
+	if f.hitstun > _prev_lock:
+		_forget_answer()
+		if _roll(100) < _lv("nerve"):
+			_gathering = true
+			_answer_at = frame + _lv("react") + _roll(_lv("react_rand") + 1)
+			_plan.clear()
+			_scheduled.clear()
+	_prev_lock = f.hitstun
+	if _gathering or not _answer.is_empty():
+		var now: int = _answer_buttons(f, o, frame, d, hurt or rattled)
+		if now != 0:
+			return now
+	if _fired_back and (f.hitstun > 0 or (f.move_id == MoveDB.NONE and f.buffered_move != MoveDB.NONE)):
+		return 0 # it is on its way: a guard now would call it off
+
 	# ---- react to the strike that's coming (decided once per strike, after a delay)
-	if o.move_id != MoveDB.NONE and o.move_ticks == 1 and f.move_id == MoveDB.NONE:
-		_react_to(o.move_id, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
+	if o.move_id != MoveDB.NONE and o.move_ticks == 1 and f.move_id == MoveDB.NONE and _answer.is_empty():
+		_react_to(f, o, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
 
 	# ---- punish their head movement (more often if it's a habit)
 	# when it goes there, and again if he leaves it there.
@@ -505,6 +582,13 @@ func _spar(st: Object, me: int) -> int:
 		_whiff_punished = frame - o.move_ticks
 		if _roll(100) < _lv("whiff"):
 			_start_plan([[C, J, LH][_roll(3)]], 30)
+
+	# ---- a head kick, when there is something to kick at: he is rattled, or his hands are down
+	if frame % HEAD_KICK_LOOK == 0 and f.is_free() and _plan.is_empty() and not tired and not hurt and not rattled \
+			and d >= Cfg.HEAD_KICK_MIN_RANGE_MM + HEAD_KICK_ROOM_MM and _head_is_open(o) and _roll(100) < _lv("headkick"):
+		var high: int = HK if _roll(3) < 2 else LHK
+		if d <= _reach(high) and _can_afford(f, high):
+			_start_plan([high], 20)
 
 	# ---- counter in the window our own slip/duck opened
 	# (a moment after the slip, not on the very next frame: it has to see that it worked).
@@ -574,6 +658,8 @@ func _spar(st: Object, me: int) -> int:
 		_plan_timeout -= 1
 		if _plan_timeout <= 0:
 			_plan.clear()
+		elif f.hitstun > 0 and _fired_back:
+			return 0
 		elif f.hitstun > 0 or f.blockstun > 0:
 			_plan.clear()
 		elif not _can_afford(f, _plan[0]):
@@ -660,10 +746,8 @@ func _spar(st: Object, me: int) -> int:
 		guard_up = true # they're letting their hands go: shell up between counters
 	if tired and d > CONSERVE_GUARD_MM:
 		guard_up = false # out of range: hands down, breathe
-	if guard_up:
-		# Guess where they'll throw: keep the low guard against a body/leg-kick puncher.
-		out |= _guard_for(MoveDB.ZONE_BODY if _low_shots() > _head_shots() + HABIT_STRONG
-			else MoveDB.ZONE_HEAD)
+	if guard_up and (out & FightInput.BLOCK) == 0: # (not over a guard it has up for a strike it sees)
+		out |= _guard_for(_guess_zone(f, frame))
 	return out
 
 
@@ -769,9 +853,126 @@ func _start_plan(buttons: Array, timeout: int) -> void:
 	_plan_started = true
 	_plan_timeout = timeout
 	_plan_fresh = true
+	_fired_back = false
 
 
-func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear: bool) -> void:
+# =========================================================================== brawling
+
+func _forget_answer() -> void:
+	_answer.clear()
+	_gathering = false
+	_fired_back = false
+
+## Hands up as soon as they'll go, for a moment after the lock.
+func _cover_up(f: Object, frame: int, zone: int) -> void:
+	var hold: int = f.hitstun + f.guard_lag + COVER_MIN + _roll(COVER_RAND)
+	if _roll(100) < _lv("wrong"):
+		zone = MoveDB.ZONE_BODY if zone == MoveDB.ZONE_HEAD else MoveDB.ZONE_HEAD
+	_scheduled.append([frame, _guard_for(zone), hold])
+	_idle = maxi(_idle, hold)
+
+
+## One or two punches that reach from here, the first a quick one more often than not.
+func _fire_back_with(f: Object, d: int) -> Array[int]:
+	var can: Array[int] = []
+	for b: int in [J, J, LU, C, C, LH, RU, BC] if d >= Cfg.INSIDE_START_MM else [LU, LU, LH, LH, RU, RH, J]:
+		if _reach(b) >= d and _can_afford(f, b):
+			can.append(b)
+	if can.is_empty():
+		return can
+	var first: int = can[_roll(can.size())]
+	var out: Array[int] = [first]
+	if _roll(100) < 50:
+		out.append(C if first & FightInput.LEAD else LH)
+	return out
+
+
+## The lock is wearing off. Lower levels mostly just stand there; one with the nerve looks what he is doing now
+## and has the press in as it ends. He is still coming: slip it, cover up, or throw through it if that would
+## hold. He isn't: fire back. Whatever it does is still done hurt (slower, softer, a leaky guard).
+func _decide(f: Object, o: Object, frame: int, d: int, careful: bool) -> int:
+	_gathering = false
+	var coming: bool = o.move_id != MoveDB.NONE and o.move_hit_done == 0 and o.move_ticks >= _lv("react") \
+		and MoveDB.is_committed(o.move_id, o.move_frame)
+	if coming:
+		var m: Dictionary = MoveDB.get_move(o.move_id)
+		var mine: int = (int(m["windup"]) - o.move_frame) * o.move_windup_pm / 1000 - f.hitstun
+		if _roll(100) < _lv("brawl"):
+			var through: int = _throw_through(f, o, mine, d)
+			if through != 0:
+				_answer = [through]
+				return 0
+		if int(m["zone"]) == MoveDB.ZONE_HEAD and not _conserving and f.stamina > Cfg.EVADE_COST * 2 and _roll(100) < 60:
+			return _wrong_evade(o.move_id, d) if _roll(100) < _lv("wrong") else _good_evade(o.move_id, d)
+		_cover_up(f, frame, int(m["zone"]))
+		return 0
+	if _roll(100) < (45 if careful or _conserving else 80):
+		_answer = _fire_back_with(f, d)
+		if _answer.is_empty() and d <= _reach(C) + ANSWER_STEP_MM and _can_afford(f, C):
+			_start_plan([[J, C], [C], [C, LH]][_roll(3)], ANSWER_LATE + ANSWER_LATE) # knocked out of range: steps back in with it
+			_fired_back = true
+			return 0
+	if _answer.is_empty():
+		_cover_up(f, frame, _guess_zone(f, frame))
+	return 0
+
+
+## What to press now (0 = nothing yet).
+func _answer_buttons(f: Object, o: Object, frame: int, d: int, careful: bool) -> int:
+	if (f.hitstun == 0 and frame > _answer_at + ANSWER_LATE) or f.blockstun > 0 or f.stumble > 0 or (f.move_id != MoveDB.NONE and f.hitstun == 0):
+		_forget_answer() # too late, or something else came up
+		return 0
+	if frame < _answer_at or f.hitstun > DECIDE_LEFT:
+		return 0
+	if _gathering:
+		var slip: int = _decide(f, o, frame, d, careful)
+		if slip != 0 or _answer.is_empty():
+			return slip
+	if _answer[0] & _prev_out & (FightInput.LEAD | FightInput.REAR):
+		return 0 # still held from the last one: let go first
+	var rest: Array[int] = _answer.duplicate()
+	var first: int = rest.pop_front()
+	_answer.clear()
+	if not _can_afford(f, first):
+		return 0
+	_start_plan(rest, 60)
+	_plan_fresh = false # (no feints here)
+	_fired_back = true
+	return first
+
+## The hardest punch it could throw into his strike that lands first, or is far enough along to hold when his
+## arrives. `lands`: how many frames of it he'll have had by then. 0 = none: better defend.
+func _throw_through(f: Object, o: Object, lands: int, d: int) -> int:
+	# (It would catch him in the middle of his own strike, which is worse, and nothing holds against a heavy one.)
+	var hard: int = int(MoveDB.get_move(o.move_id)["damage"]) * EFF_PER_DAMAGE_X10 / 10 * Cfg.MULT_CAUGHT_MID_STRIKE / 1000
+	var best: int = 0
+	var best_damage: int = 0
+	_probe.stamina = f.stamina
+	_probe.max_stamina = f.max_stamina
+	_probe.hurt = f.hurt
+	_probe.hurt_sev = f.hurt_sev
+	for b: int in [J, C, LH, RH, LU, RU]:
+		_probe.move_id = FightInput.strike_from(b, b)
+		_probe.move_frame = lands
+		var mine: Dictionary = MoveDB.get_move(_probe.move_id)
+		if int(mine["damage"]) <= best_damage or d > _reach(b) or not _can_afford(f, b):
+			continue
+		if lands > int(mine["windup"]) + 1 or (lands > 0 and hard < Cfg.GRADE_HEAVY and Reaction.strike_hold(_probe) > hard):
+			best = b
+			best_damage = int(mine["damage"])
+	return best
+
+
+## Is there a head to kick? He is rattled or worn out, or his guard is low or gone.
+func _head_is_open(o: Object) -> bool:
+	if o.kneel_timer > 0 or o.blocking == 1 or o.head_zone != 0:
+		return false
+	return o.blocking == 2 or o.guard_broken > 0 or o.is_gassed() or o.hurt_pm() > RATTLED_PM \
+		or (_opp_tired and _block_ema < 300)
+
+
+func _react_to(f: Object, o: Object, frame: int, d: int, defensive: bool, evade_too_dear: bool) -> void:
+	var move_id: int = o.move_id
 	var m: Dictionary = MoveDB.get_move(move_id)
 	var windup: int = m["windup"]
 	var zone: int = m["zone"]
@@ -791,7 +992,15 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear
 		var keep: int = 0 if evade_too_dear else evade_chance * CONSERVE_EVADE_PM / 1000
 		block_chance += evade_chance - keep
 		evade_chance = keep
+	if zone == MoveDB.ZONE_BODY:
+		# Can't be slipped: what it would slip upstairs, it covers up from down here.
+		block_chance += evade_chance * BODY_COVER_PM / 1000
+		evade_chance = 0
 	block_chance = block_chance * _lv("defense") / 1000
+	var wrong: int = _lv("wrong")
+	if zone == MoveDB.ZONE_BODY and _body_shots() > HABIT_STRONG:
+		block_chance += BODY_HABIT_BLOCK
+		wrong = wrong * BODY_HABIT_WRONG_PM / 1000
 	evade_chance = evade_chance * _lv("defense") / 1000
 	# They're kicking: beat it with a fast jab while they stand on one leg if close enough,
 	# otherwise step back out of its reach (a kick is slow enough to see coming).
@@ -818,12 +1027,22 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear
 		_plan.clear()
 		_scheduled.append([frame + delay, FightInput.MOVE_BACK, windup + int(m["active"]) - delay])
 		return
+	# Its own punch would hold (or get there first): throw it and take what comes.
+	if _roll(100) < _lv("brawl") / (3 if defensive else 1):
+		var through: int = _throw_through(f, o, windup * o.move_windup_pm / 1000 - delay, d)
+		if through != 0:
+			_plan.clear()
+			_scheduled.clear()
+			_answer = [through]
+			_answer_at = frame + delay
+			_idle = maxi(_idle, delay + 2)
+			return
 	var r: int = _roll(100)
 	if r < block_chance:
 		_plan.clear() # stop the attack to defend
 		# Read the level of the shot: high guard for head strikes, low guard for body and legs.
 		var guard_btn: int = _guard_for(zone)
-		if _roll(100) < _lv("wrong"):
+		if _roll(100) < wrong:
 			guard_btn = _guard_for(MoveDB.ZONE_BODY if zone == MoveDB.ZONE_HEAD else MoveDB.ZONE_HEAD)
 		_scheduled.append([frame + delay, guard_btn, windup + int(m["active"]) + 6])
 	elif r < block_chance + evade_chance and zone == MoveDB.ZONE_HEAD:
@@ -895,6 +1114,7 @@ func _reach(buttons: int) -> int:
 
 func _pick_combo(f: Object, o: Object, d: int) -> void:
 	_plan_started = false
+	_fired_back = false
 	# Saving energy: only cheap combos, unless he's wide open (worth spending on) or it gets greedy.
 	var open: bool = o.is_gassed() or o.guard_broken > 0 or o.hitstun > 0
 	var cheap: bool = _conserving and not open and _roll(1000) < _lv("pacing")

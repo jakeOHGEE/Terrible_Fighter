@@ -6,7 +6,7 @@ A 3D stand-up striking game (Fight Night / UFC style: punches, kicks, knees, no 
 gym. Player vs CPU (5 difficulty levels), CPU vs CPU, or two players. Windows exe.
 
 - Repo: https://github.com/jakeOHGEE/Terrible_Fighter (public). The owner commits with GitHub Desktop.
-- Current version: see `updater/BuildInfo.gd` (`VERSION`, v0.2.33 after phase 5, the punching rework and the footwork pass).
+- Current version: see `updater/BuildInfo.gd` (`VERSION`).
 - Detailed per-version change log and design notes: `AGENT_NOTES.md` (read this first).
 - Release / update steps: `README.md`.
 
@@ -28,7 +28,8 @@ depth first; features second. The controls "feel really good right now" - don't 
    - `DebugArena.gd` - the main game scene: HUD, input, camera, events -> effects.
    - `FighterRig.gd` - procedural animation: IK limbs, springs, joint limits, strike key poses
      (`StrikePoses.gd`), Jolt ragdoll for knockdowns.
-   - `HumanBody.gd` (skinned humanoid mesh driven by the rig), `MotionClips.gd` (guard bounce, walk).
+   - `HumanBody.gd` (skinned humanoid mesh driven by the rig), `MotionClips.gd` (walk, small guard gestures),
+     `GuardPoses.gd` (which block answers which strike, and its pose), `GuardMotion.gd` (the guard between exchanges).
    - `GymArena.gd` (room + posters), `Blood.gd` (cuts / drips, visual only), `FightAudio.gd` (sound,
      currently switched off: `DebugArena.ENABLE_SOUND = false`).
 3. **Auto-updater** in `updater/` (main scene is `updater/Boot.tscn`): updates replace only the
@@ -45,7 +46,7 @@ depth first; features second. The controls "feel really good right now" - don't 
 ## Controls (pad / keyboard)
 Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
-RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. RT + LB + X (Space + Q + J) = push-off. F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
+RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. Left stick click (L3) / F = push-off (Space + Q + J too; RT + LB + X is a left hook again). F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: bigger shove, and it reaches 0.13 to 0.3 m further). Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Head movement: right stick (any direction ON SCREEN, held) / arrows; flick or tap = quick slip. Start / P pause, Share-View / R restart,
 D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
@@ -110,16 +111,51 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   untouched. Not yet seen by the owner. See AGENT_NOTES "Physics pass".
 - Brawling, phase 2 (done, uncommitted on `main`, owner's brief "Dynamic Brawling & Combat Momentum"): hits come in four grades, a hurt man can
   punch, cover up or slip again sooner but badly, light shots don't stop a punch that is nearly there, long combinations loosen. Seeded fights differ
-  from before. Not yet played by the owner. Next: phase 3 momentum (only if play shows a gap), phase 4 CPU, phase 5 animation and full testing.
+  from before. Not yet played by the owner. Phase 4 (CPU) is done too, see below. Next: phase 3 momentum (only if play shows a gap), phase 5 animation and full testing.
   See AGENT_NOTES "Brawling, phase 2".
-- Temporary fighter model (done, on local `main` as 324cf44 and 8e34455, not pushed, look only, owner's brief): human-shaped body, face, hair and loose shorts instead of tubes, in
+- Temporary fighter model (done, on `main`, look only, owner's brief): human-shaped body, face, hair and loose shorts instead of tubes, in
   `world/FighterMesh.gd`; rig and fight untouched. Not yet seen by the owner. See AGENT_NOTES "Temporary fighter model".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
+## Review of the whole game (22 Dec 2026, at c186a9a / v0.2.37)
+Everything up to "Brawling, phase 2" and the second fighter model is on `main` and pushed; older "uncommitted" / "not merged" /
+"not pushed" remarks in this file and AGENT_NOTES are history.
+- **Main light (fixed, in v0.2.37):** the spot in `GymArena._build_lighting` hung above the middle lamp shade, which blocked it: no key light
+  in the cage, no shadows. It now hangs below the shades (`ROOM_HEIGHT - 0.9`, energy 2.4 instead of 7.0). Frame time measured the same.
+- **CPU levels, before phase 4 (CPU v CPU):** Prospect beat Amateur 40 of 69, Contender beat Prospect 38 of 61, Ranked beat Contender 79 of 146 (too close),
+  Champion beat Ranked 20 of 23 (a jump). 2 of 320 fights reached the judges. Random mashing won 10 of 68 v Amateur, 1 of 82 v Champion.
+- **Brawling, phase 4: the CPU, and even levels (done, uncommitted on `main`, 22 Dec 2026, not yet played by the owner):** hit clean, the better
+  levels answer as the lock ends (fire back, cover up, slip, or throw through him if that holds), and take a head kick when his hands are low or he is
+  rattled. Each level beats the one below about 7 times in 10: 72 / 70 / 72 / 67% (240-300 fights each; before 69 / 60 / 58 / 75%, 160 each); with the L3 /
+  teep work included 64 / 65 / 68 / 75% (200 each). Amateur is no harder. Mashing won 15 of 240 v Amateur, 0 of 240 v Champion. No health or damage
+  changed. See AGENT_NOTES "Brawling, phase 4".
+- **Open, needs the owner's decision:** almost no fight reaches the judges (13 of 600 between the top three levels, none lower down). Nothing was
+  changed to affect that. Ask first.
+- **The CPU guards its body more (done, uncommitted on `main`, 22 Dec 2026, asked for by the owner, not yet played):** see AGENT_NOTES "The CPU guards its body".
+  Full test list on everything together (L3 / teep, guard, CPU, light, this): 64 of 66 runs clean. Left: `check_ragdoll_weight` "stretched out" (1.09 m, limit 1.10)
+  and `check_gloves` fights "gloves rest on the canvas" (comes and goes by chance, 1 run in 5 or so). The glove flip when he is hit while covering up (from the guard rework) is fixed.
+- **Open, found in phase 4, older than it:** a script that keeps its distance, throws one-twos and guards on time beat Amateur 231 of 240 and
+  Contender 207 of 240 (before phase 4: 158 and 150 of 160). A steady, patient player may find the CPU easy whatever the level steps say.
+- **Momentum teep** had the same reach as a standing one (1150 mm). Fixed since, see "Push-off on L3" below.
+- **Guard (reworked since, uncommitted on `main`, look only):** he rocks, floats his hands and makes small gestures between exchanges, and each strike
+  gets its own block on the side it comes from (parry, ear cover, cross-arm, double forearm, low parry, elbow, forearm to the ribs, press down, shin
+  check). It also changes with the way he walks and closes up under pressure; defensive styles are in place but nobody uses one yet.
+  Same seeds, same fights. Not yet seen by the owner. See AGENT_NOTES "Guard and blocks".
+  Tested with the L3 / teep work and the light fix together (22 Dec 2026, 12:10): 1,321 of 1,324 checks pass. The three that fail are down to the
+  moment they pick: `check_ragdoll_weight` "stretched out" (1.09 m, limit 1.10), `check_gloves` fights "gloves rest on the canvas", `check_leg_reach`
+  fight. Over 168 knockdowns from many moments, before / after the guard work: gloves over 3.5 cm into the canvas 10 / 12 times, head to feet
+  1.16 / 1.16 m. The glove dip itself is a real, older fault in about 1 knockdown in 15 (worst seen 12 cm), not fixed.
+  Then the body blocks were made much bigger at the owner's request (whole body folds over the blow). Full list again: 1,326 pass, 3 fail (the first two
+  above, and one CPU fight push-off in `check_close_range` fights1 that did not come back in 4 repeats). Not yet seen by the owner.
+- **Push-off on L3 and a momentum teep that reaches out (done, uncommitted on `main`, 22 Dec 2026, not yet felt on a real pad by the owner):** L3 / F
+  pushes, RT + LB + X no longer does (owner's choice). A teep thrown walking in lands from 1380 mm (left) / 1450 mm (right) with a straight leg,
+  standing teep still 1150. The CPU doesn't use the extra reach yet: it still throws from its old distance. See AGENT_NOTES "Push-off on L3".
+- **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
+  live in the exe, so players on an older exe need the new full download to get them.
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (222 sim tests) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (226 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
@@ -130,7 +166,10 @@ Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-
 Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
 guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).
 Also `check_brawling.gd` (`--fixed-fps 60`, 21 checks).
+Also `check_momentum_teep.gd` (`--fixed-fps 60`; env `SURGE_PART` = 1 Middle | 2 Light and Heavy | 3 moving, guarding, leaning man) and
+`check_close_range.gd` (`--fixed-fps 60`; env `CLOSE_PART` = heads | knees | holds | teeps | push | l3 | fights0 | fights1 | fights2 | fps).
 Also `check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks).
+Also `check_guard.gd` (`--fixed-fps 60`, 61 checks; parts: env `GUARD_PART` = blocks | idle | shape | fight).
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
@@ -156,5 +195,5 @@ Not yet seen by the owner on a real pad; not checked in an exported exe.
     long test and fight output (only the pass/fail lines); never print whole logs.
 
 ## Open ideas (not started)
-Bring sound back (recorded CC0 sounds need his OK), even out CPU levels further, 
+Bring sound back (recorded CC0 sounds need his OK), 
 career/tournament mode, more moves (clinch, spinning attacks), fighter customisation.

@@ -9,10 +9,12 @@
 ##   fights - CPU v CPU: hands stay on held legs and feet don't jump
 ##   fps    - the counter shows, follows F3 / Settings / hide-all
 ## Run: godot --headless --fixed-fps 60 --path . -s res://test/check_close_range.gd
-## Parts can run side by side: CLOSE_PART=heads | knees | holds | teeps | push | fights0 | fights1 | fights2 | fps
+##   l3     - L3 (and F) through real pad and key events: one push-off whatever else is held, no guard left up;
+## Parts can run side by side: CLOSE_PART=heads | knees | holds | teeps | push | l3 | fights0 | fights1 | fights2 | fps
 extends SceneTree
 
 const FI := preload("res://sim/FightInput.gd")
+const PadInput := preload("res://world/PadInput.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const Cfg := preload("res://sim/FightConfig.gd")
 const HeadMove := preload("res://sim/HeadMove.gd")
@@ -267,7 +269,7 @@ func _push() -> void:
 		var high: Vector2 = Vector2(9, 0)
 		var before: int = 0
 		for k in range(1, 80):
-			await _step((FI.BLOCK | FI.MOD_HOOK | FI.LEAD) if k == 2 else 0, c[2])
+			await _step(FI.PUSH_OFF_CHORD if k == 2 else 0, c[2])
 			if k == 1:
 				before = _apart()
 			fastest = maxf(fastest, b.global_position.distance_to(was))
@@ -301,6 +303,106 @@ func _push() -> void:
 			out = maxf(out, Vector2(scene._rigs[1].global_position.x, scene._rigs[1].global_position.z).length())
 		_check(out <= float(Cfg.RING_RADIUS_MM) / 1000.0 + 0.002, "%d mm off the fence: pushed onto it, never through (%.2f m from the middle)" % [gap_mm, out])
 
+
+# ------------------------------------------------------------------ push-off on L3
+func _pad(button: int, down: bool) -> void:
+	var e: InputEventJoypadButton = InputEventJoypadButton.new()
+	e.device = 0
+	e.button_index = button
+	e.pressed = down
+	Input.parse_input_event(e)
+
+
+func _trigger(axis: int, amount: float) -> void:
+	var e: InputEventJoypadMotion = InputEventJoypadMotion.new()
+	e.device = 0
+	e.axis = axis
+	e.axis_value = amount
+	Input.parse_input_event(e)
+
+
+## Holds or lets go of a pad button, a trigger ("LT" / "RT") or a key (its name).
+func _hold(what: Variant, down: bool) -> void:
+	if not what is String:
+		_pad(what, down)
+	elif what == "LT" or what == "RT":
+		_trigger(JOY_AXIS_TRIGGER_LEFT if what == "LT" else JOY_AXIS_TRIGGER_RIGHT, 1.0 if down else 0.0)
+	else:
+		var e: InputEventKey = InputEventKey.new()
+		e.physical_keycode = OS.find_keycode_from_string(what)
+		e.keycode = e.physical_keycode
+		e.pressed = down
+		Input.parse_input_event(e)
+
+
+## Real pad and key events through the whole game: holds `held`, then presses `button` (see _hold) for
+## `frames`. Returns what he threw in the next second, and how long his guard was up in it.
+func _press(held: Array, button: Variant, frames: int) -> Dictionary:
+	await _setup(740)
+	scene.p1_override = -1
+	for h: Variant in held:
+		_hold(h, true)
+	for k: int in 30: # (whatever the held buttons themselves throw is over by then)
+		await physics_frame
+	var out: Dictionary = {"thrown": [], "guard": 0}
+	var was: int = scene.sim.fighter(0).move_id
+	for k: int in 60:
+		if k == 0:
+			_hold(button, true)
+		elif k == frames:
+			_hold(button, false)
+		await physics_frame
+		var f: Object = scene.sim.fighter(0)
+		if f.move_id != MoveDB.NONE and f.move_id != was:
+			(out["thrown"] as Array).append(f.move_id)
+		was = f.move_id
+		out["guard"] += 1 if f.blocking != 0 else 0
+	for h: Variant in held:
+		_hold(h, false)
+	_hold(button, false)
+	await physics_frame
+	scene.p1_override = 0
+	return out
+
+
+func _l3() -> void:
+	print("Push-off on L3:")
+	var one: Array[int] = [0]
+	scene.pads_override = one
+	PadInput.test_pads = one
+	_pad(JOY_BUTTON_A, true) # pad 0 is player 1's
+	for k: int in 3:
+		await physics_frame
+	_pad(JOY_BUTTON_A, false)
+	for k: int in 60:
+		await physics_frame
+	var l3: int = JOY_BUTTON_LEFT_STICK
+	for c: Array in [["a click", [], 3], ["held in for a second", [], 60], ["with the guard (RT) up", ["RT"], 3], ["with LT held", ["LT"], 3],
+			["with the low guard (LT + RT) up", ["LT", "RT"], 3], ["with LB held", [JOY_BUTTON_LEFT_SHOULDER], 3], ["with RB held", [JOY_BUTTON_RIGHT_SHOULDER], 3],
+			["with X still down from a jab", [JOY_BUTTON_X], 3]]:
+		var r: Dictionary = await _press(c[1], l3, c[2])
+		_check(r["thrown"] == [MoveDB.PUSH_OFF], "%-32s one push-off, nothing else %s" % [c[0], r["thrown"]])
+		if not (c[1] as Array).has("RT"):
+			_check(int(r["guard"]) == 0, "%-32s and no guard left up behind it (%d frames)" % [c[0], r["guard"]])
+	var old: Dictionary = await _press(["RT", JOY_BUTTON_LEFT_SHOULDER], JOY_BUTTON_X, 3)
+	_check(old["thrown"] == [MoveDB.LEAD_HOOK], "RT + LB + X is the left hook now %s" % [old["thrown"]])
+	var four: Dictionary = await _press(["RT", JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER], JOY_BUTTON_X, 3)
+	_check(four["thrown"] == [MoveDB.LEAD_HOOK], "...with RB held as well %s" % [four["thrown"]])
+	for c: Array in [["X", [], JOY_BUTTON_X, MoveDB.JAB], ["LB + X", [JOY_BUTTON_LEFT_SHOULDER], JOY_BUTTON_X, MoveDB.LEAD_HOOK], ["Y", [], JOY_BUTTON_Y, MoveDB.CROSS],
+			["LT + X", ["LT"], JOY_BUTTON_X, MoveDB.BODY_JAB], ["RT + A", ["RT"], JOY_BUTTON_A, MoveDB.LEAD_KNEE]]:
+		var r2: Dictionary = await _press(c[1], c[2], 3)
+		_check(r2["thrown"] == [c[3]], "%-7s is what it was %s" % [c[0], r2["thrown"]])
+	for c: Array in [["F", [], "F", MoveDB.PUSH_OFF], ["F with the guard up", ["Space"], "F", MoveDB.PUSH_OFF], ["F with E held", ["E"], "F", MoveDB.PUSH_OFF], ["F with J still down", ["J"], "F", MoveDB.PUSH_OFF],
+			["Space + Q + J", ["Space", "Q"], "J", MoveDB.PUSH_OFF], ["Q + J", ["Q"], "J", MoveDB.LEAD_HOOK], ["J", [], "J", MoveDB.JAB]]:
+		var r3: Dictionary = await _press(c[1], c[2], 60 if c[0] == "F" else 3)
+		_check(r3["thrown"] == [c[3]] and (int(r3["guard"]) == 0 or (c[1] as Array).has("Space")), "keyboard, %-20s %s" % [c[0], r3["thrown"]])
+	# What the sim is given: the push-off's buttons for exactly one tick.
+	var mem: Dictionary = {}
+	var ticks: Array = []
+	for k: int in 6:
+		ticks.append(PadInput.push_click(mem, 0, k >= 1 and k < 5))
+	_check(ticks == [0, FI.PUSH_OFF_CHORD, 0, 0, 0, 0], "the sim sees one press, one tick long %s" % [ticks])
+	PadInput.test_pads = []
 
 # ------------------------------------------------------------------ fights
 func _fights(seeds: Array) -> void:
@@ -397,7 +499,7 @@ func _init() -> void:
 	if scene.menu_open:
 		scene.start_fight()
 	var part: String = OS.get_environment("CLOSE_PART")
-	for p: Array in [["heads", _heads], ["knees", _knees], ["holds", _holds], ["teeps", _teeps], ["push", _push], ["fights0", _fights.bind([3, 8, 14])], ["fights1", _fights.bind([21, 25, 34])], ["fights2", _fights.bind([40, 47, 53])], ["fps", _fps]]:
+	for p: Array in [["heads", _heads], ["knees", _knees], ["holds", _holds], ["teeps", _teeps], ["push", _push], ["l3", _l3], ["fights0", _fights.bind([3, 8, 14])], ["fights1", _fights.bind([21, 25, 34])], ["fights2", _fights.bind([40, 47, 53])], ["fps", _fps]]:
 		if part == "" or part == p[0]:
 			await (p[1] as Callable).call()
 	print("%d / %d close range checks passed" % [checks - fails, checks])

@@ -1417,7 +1417,7 @@ const CONTROLS: Array = [
 		["LB + X / Y", "Q + J / I", "Left / right hook"],
 		["RB + X / Y", "Shift + J / I", "Left / right uppercut"],
 		["LT + X / Y", "E + J / I", "Body jab / body cross"],
-		["RT + LB + X", "Space + Q + J", "Push-off (both hands, close)"],
+		["LS click", "F", "Push-off (both hands, close)"],
 	]],
 	["LEGS", [
 		["A", "K", "Lead leg kick"],
@@ -1646,7 +1646,7 @@ static func _detect_scheme() -> int:
 
 ## "LB + X" -> "L1 + Square" (Godot reads both pads the same way; only the names differ).
 static func _ps_label(text: String) -> String:
-	var t: String = text.replace("RS click", "R3")
+	var t: String = text.replace("RS click", "R3").replace("LS click", "L3")
 	var re: RegEx = RegEx.create_from_string("[A-Za-z0-9]+")
 	var out: String = ""
 	var last: int = 0
@@ -1700,7 +1700,7 @@ func _prompt(text: String, size_px: int = 13) -> Control:
 	var row: HBoxContainer = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 3)
 	var pad: bool = _scheme != SCHEME_KEYS
-	var t: String = text.replace("RS click", "RS") if _scheme == SCHEME_PS else text
+	var t: String = text.replace(" click", "") if _scheme == SCHEME_PS else text # (R3 / L3 says it)
 	var re: RegEx = RegEx.create_from_string("[A-Za-z0-9]+")
 	var plain: String = ""
 	var last: int = 0
@@ -1717,7 +1717,7 @@ func _prompt(text: String, size_px: int = 13) -> Control:
 			var face: bool = w.length() == 1
 			var name: String = w
 			if _scheme == SCHEME_PS:
-				name = "R3" if (w == "RS" and text.contains("RS click")) else String(PS_NAMES.get(w, w))
+				name = {"RS": "R3", "LS": "L3"}[w] if text.contains(w + " click") else String(PS_NAMES.get(w, w))
 			if face:
 				glyph = ButtonGlyph.make(name, ButtonGlyph.STYLE_PS_FACE if _scheme == SCHEME_PS \
 					else ButtonGlyph.STYLE_XBOX_FACE, size_px)

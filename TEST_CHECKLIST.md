@@ -89,7 +89,10 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Knee (hold RT, press A or B) when he ducks low in front of you: it takes him in the face. When he stands or slips aside: it goes to the body or misses.
 - [ ] RB + A and RB + B: left and right foot to the face. Up close it turns into a normal teep. Guard high, slip or duck: it doesn't get you.
 - [ ] LT + RB + A: left push kick to the body, LT + RB + B: right one. Walk in while you do it: a much bigger shove.
-- [ ] RT + LB + X up close: both hands on his chest, he goes back. From further away: nothing but air, and you can be hit.
+- [ ] Walk in and throw the push kick from a step further out than usual: the leg goes out straight, the foot really is on him when it counts. Standing still from there it falls short. Try both legs.
+- [ ] Click the left stick (L3; keyboard F) up close: both hands on his chest, he goes back. From further away: nothing but air, and you can be hit.
+- [ ] Click it while walking, guarding and moving your head: one push per click, never by accident in a normal fight.
+- [ ] RT + LB + X: a left hook now, not a push.
 - [ ] Push him with his back to the fence: he stays inside the cage.
 - [ ] FPS counter bottom right; F3 and Settings switch it off and on, and it remembers.
 
@@ -101,3 +104,7 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] Get hit and hold guard: the hands come up late, not at once. After a hard shot, later still.
 - [ ] Jab-cross still lands together. A long string on someone who covers up or slips doesn't go on for ever.
 - [ ] Your own punches still feel quick and heavy when you aren't hurt.
+- [ ] CPU on Champion: hit him clean once and stop. He often punches straight back, covers up or slips. On Amateur he mostly just takes it.
+- [ ] CPU on Ranked or Champion: hold the low guard (LT + RT) at kicking distance. Now and then he kicks at your head. Hold the high guard: hardly ever.
+- [ ] CPU on Contender or better: keep going to the body. After a few he has the low guard there about half the time, and then his head is open. Mix them up: he guards both.
+- [ ] A few fights on each level: every level feels a step harder than the last, and Amateur no harder than before.

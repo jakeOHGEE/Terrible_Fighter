@@ -144,10 +144,11 @@ static func slip_bit(v: Vector2) -> int:
 
 ## Xbox-style layout (Godot uses Xbox names for every pad):
 ## Left stick = movement (pad_stick), X lead hand, Y rear hand, A teep, B rear leg kick,
-## LB hook, LT body, RB knee, RT block, right stick = head movement (flick it for a quick slip).
-## Call it once per tick: the flicks are timed by the calls. `turn`: screen_head_turn.
+## LB hook, LT body, RB knee, RT block, right stick = head movement (flick it for a quick slip),
+## left stick click (L3) = push-off.
+## Call it once per tick: the flicks and the click are timed by the calls. `turn`: screen_head_turn.
 static func read_pad(device: int, turn: float = 0.0) -> int:
-	if not Input.get_connected_joypads().has(device):
+	if not Input.get_connected_joypads().has(device) and not test_pads.has(device):
 		return 0
 	var b: int = 0
 	if Input.is_joy_button_pressed(device, JOY_BUTTON_X): b |= FightInput.LEAD
@@ -158,13 +159,38 @@ static func read_pad(device: int, turn: float = 0.0) -> int:
 	if Input.is_joy_button_pressed(device, JOY_BUTTON_RIGHT_SHOULDER): b |= FightInput.MOD_CLOSE
 	if Input.get_joy_axis(device, JOY_AXIS_TRIGGER_LEFT) > TRIGGER_THRESHOLD: b |= FightInput.MOD_BODY
 	if Input.get_joy_axis(device, JOY_AXIS_TRIGGER_RIGHT) > TRIGGER_THRESHOLD: b |= FightInput.BLOCK
+	if (b & FightInput.PUSH_OFF_CHORD) == FightInput.PUSH_OFF_CHORD:
+		b &= ~FightInput.MOD_CLOSE # on the pad only L3 pushes (owner's choice): with X this is the left hook
 	if not _flicks.has(device):
 		_flicks[device] = {}
+		_clicks[device] = {}
+	b = push_click(_clicks[device], b, Input.is_joy_button_pressed(device, JOY_BUTTON_LEFT_STICK))
 	return b | head_from_stick(_flicks[device],
 		Vector2(Input.get_joy_axis(device, JOY_AXIS_RIGHT_X), -Input.get_joy_axis(device, JOY_AXIS_RIGHT_Y)), turn)
 
 
 static var _flicks: Dictionary = {} # device -> what head_from_stick remembers for it
+static var _clicks: Dictionary = {} # device -> what push_click remembers for it
+static var _key_click: Dictionary = {} # ...and for the F key
+static var test_pads: Array[int] = [] # tests: read these pads though the system doesn't list them
+
+
+## The push-off button (L3, F): one click presses the push-off's own buttons (FightInput.PUSH_OFF_CHORD) for
+## one tick, whatever else is held; the sim never knows which button it was. Only one tick: a stick kept
+## pressed in (easy to do while walking) must not hold the guard up or throw another. `b` = the other buttons
+## this tick, `mem` = this pad's memory between calls (starts as {}).
+static func push_click(mem: Dictionary, b: int, down: bool) -> int:
+	if down and not bool(mem.get("down", false)):
+		mem["due"] = true
+	mem["down"] = down
+	if bool(mem.get("due", false)):
+		if bool(mem.get("lead", false)):
+			b &= ~FightInput.LEAD # X is still down from a jab: let go of it for a tick, or this is no new press
+		else:
+			mem["due"] = false
+			b = (b & ~FightInput.MOD_BODY) | FightInput.PUSH_OFF_CHORD # (LT would make it a body jab)
+	mem["lead"] = (b & FightInput.LEAD) != 0
+	return b
 
 
 ## The head bits for one tick of the right stick (x right, y up on screen; `turn` = screen_head_turn, 0 =
@@ -209,6 +235,9 @@ static func read_keyboard(turn: float = 0.0) -> int:
 	if Input.is_physical_key_pressed(KEY_E): b |= FightInput.MOD_BODY
 	if Input.is_physical_key_pressed(KEY_SHIFT): b |= FightInput.MOD_CLOSE
 	if Input.is_physical_key_pressed(KEY_SPACE): b |= FightInput.BLOCK
+	var pushes: int = FightInput.BLOCK | FightInput.MOD_HOOK | FightInput.LEAD
+	if (b & pushes) == pushes: b |= FightInput.PUSH_OFF_CHORD # Space + Q + J pushes, as it always did
+	b = push_click(_key_click, b, Input.is_physical_key_pressed(KEY_F))
 	var arrows: int = 0
 	if not _arrows_held:
 		_arrow_turn = turn

@@ -260,7 +260,14 @@ static func reach_of(a: Object, move_id: int) -> int:
 		r -= maxi(0, -a.head_y) * Cfg.LEAN_BACK_REACH_MM / 1000
 		r -= a.move_hurt * Cfg.HURT_REACH_MM / 1000 # thrown hurt: no legs under it
 		r = maxi(r, Cfg.MIN_SEPARATION_MM + 20) # chest to chest it still gets there
-	return r
+	return r + surge_reach(a, move_id)
+
+
+## What a momentum teep (thrown walking in) has on top of a standing one's range.
+static func surge_reach(a: Object, move_id: int) -> int:
+	if a.move_surge == 0 or not MoveDB.is_teep(move_id):
+		return 0
+	return int(Cfg.MOMENTUM_TEEP_REACH_MM[0 if move_id == MoveDB.TEEP else 1][a.weight_class])
 
 
 ## Punching power (per mille) from this head position: a slip loads one side (left: the lead hand,

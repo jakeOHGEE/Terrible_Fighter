@@ -37,9 +37,9 @@ const REAR_TEEP_CHORD: int = MOD_BODY | MOD_CLOSE | KICK_REAR
 ## way to throw the right knee; the knees are on the guard button below.)
 const HIGH_TEEP_CHORD: int = MOD_CLOSE | KICK_LEAD
 const REAR_HIGH_TEEP_CHORD: int = MOD_CLOSE | KICK_REAR
-## Push-off: guard and hook modifier held, lead hand (RT + LB + X / Space + Q + J). Let go of the guard for
-## the lead hook.
-const PUSH_OFF_CHORD: int = BLOCK | MOD_HOOK | LEAD
+## Push-off: L3 on the pad, F (or Space + Q + J) on the keyboard. PadInput turns those into this set of bits,
+## which no pad buttons give by themselves: RT + LB + X is the lead hook.
+const PUSH_OFF_CHORD: int = BLOCK | MOD_HOOK | MOD_CLOSE | LEAD
 
 ## The knees: hold the guard and press a kick button. RT + A / Space + K is the left (lead) knee,
 ## RT + B / Space + L the right (rear) one. Any other modifier picks its own strike, so
@@ -80,7 +80,7 @@ static func strike_from(pressed: int, held: int) -> int:
 	if pressed & LEAD:
 		if held & MOD_BODY:
 			return MoveDB.BODY_JAB
-		if (held & (BLOCK | MOD_HOOK)) == (BLOCK | MOD_HOOK):
+		if ((held | LEAD) & PUSH_OFF_CHORD) == PUSH_OFF_CHORD:
 			return MoveDB.PUSH_OFF
 		if held & MOD_HOOK:
 			return MoveDB.LEAD_HOOK

@@ -75,7 +75,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | LT + RB + B | Right body teep (`FightInput.REAR_TEEP_CHORD`); any teep thrown walking forward = momentum teep |
 | RT (hold) + A / B | Lead (left) knee / rear (right) knee |
 | RB + A / RB + B | Left / right high teep (`HIGH_TEEP_CHORD` / `REAR_HIGH_TEEP_CHORD`) |
-| RT + LB + X | Push-off (`PUSH_OFF_CHORD`) |
+| Left stick click (L3 / LS click) | Push-off (`PUSH_OFF_CHORD`, pressed for one tick by `PadInput.push_click`) |
 | RT (hold) | High guard (head) |
 | RT + LT (hold) | Low guard (body and legs) |
 | Right stick (held, any direction and depth) / flicked | Head movement / quick slip that way ON SCREEN (toward him = dip, away = lean back, across = slip) |
@@ -84,7 +84,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 
 Controller ownership: P1 is the first pad to press a button (plus any pad pressed in the same tick, i.e. Windows/Steam duplicates). P2 stays the AI until a different pad presses Start. Extra or virtual devices can no longer switch the AI off (that was the "AI doesn't fight in the exe" bug: P2 used to go to any pad in slot 1).
 
-Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, E+Shift+K / E+Shift+L left / right body teep, Space+K / Space+L left / right knee, Shift+K / Shift+L left / right high teep, Space+Q+J push-off, F3 FPS counter, Space high guard, Space+E low guard, arrows head movement (tap = quick slip that way on screen), R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
+Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I body, K / E+K / Q+K lead leg / body / head kick, L / E+L / Q+L rear leg / body / head kick, E+Shift+K / E+Shift+L left / right body teep, Space+K / Space+L left / right knee, Shift+K / Shift+L left / right high teep, F (or Space+Q+J) push-off, F3 FPS counter, Space high guard, Space+E low guard, arrows head movement (tap = quick slip that way on screen), R restart, Tab dummy, C camera, P pause, H hide the controls panel. The in-game panel switches between controller and keyboard layouts.
 
 ## Phase 1 mechanics in place
 
@@ -143,7 +143,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Preview of all sounds: `fight_sounds_preview_v0.2.20.wav` (sent to the user, not in the repo).
 - **v0.2.19 - animation steps 2 and 3 (handoff 3, priority 8):**
   - Step 2, humanoid body (`world/HumanBody.gd`, `FighterRig.USE_HUMAN_BODY`): one skinned mesh on a `Skeleton3D`, generated in code (no asset files, exe size unchanged). One flat bone per existing body part (pelvis, chest, neck, upper arms, forearms, thighs, shins, feet); each frame every bone copies its part's transform (`sync`), so the IK, strike poses, aiming, joint limits, springs and hit timing are untouched - only what you see changes. Limbs are lofted tubes with muscle profiles (`PROFILE`: deltoid / biceps, forearm taper, thigh taper, calf, V-taper torso, shorts) and rounded ends; vertices within 30% of a joint are shared with the neighbouring bone (`BLEND_U`, linear blend skinning) so elbows, knees, shoulders, hips, waist and neck bend as one surface. Three surfaces reuse the rig's skin / shorts / leg materials, so damage tint and the hit flash still work. Head and gloves stay their own meshes. The skin is bound to the first standing pose (3rd frame). The old capsules are hidden but still placed (limb colliders and the ragdoll read them). Ragdoll: its capsule pieces are hidden too (except head and gloves) and the skin follows them (`_rag_mesh`), so a knocked-down fighter keeps the humanoid body through the fall, on the canvas and the get-up. The skeleton hangs off the fighter root, not `_body` (which is hidden while ragdolled). Weight classes (body scale) carry through.
-  - Step 3, motion clips (`world/MotionClips.gd`, same key-pose idea as StrikePoses): `guard_bounce` (looped 0.86 s: rocking on the balls of the feet, ~2.6 cm, hands pumping, slight torso sway; the two fighters out of step; less when blocking, mostly gone when tired) and `walk` (driven by each step's own progress, not a clock: shoulders counter-rotate against the stepping foot, hips drop as the weight lands; mirrored for the rear foot). Weights ease in over ~0.25 s and out over ~0.1 s (`CLIP_BLEND_PER_S` / `CLIP_FADE_PER_S`), and drop out for strikes, hits, blocks-in-stun, slips, catches and guard breaks, so responsiveness is unchanged. Visual only.
+  - Step 3, motion clips (`world/MotionClips.gd`, same key-pose idea as StrikePoses): `guard_bounce` (since replaced, see "Guard and blocks"; looped 0.86 s: rocking on the balls of the feet, ~2.6 cm, hands pumping, slight torso sway; the two fighters out of step; less when blocking, mostly gone when tired) and `walk` (driven by each step's own progress, not a clock: shoulders counter-rotate against the stepping foot, hips drop as the weight lands; mirrored for the rear foot). Weights ease in over ~0.25 s and out over ~0.1 s (`CLIP_BLEND_PER_S` / `CLIP_FADE_PER_S`), and drop out for strikes, hits, blocks-in-stun, slips, catches and guard breaks, so responsiveness is unchanged. Visual only.
   - Checks: new `test/check_body.gd` (body built, bones exactly on their parts standing and on the ragdoll pieces when down, capsules hidden, skin visible while down). Reach 16/16, joints 5/5, gait 4/4, poses OK.
 - **v0.2.18 - walking and circling (handoff 3, priority 7):**
   - Cause, measured in CPU-vs-CPU fights at 144 fps (render interpolation on): the gait stepped whenever a foot was 7 cm off its spot (`STEP_TRIGGER` 0.07) with a short stride (half-stride max 14 cm), so every start, stop, slow drift or small turn set off a flurry of tiny quick steps - 46-64 steps under 10 cm in 40 s, 13-19 steps a second while moving. The sim movement (accel/brake, integer mm per frame), the render interpolation (one lerp of 60 Hz positions in `_process`) and the rig's velocity (smoothed from the render position) were checked and are not the problem: there's one source of motion (the sim), the rig only follows it. The CPU's in-and-out rhythm around its range is deliberate and has a +-110 mm deadband.
@@ -417,10 +417,56 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - **Which hand:** they face each other, so a rear leg is held with the lead hand and a lead leg with the rear one (`MoveDB.catching_hand`). Rig: `_hold_spot` is one place both rigs work out the same way; the shin is laid there (`_held_foot`, at `HELD_SPEED`) and the hand hooks under it (`_hold_w`).
 - **Knees and heads:** no rule about ducking. `HeadMove.head_place` says where a head is in mm (height, side, forward; dips, slips, low guard and body punches all move it; `check_close_range` compares it with the drawn head) and `knee_finds_head` asks whether the kneecap's path goes through it: low enough (`KNEE_TOP_MM`), on its line, at its depth. A shallow dip or a dip off to the side isn't there. Rig: `_aim_knee` with `plan.into`.
 - **High teeps:** `LEAD_HIGH_TEEP` 18, `REAR_HIGH_TEEP` 19: slower and dearer than the teeps, can be blocked high, slipped, or walked under; closer than `HIGH_TEEP_MIN_RANGE_MM` it is thrown as a plain teep (there is no room to get the foot up). `_sole_clear` stops the sole on the surface, `_sole_ends` pulls the toes up (all four teeps).
-- **Push-off:** `PUSH_OFF` 20, no damage. `_apply_push_off` uses the normal `push_x/y` slide, so the fence and bodies stop it; low guard halves it, one leg / a stumble adds to it, tired arms lose some, a man already on the fence takes the rest himself. His stun is shorter than the pusher's recovery (never a free hit), a whiff is wide open. Kind `pushed`, event `pushed`. Rig: `_push_aim` puts both palms on the chest (`_palm`: the only thing allowed to bend the wrist past `WRIST_BEND_MAX`). RT held + LB + X used to be a lead hook out of the guard: let go of RT for that one now.
+- **Push-off:** `PUSH_OFF` 20, no damage. `_apply_push_off` uses the normal `push_x/y` slide, so the fence and bodies stop it; low guard halves it, one leg / a stumble adds to it, tired arms lose some, a man already on the fence takes the rest himself. His stun is shorter than the pusher's recovery (never a free hit), a whiff is wide open. Kind `pushed`, event `pushed`. Rig: `_push_aim` puts both palms on the chest (`_palm`: the only thing allowed to bend the wrist past `WRIST_BEND_MAX`). RT held + LB + X is a lead hook out of the guard again (see the next section).
 - **Body teeps on LT + RB + A / B** (owner's choice, was LB + RB + A / B, which now falls through to the high teeps). Checked before RB (high teep) and LT (body kick) in `strike_from`. No guard in the chord, so his walk keeps its speed and walking in is a momentum teep.
 - **FPS counter:** `DebugArena._update_fps` (`Engine.get_frames_per_second`, four times a second). F3 or Settings, saved as `video/show_fps`. The controls panel has three pages now (the System section had not been on any of them).
 - **Tests:** SimScenarios (caught guard, letting go, knees by height and line, high teeps, push-off, replay) and `test/check_close_range.gd` (`CLOSE_PART`).
+
+## Push-off on L3, momentum teep that reaches out (uncommitted on `main`, no version bump)
+
+- **Push-off = left stick click / F** (owner's choice: L3 only on the pad; F added, Space + Q + J kept). `PadInput.push_click` turns one click into the chord for exactly one tick, so holding L3 doesn't repeat. `PUSH_OFF_CHORD` is now BLOCK + MOD_HOOK + MOD_CLOSE + LEAD (MOD_CLOSE is new): no pad or key combination makes it by itself, so RT + LB + X falls through to the lead hook. `read_pad` takes RB out of RT + LB + RB + X for the same reason. A push drops LT for its tick, and lets go of X for one tick first if it is held. The CPU uses the constant and pushes as before. A recording made before this that has a push-off in it would play a hook there.
+- **Momentum teep reach:** `MOMENTUM_TEEP_REACH_MM` = [left leg, right leg] x [Light, Middle, Heavy], added by `HeadMove.surge_reach` inside `reach_of`, which the hit test and the rig both use. Lands from 1380 / 1450 mm (Middle and Heavy), 1280 / 1370 (Light, shorter legs); standing teep still 1150. These are close to where the drawn foot stops reaching (about 1405 / 1500 Middle), so don't raise them without `check_momentum_teep`. Heavy could reach further but gets no more than Middle on purpose.
+- **Rig:** legs keep their fixed length. `_teep_hips` moves the hips (`TEEP_HIPS_IN` 0.14 m forward at most, `TEEP_HIPS_BACK` 0.07 back) so the leg is `TEEP_STRAIGHT` of its full length when the sole lands; before, the knee was still bent to about 94 degrees. On a man leaning back it lands `TEEP_LOWER` lower on the trunk (his ribs are out of reach, his belly isn't).
+- **Measured:** CPU v CPU fights are identical to before (the CPU throws from `KICK_RANGE_MM`, so never from the new distance). A script that only walks in and teeps still loses: about 1 fight in 4 won v Amateur (was 1 in 15), 3 of 35 v level 3 (was 0 of 34), 0 of 20 v Champion.
+- **Known, older:** a STANDING left teep from its full 1150 mm on a man leaning back can count with the foot up to 6 cm short.
+- **Tests:** `check_momentum_teep` (`SURGE_PART`), `CLOSE_PART=l3` in `check_close_range` (real pad and key events through the whole game), `test_momentum_teep_reaches_out` in SimScenarios.
+
+## Guard and blocks (uncommitted on `main`, look only, `sim/` untouched, no version bump)
+Owner's brief: the guard stood still and every block looked the same; the block should depend on the strike and its side.
+- **Which block:** `world/GuardPoses.gd`. `coming()` reads the opponent's strike off the sim (committed, will arrive within 17 ticks, in range), `block_for()`
+  picks the block, `near_side()` the arm: his left comes in on this fighter's right. Jab / cross = parry, hooks = ear cover, uppercuts / high teeps / knee to a
+  lowered head = cross-arm, head kicks = double forearm, body jab = low parry, body cross = elbow in front, body kicks = forearm to the ribs, teeps / knees =
+  press down, leg kicks = shin check. No strike, or one this guard doesn't stop = the plain high / low guard. Poses are written once (near = right) and mirrored.
+- **Change a block:** its line in `POSES` (hands, elbows, backs of the hands, trunk, what stops the strike, how it gives). Closer than ~1 m the hands are held
+  back (`CLOSE_*`): reaching out there puts his glove where the punch starts, and the fist sinks into it.
+- **Rig:** `_update_block` (kind, side, hold after impact), `block_contact` (the glove, forearm or shin the strike is aimed at), springs do the blending. A blocked
+  leg kick now lands on the raised shin (it was drawn onto a glove). The shin check is shown for every leg kick into a low guard, as the sim hurts the kicker
+  for all of them; the timed tap still lifts the shin on its own. No special block while he throws his own strike. `_uncross`: crossed forearms open past each other.
+- **Between exchanges:** `world/GuardMotion.gd` replaces the `guard_bounce` loop: weight rocking over planted feet, hands on their own clock, small gestures
+  (clips in `MotionClips.gd`), tighter close in, looser far off, slower tired, gone in 0.1 s when anything happens. `still = true` holds it for a test
+  (`check_head_movement` poses and lean-back do: they compare with one stance).
+- **Walking and pressure (`_walk_and_pressure`):** forward = lead hand out in front, back = both home and higher, circling = the hand on the side he walks
+  into comes up. `_pressure` on the rig (0..1) rises with each strike coming in and each one landing, fades in about two seconds, closes the guard up and
+  quiets the gestures. Gestures come in a scrambled order (never the same twice running, size and gap vary), the same every time.
+- **Defensive styles:** `GuardPoses.STYLES` (standard, high, mid, tight, wide, muay_thai): offsets on the free and the plain raised guard. Set `guard_style` on a
+  fighter's rig; everyone is "standard" and no menu sets it yet. The blocks that answer a strike are the same for all.
+- **Measured, old -> new, standing 12 s:** lead glove range 5.9 x 2.8 x 5.0 -> about 16 x 14 x 23 cm, head 3.4 x 1.0 x 4.9 -> about 6 x 5 x 10 cm.
+- **Same fights:** six CPU v CPU seeds, 1500 ticks each, checksum on every tick identical to the version before.
+- **References:** Evolve MMA's Muay Thai block pages, FightCamp's block / catch / parry page, photo searches per block.
+- `check_ragdoll_weight` "head to feet" (limit 1.10 m) sits on its limit: the untouched version gives 1.09-1.11 m when the knockdown starts a few frames
+  later. A changed stance moves it the same way; it is chance, not a fault.
+- Same for `check_gloves` fights "gloves rest on the canvas" (3.5 cm; a loose forearm slaps the floor: 4 of 90 knockdowns before, 8 of 90 after) and `check_fighter_mesh`
+  "shorts" (4.2; that test plays an unseeded fight, the same seeds gave x4.7 before and after). Run them again before looking for a fault.
+- **Trap:** a hand across his chest and close to it (under ~0.2 m in front of the shoulder) leaves the elbow nowhere to go: it flips behind him for a frame and
+  the shoulder skin stretches. So the cross-arm keeps its distance even close in (`pose`), and `check_guard` watches the elbows.
+- **Body blocks made bigger (owner: "i dont see the body block animations that much"):** he stood upright with his gloves at his chest, so they looked like the
+  normal stance. Low parry, elbow, ribs and press now use the whole body: knees dip, trunk folds over the blow (15-24 deg from the low guard, was hardly any), head
+  drops 11-14 cm, elbow down to the hip. New per pose `give_off` = the hips shoved by the blow; `BODY_HOLD` 0.26 s and `BODY_GIVE_FADE` 5 keep it on screen
+  longer (`GuardPoses.is_body`). `check_guard` fails if a body block folds under 8 deg or 5 cm. Same seeds, same fights (4 seeds, 4000 ticks). Heads stay 36 cm
+  apart at the closest (21 = touching); push-offs right after a blocked body shot still land with both palms (60 of 60).
+- **Why they are still rare:** in four CPU v CPU fights (level 3) 59 of 333 strikes went to the body, and the low guard was up 0-2% of the time. That is the CPU, not the look.
+- New test `test/check_guard.gd`: right block and side in time, no snaps, never still, feet planted, walking / pressure / styles,
+  both fighters in a long CPU fight, same seed = same fight. Parts side by side: env `GUARD_PART` = blocks | idle | shape | fight.
 
 ## Brawling, phase 2: graded hits, punching through, fighting back hurt (uncommitted on `main`, no version bump)
 
@@ -436,6 +482,45 @@ Owner's brief "Dynamic Brawling & Combat Momentum". Phase 1 was the audit, this 
 - **Measured, before -> after.** Two scripted fighters swinging at each other (40 bouts): clean hits on a man still locked 58% -> 29%, runs of 3+ unanswered hits 65% -> 52%, the exchange changes hands every 3.3 s -> 1.9 s, 0% -> 11% of mid-punch hits punched through, knockdowns 125 -> 114. CPU v CPU (24 fights a level): hits answered within 10 frames 2.6 / 4.9 / 5.2% -> 7.3 / 8.6 / 10.1% (Amateur / Contender / Champion), knockdowns per fight 3.4 / 4.4 / 4.8 -> 3.6 / 4.2 / 5.3.
 - **Known:** the CPU doesn't use any of this on purpose yet: it still waits about half a second after being hit before it throws (phase 4). A tight jab-cross-hook-cross at chest-to-chest range can still floor a man who only punches back; covering up or slipping gets him out.
 - **Tests:** 11 new sim tests (`test_hit_grades_follow_power` to `test_brawl_replays_and_rolls_back`), `test/check_brawling.gd` (`--fixed-fps 60`, 21 checks). No old sim test had to change its expectation. `check_knees` fights use new seeds (no knee landed in the old ones); `check_gloves` leaves the push-off's open palm out of the wrist limit and allows 2.1x instead of 2x a depth limit for a single frame; `check_strike_flow` `HAND_SNAP` 0.17 -> 0.175.
+
+## Brawling, phase 4: the CPU brawls, even steps between the levels (uncommitted on `main`, `sim/DummyAI.gd` and tests only, no version bump)
+
+No change to health, damage or any fight rule: only what the CPU decides. Seeded CPU fights differ from before.
+
+- **After a clean hit (`nerve`, % per hit):** it used to drop its plan and wait out its normal pause (about half a second). Now, `DECIDE_LEFT` frames before the lock ends and never sooner than its reaction time, `_decide` looks at what he is doing. Still coming (seen for at least `react` frames): throw through it if that would hold, else slip it or cover up. Not coming: fire back (`_fire_back_with`; knocked out of range it steps in with it, `ANSWER_STEP_MM`), less often when hurt or tired, else cover up. Decided at the END of the lock on purpose: choosing at the moment of the hit made Ranked lose 13 of 16 to its old self, it kept punching into the rest of the combination.
+- **Pressing while locked:** the first punch goes into the sim's buffer, `_fired_back` keeps the rest of the plan alive through the lock and keeps the guard button up until it is out (a fresh guard press calls off a queued strike).
+- **Punching through (`brawl`, % of strikes seen):** `_throw_through` asks the real rule (`Reaction.strike_hold`, on a scratch `FighterState`) which punch would land first or hold. His strike counts x `MULT_CAUGHT_MID_STRIKE`: it lands in the middle of ours. So it is mostly slower shots; nobody sees a jab in time to walk through it. Most of what is punched through still comes from both men letting their hands go.
+- **Head kicks (`headkick`, % per look, every `HEAD_KICK_LOOK` frames):** only with room for the leg (`HEAD_KICK_MIN_RANGE_MM`) and a reason (`_head_is_open`: rattled, guard low or broken, worn out), never into a high guard, never tired or hurt. The combination hook + head kick could never be one (a hook only reaches from where the leg has no room, it came out as a body kick), it is jab + head kick now.
+- **Tests:** `test_better_ai_answers_a_hit_sooner`, `test_ai_throws_through_only_what_it_can` (plays each one out in the sim), `test_ai_head_kicks_make_sense`; the "only get better" test covers the new numbers by itself.
+- **Levels.** Amateur's old numbers are untouched. What wins fights, tried one group at a time on Ranked v Contender: guessing wrong less often (`wrong`) most, then `pace` and `defense`, then `counter`; faster reactions and `reads` hardly. The steps above Amateur were widened with those.
+
+| Higher level wins | Before (160 fights) | After (240, 240, 300, 300) | After, with the L3 / teep work (200) |
+|---|---|---|---|
+| Prospect v Amateur | 69% | 72% | 64% |
+| Contender v Prospect | 60% | 70% | 65% |
+| Ranked v Contender | 58% | 72% | 68% |
+| Champion v Ranked | 75% | 67% | 75% |
+
+  None of these fights were used for tuning. 200 fights are good to about 6-7 points either way, so don't tune on differences smaller than that.
+- **Amateur is no harder:** new v old Amateur 126-114; the old Prospect beats the new one 72% and beat the old one 69%. A random masher won 15 of 240 against it (14 of 160 before), 0 of 240 against Champion.
+- **How it fights, before -> after (Ranked v Contender, Ranked's side):** clean hits answered within half a second 17% -> 29%, head kicks thrown a fight 0.5 -> 2.1 (0.9 land), hits punched through a fight 6.7 -> 7.5. Amateur throws about 0.6 head kicks a fight.
+- **Judges, not touched on purpose (owner to decide):** 5 of 640 fights went to a decision before, 13 of 1080 after.
+- **Test changes:** `_ai_at_stamina` keeps knockdowns out of the comparison (the fresh CPU now floors the man who just stands there, and the count drowned what is measured; what is asked of the CPU is the same). `test_cpu_uses_the_new_options` runs twelve fights instead of six: push-offs are rare (33 in 36 fights with the old and the new CPU).
+- **Full test list (with the L3 / teep and guard work, as it was at 12:00):** what is left failing isn't this: `check_ragdoll_weight` "stretched out", `check_menu_buttons` "pad 0", and two checks of drawn CPU fights that go over a limit in some fights with either CPU: `check_gloves` fights (3 of 4 sets of seeds new, 4 of 4 old), `check_head_movement` fights (2 of 5 sets new, 1 of 4 old).
+- **Not done:** the CPU doesn't use the momentum teep's new reach. A script that keeps its distance, throws one-twos and guards on time still beats it easily (Amateur 231 of 240, Contender 207 of 240; before 158 and 150 of 160).
+
+## The CPU guards its body (22 Dec 2026, uncommitted on `main`, `sim/DummyAI.gd` and tests only)
+
+Owner: "the cpu fighters need to block their body more". Only what the CPU decides; seeded CPU fights differ from before.
+
+- **Why it didn't:** a body shot can't be slipped, so the slip share of its defence did nothing there: it tried to defend about half as often as against a head shot. And a guard held on a guess was the high one unless you threw a lot more low than high.
+- **Now (`_react_to`):** against a body shot the slip chance goes into the low guard (`BODY_COVER_PM`). Someone who keeps going there (`HABIT_STRONG`) meets `BODY_HABIT_BLOCK` more low guards and `BODY_HABIT_WRONG_PM` as many wrong-height guesses.
+- **Guessing (`_guess_zone`):** high or low is picked by how often you go to the body (legs count half), held for `GUESS_FRAMES`, at most `GUESS_LOW_MAX_PM` low, more when its body is sore. It never overrides a guard already up for a strike it sees.
+- **Body shots stopped, before -> after** (scripted attacker, 20 fights each): only body shots: Amateur 8 -> 10%, Contender 42 -> 54%, Champion 52 -> 56%. Head and body mixed, Contender: body 35 -> 46%, head 39 -> 29% (the price of a lower guard).
+- **Steps between the levels:** 75% (112 fights), 70% (112), 67% (212), 68% (100). Letting it guess low as often as legs AND body are hit pulled Champion v Ranked down to 57%: that is why legs count half.
+- **Tests:** new sim `test_cpu_guards_its_body` (227 total); `check_knees` fights use new seeds (no knee landed clean in the old ones; knees are about as common: 1.9% of strikes rear, 1.7% lead).
+- **Glove flip, fixed (`world/FighterRig.gd`, looks only):** hit while covering up, an elbow could swing across in one frame and the glove flipped 83-155 deg (3 times in 30 fights of 25 s, since the guard rework). `_swing_elbow` kept the elbow as an angle from the arm's `allowed` direction; with the glove knocked in tight across him the arm lines up with that direction, which then spins round the arm. `_elbow_at` now keeps the direction itself and carries it along with the arm. 30 fights after: worst 47 deg; none over 45 at 144 fps (12 fights).
+- **`check_gloves` `SPIN_DEG` 45 -> 55:** a folded arm with the glove passing his own shoulder turns 47-51 deg for a frame now and then, in v0.2.37 too (2 in 39 fights). The flip still fails it.
 
 ## Presentation (not part of the deterministic sim)
 
@@ -471,7 +556,7 @@ Owner's brief "Dynamic Brawling & Combat Momentum". Phase 1 was the audit, this 
 - **From the active-ragdoll toolkit** (`active_ragdoll.zip`): its wound record (place, severity, open / closed, re-openable), clotting and merging capped pools are ported. The package itself isn't installed: its float / `randf()` damage model would break the deterministic sim, and its `Subject` humanoid would replace FighterRig's own Jolt ragdoll.
 - Tests: 15 new sim tests; `test/check_blood.gd` (`--fixed-fps 60`, 16 checks). `check_leg_reach`'s CPU fight part is seeded from the clock and fails now and then (3 of 8 runs on the code before this change).
 
-## Temporary fighter model (on local `main`, commits 324cf44 and 8e34455, not pushed; look only, no version bump)
+## Temporary fighter model (on `main`, commits 324cf44 and 8e34455; look only, no version bump)
 
 Owner's brief: less capsule, more human, still a placeholder. Rig, sim, animation, blood and damage code untouched; `FighterRig.gd` was not edited.
 

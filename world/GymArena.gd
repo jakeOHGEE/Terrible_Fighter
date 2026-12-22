@@ -77,13 +77,14 @@ func _build_lighting() -> void:
 	add_child(we)
 
 	# Main light: one shadowed spot straight down over the ring (the lamps over the ring).
+	# It has to hang below the lamp shades (_build_lamps), or they block it: no light, no shadows.
 	var spot: SpotLight3D = SpotLight3D.new()
-	spot.position = Vector3(0, FLOOR_Y + ROOM_HEIGHT - 0.6, 0)
+	spot.position = Vector3(0, FLOOR_Y + ROOM_HEIGHT - 0.9, 0)
 	spot.rotation_degrees = Vector3(-90, 0, 0)
 	spot.spot_angle = 62.0
 	spot.spot_range = 8.0
 	spot.spot_attenuation = 0.6
-	spot.light_energy = 7.0
+	spot.light_energy = 2.4
 	spot.light_color = Color(1.0, 0.95, 0.86)
 	spot.shadow_enabled = true
 	spot.shadow_blur = 1.5

@@ -72,6 +72,10 @@ const MOMENTUM_TEEP_PUSH_CAP_MM: int = 900     # 2x the lead teep's push: the re
 # backward shuffle the feet can keep up with, not a 7 m/s glide. Small pushes are unaffected.
 const PUSH_SLIDE_MAX_MM: int = 50
 const MOMENTUM_TEEP_LUNGE_MM: int = 120        # extra step-in during the wind-up
+# ...and the leg goes out straight with the hips behind it: lands from this much further than a standing teep
+# [left leg, right leg] for [Light, Middle, Heavy]: the right hip turns through, so that foot gets further, and a light
+# man's legs are shorter. As far as the DRAWN foot really gets (test/check_momentum_teep.gd holds it to that).
+const MOMENTUM_TEEP_REACH_MM: Array[Array] = [[130, 230, 230], [220, 300, 300]]
 const MOMENTUM_TEEP_COST_PERMILLE: int = 200   # +20% stamina
 const MOMENTUM_TEEP_WHIFF_STUMBLE: int = 14    # frames of stumble (no moving / striking) after a miss
 # Missing costs more than landing or being blocked.
@@ -223,7 +227,7 @@ const CATCH_HOLD_FRAMES: int = 45        # the kicker hops on one leg this long 
 const CATCH_DROP_FRAMES: int = 18        # 0.3 s: his hands fly out for balance, then he can guard again
 const CATCH_HOP_STAMINA: int = 12        # per frame the kicker is held
 const CATCH_PULL_TO_MM: int = 820        # the caught kicker is dragged in to this distance
-# Push-off (RT + LB + X): MoveDB.PUSH_OFF has its range, frames and distance; this is what changes it.
+# Push-off (L3 / F): MoveDB.PUSH_OFF has its range, frames and distance; this is what changes it.
 const PUSH_OFF_BRACED_PERMILLE: int = 500   # against a low guard: he is sat down into his stance
 const PUSH_OFF_ONE_LEG_PERMILLE: int = 1250 # mid-kick, or with a leg held
 const PUSH_OFF_STUMBLE: int = 24            # ...and he has to find his feet

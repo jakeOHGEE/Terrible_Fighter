@@ -312,7 +312,7 @@ func _controls() -> void:
 			["Space + Q + K", KEY_K, MoveDB.LEAD_HEAD_KICK, [KEY_SPACE, KEY_Q]],
 			["Space + E + K", KEY_K, MoveDB.LEAD_BODY_KICK, [KEY_SPACE, KEY_E]], ["Q + K", KEY_K, MoveDB.LEAD_HEAD_KICK, [KEY_Q]],
 			["Shift + K", KEY_K, MoveDB.LEAD_HIGH_TEEP, [KEY_SHIFT]], ["Shift + L", KEY_L, MoveDB.REAR_HIGH_TEEP, [KEY_SHIFT]],
-			["Space + Q + J", KEY_J, MoveDB.PUSH_OFF, [KEY_SPACE, KEY_Q]]]:
+			["Space + Q + J", KEY_J, MoveDB.PUSH_OFF, [KEY_SPACE, KEY_Q]], ["Q + J", KEY_J, MoveDB.LEAD_HOOK, [KEY_Q]]]:
 		for h: Key in c[3]:
 			_key(h, true)
 		await process_frame
@@ -339,7 +339,7 @@ func _controls() -> void:
 func _fights(part: int) -> void:
 	print("CPU fights:")
 	# (The first eight fights in which a knee lands clean. When the fight rules change, pick them again.)
-	await _drawn([3, 4, 6, 7] if part == 0 else [8, 9, 14, 15])
+	await _drawn([1, 5, 12, 13] if part == 0 else [14, 15, 20, 21])
 
 
 func _usage() -> void:

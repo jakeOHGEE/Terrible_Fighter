@@ -33,7 +33,7 @@ const DEEP_CM: float = 3.5        # ...and no deeper than this (the padding give
 const SELF_CM: float = 2.4        # his own head, trunk and other glove
 const BODY_CM: float = 4.2        # the opponent's head and trunk
 const GLOVE_CM: float = 4.8       # glove on glove
-const SPIN_DEG: float = 45.0      # a glove's turn in one frame, on top of what the forearm does (41 is the worst seen: an arm folded tight in a hard recoil)
+const SPIN_DEG: float = 55.0      # a glove's turn in one frame, on top of what the forearm does (an arm folded tight, the glove passing his own shoulder: 47-51 in 1 fight of 20, v0.2.37 too; a real flip is 80 and up)
 const LEAD_OFF_CLOSE: float = 52.0 # a straight at arm's-folded range (under 77 cm, chest to chest) can't point straight ahead
 
 const LIMITS: Dictionary = {"into his own head (cm)": SELF_CM, "into his own trunk (cm)": SELF_CM, "his gloves in each other (cm)": SELF_CM,

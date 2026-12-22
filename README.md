@@ -22,7 +22,7 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 | Left / right body teep (push kick) | LT + RB + A / B | E + Shift + K / L |
 | Left / right knee | RT (hold) + A / B | Space (hold) + K / L |
 | Left / right high teep (to the face) | RB + A / B | Shift + K / L |
-| Push-off (both hands, up close) | RT + LB + X | Space + Q + J |
+| Push-off (both hands, up close) | Left stick click (LS / L3) | F (or Space + Q + J) |
 | FPS counter on / off | Settings | F3 |
 | High guard (head) | RT (hold) | Space (hold) |
 | Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
