@@ -86,6 +86,9 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   always on the canvas, first step comes at once, hips stand turned (never square) and square up into strikes,
   heel push-off, support knee bends on kicks. Sim speeds / balance untouched. Not yet seen by the owner. See
   AGENT_NOTES "Weight-transfer pass".
+- Strike animation rework (done, uncommitted on `main`, rig only, from the owner's two fight videos): every punch and kick
+  is driven from the feet and hips, hooks turn the right way, combos carry on from the last strike's turn, moving strikes
+  lean with the travel. Fight results untouched. Not yet seen by the owner. See AGENT_NOTES "Strike animation rework".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
@@ -97,7 +100,7 @@ Remaining phases, in order:
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
-Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks).
+Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.gd` (`--fixed-fps 60`, 149 checks).
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 

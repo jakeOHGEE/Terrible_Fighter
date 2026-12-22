@@ -69,7 +69,11 @@ func _init() -> void:
 	root.add_child(scene)
 	for i in 4: await physics_frame
 	var fails: int = 0
-	for s: Array in STRIKES.slice(int(OS.get_environment("REACH_FROM")) if OS.get_environment("REACH_FROM") != "" else 0):
+	# REACH_FROM / REACH_TO (strike numbers, optional): check only part of the list, so several runs can share it.
+	var from: int = int(OS.get_environment("REACH_FROM")) if OS.get_environment("REACH_FROM") != "" else 0
+	var to: int = int(OS.get_environment("REACH_TO")) if OS.get_environment("REACH_TO") != "" else STRIKES.size()
+	var picked: Array = STRIKES.slice(from, to)
+	for s: Array in picked:
 		var move_id: int = FI.strike_from(int(s[1]), int(s[1]))
 		var m: Dictionary = MoveDB.get_move(move_id)
 		var limb: int = int(m["limb"])
@@ -114,5 +118,5 @@ func _init() -> void:
 		print("  %s  %-15s worst counted-hit gap %5.1f cm | touches out to %d mm | range %d" % [
 			"PASS" if ok else "FAIL", s[0], worst, furthest_touch, int(m["range_mm"])])
 		print("        ", line)
-	print("%d / %d strikes only count on contact" % [STRIKES.size() - fails, STRIKES.size()])
+	print("%d / %d strikes only count on contact" % [picked.size() - fails, picked.size()])
 	quit(1 if fails > 0 else 0)

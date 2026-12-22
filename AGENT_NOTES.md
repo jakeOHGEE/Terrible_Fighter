@@ -330,6 +330,19 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Measured (8 knockdowns, old -> new): to the canvas 0.49 -> ~1.1 s, catch steps 0 -> 2.8, head-to-feet on the canvas 0.93 -> 1.2 m, still no bounce or launch, down by 1.17 s at the latest (get-up starts 2.17 s).
   - `test/check_ragdoll_weight.gd` limits changed on purpose (it asserted the old 0.3-0.7 s dead drop): to the canvas in 0.7-1.6 s and every knockdown down 0.3 s before the get-up, lies still by the get-up, at least one catch step, head to feet >= 1.1 m. A knockdown that never lands now fails the check instead of being averaged in as -1.
 
+- **Strike animation rework (Dec 2026, from the owner's two fight videos; `StrikePoses.gd` + `FighterRig.gd` only, `sim/` untouched, no version bump):**
+  - Every move's keys are load -> drive -> follow-through (s 2.0) -> unwind (s ~2.6). Torso `rot.y`: + = rear side comes forward, - = lead side. The hooks used to turn the WRONG way (away from the punch); fixed, and `PUNISH_HOOK_TURN` with them.
+  - Chain inside the body: hips `HIP_LEAD_FRAMES` ahead of the chest, shoulders `SHOULDER_LAG_FRAMES` behind (`_act["tw"]`). `_shoulder_turn()` is the one place that says where the shoulders are: `_pose` and `_punch_aim` must both use it or punches miss.
+  - Flow: a strike starts from where the last one left the body (`_from`: rot, off, hands, feet), not from the guard. Hands are carried in opponent-facing space, or the returning fist swings ~45 cm out as the shoulders unwind. The blade returns during the recovery (`unwound`).
+  - New key option `"face": true`: position measured facing the opponent, not turned with the torso. `STEP_UP`: the back foot steps under the hips on lead-leg kicks and the teep.
+  - On the move: `DRIVE_*` leans and shifts with the travel, kicks carry walking momentum; at the end of its range a walking punch gets its full turn and step (it landed up to 14 cm short before). `FOOT_DRAG_MAX` caps how fast a strike may drag a planted foot.
+  - Hooks / uppercuts let go of the target once counted and finish their arc; `ARC_SHORT_EXTRA` keeps misses clear. `VARY_*`: small per-strike variation from a counter, no RNG.
+  - New `test/check_strike_flow.gd` (`--fixed-fps 60`, 149 checks): turn direction / size, hips before shoulders, back in stance at the end, no one-frame snaps in 12 combos, 20 moving strikes, guard / walk / feint transitions, contact, foot skid. The old rig passed 100 of the first 145.
+  - Knee first (owner: "the right high kick bends the wrong way and then kicks"): the chamber foot key sat too close to the hip, so the knee flipped across him and up against his chest (thigh 86 deg up). Body and head kicks, both legs, now chamber with the knee ~40 cm in front at hip height, shin folded, and open from there; same on the way back. 4 checks in `check_strike_flow` guard it (thigh never steeper than 60 deg).
+  - `check_reach` also takes `REACH_TO=<n>` (with `REACH_FROM`) so it can run in parallel parts.
+  - `check_ragdoll_weight` changed on purpose: "still moving when the get-up starts" is now allowed for 2 of 6. It is chance: 13 of 90 knockouts on the old rig, 6 of 90 on the new one. Every knockdown must still reach the canvas.
+  - Six seeded CPU v CPU fights end identically on the old and new rig. Known limit (old too): a guard dropping on the exact impact frame leaves the glove up to ~20 cm off the head on that frame; it usually closes over the next 1-3 frames (still over 3 cm after three frames: 2 of 106 hits, 7 before).
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
