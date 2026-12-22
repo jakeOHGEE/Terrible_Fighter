@@ -1,24 +1,21 @@
 extends RefCounted
 ## Animation step 2: a humanoid body for the procedural rig.
 ##
-## One continuous skinned mesh on a Skeleton3D, generated in code (no asset files). Each bone
-## follows one of the rig's existing body parts (the capsules FighterRig already places with
-## its IK, springs and joint limits), so nothing about how the fighter moves or how strikes
-## land changes: this only replaces what you see. The capsules stay as invisible carriers
-## (limb colliders and the ragdoll still read them).
+## One skinned mesh on a Skeleton3D plus a head. Each bone follows one of the rig's existing body parts
+## (the capsules FighterRig already places with its IK, springs and joint limits), so nothing about how
+## the fighter moves or how strikes land changes: this only replaces what you see. The capsules stay as
+## invisible carriers (limb colliders and the ragdoll still read them).
 ##
-## The shape: shoulders and biceps on the upper arm, forearms that taper to the wrist, thighs
-## that taper to the knee, calves, a V-tapered torso and shorts. Vertices near a joint are
-## shared between the two bones that meet there (linear blend skinning), so elbows, knees,
-## shoulders, hips, waist and neck bend as one surface instead of showing separate capsules.
-## The head and the gloves stay their own meshes (they flash / swell on their own).
+## What he looks like is in FighterMesh.gd (temporary art, made in code). It is drawn in one fixed rest
+## pose, so the skin is the same whatever he was doing when it was put on him. Vertices near a joint hang
+## on a helper bone between the two parts that meet there, so elbows, knees, shoulders, hips, waist and
+## neck bend as one surface. The gloves stay their own meshes.
 ##
-## Every vertex also carries where it sits on its own part at rest (UV = x, z; UV2 = height, part), so
-## the blood layer (SkinBlood.gd, blood_skin.gdshader) can paint on the skin and stay on it.
+## Every vertex of the trunk also carries where it sits on its own part at rest (UV = x, z; UV2 = height,
+## part), so the blood layer (SkinBlood.gd, blood_skin.gdshader) can paint on the skin and stay on it. The
+## head is a mesh of its own in the head part's space, which is where the cuts and its blood are placed.
 
-const RINGS: int = 14   # rings along each limb
-const SEGS: int = 16    # vertices around each ring
-const BLEND_U: float = 0.3  # how far along a limb (0..1) the joint blend reaches
+const FighterMesh := preload("res://world/FighterMesh.gd")
 
 ## Body part -> the part at its near (proximal) end.
 const PARENT: Dictionary = {
@@ -27,44 +24,31 @@ const PARENT: Dictionary = {
 	"lead_thigh": "pelvis", "rear_thigh": "pelvis", "lead_shin": "lead_thigh", "rear_shin": "rear_thigh",
 	"lead_foot": "lead_shin", "rear_foot": "rear_shin",
 }
-## Parts whose far (distal) end blends into a child.
-const CHILD: Dictionary = {
-	"pelvis": "chest", "lead_upper": "lead_fore", "rear_upper": "rear_fore",
-	"lead_thigh": "lead_shin", "rear_thigh": "rear_shin", "lead_shin": "lead_foot", "rear_shin": "rear_foot",
-}
-## Which material each part uses: 0 skin (torso, arms), 1 shorts, 2 legs (shins, feet).
+## The parts this body draws (the rig hides their capsules) and the material each one wears:
+## 0 skin (torso, arms), 1 shorts, 2 legs (below the shorts), 3 head.
 const SURFACE: Dictionary = {
 	"pelvis": 1, "chest": 0, "neck": 0, "lead_upper": 0, "rear_upper": 0, "lead_fore": 0, "rear_fore": 0,
-	"lead_thigh": 1, "rear_thigh": 1, "lead_shin": 2, "rear_shin": 2, "lead_foot": 2, "rear_foot": 2,
+	"lead_thigh": 1, "rear_thigh": 1, "lead_shin": 2, "rear_shin": 2, "lead_foot": 2, "rear_foot": 2, "head": 3,
 }
-## Parts blood can run down (UV2.y; 0 = none). The same numbers as the shader's regions, plus one.
-const BLOOD_REGION: Dictionary = {"neck": 2, "chest": 3}
-## Muscle profile along each limb: [u, radius multiplier] keys (u 0 = near end, 1 = far end).
+## Outline of the parts blood runs down: [u, radius multiplier] keys (u 0 = lower end, 1 = upper end).
+## SkinBlood.gd moves the trickles over this simple shape; the skin shows them at the same angle and height.
 const PROFILE: Dictionary = {
-	"lead_upper": [[0.0, 1.0], [0.15, 1.22], [0.55, 1.08], [0.9, 0.88], [1.0, 0.9]],
-	"lead_fore": [[0.0, 1.0], [0.18, 1.2], [0.5, 1.02], [0.88, 0.74], [1.0, 0.8]],
-	"lead_thigh": [[0.0, 1.05], [0.15, 1.12], [0.6, 0.98], [0.9, 0.8], [1.0, 0.85]],
-	"lead_shin": [[0.0, 0.95], [0.28, 1.12], [0.6, 0.9], [0.9, 0.62], [1.0, 0.7]],
 	"chest": [[0.0, 0.84], [0.2, 0.86], [0.6, 1.04], [0.82, 1.1], [1.0, 1.0]],
-	"pelvis": [[0.0, 1.0], [0.5, 1.02], [1.0, 0.95]],
 	"neck": [[0.0, 1.15], [0.5, 1.0], [1.0, 1.0]],
-	"lead_foot": [[0.0, 1.0], [0.4, 1.05], [1.0, 0.85]],
-}
-## Cross-section: x / z radius multipliers (flatter shins/feet, wider chest at the shoulders).
-const SECTION: Dictionary = {
-	"lead_foot": Vector2(1.15, 0.75),
-	"chest": Vector2(1.0, 1.0),
 }
 
 var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
+var head_instance: MeshInstance3D
 var _bones: Dictionary = {}  # part -> bone index
 var _joints: Dictionary = {} # child part -> helper bone index at the joint with its parent
+var _near: Dictionary = {}   # child part -> how far down its own Y axis that joint is (its own units)
+var _rest_scale: Dictionary = {}
 var _root: Node3D            # the rig's body node (the skeleton's space)
 var _parts: Dictionary       # part -> MeshInstance3D carrier
 
 
-## Builds the skeleton and mesh from the parts' current placement (their rest pose).
+## Builds the skeleton and puts the skin on it.
 ## `root` is the fighter node itself (not the body node, which is hidden while ragdolled).
 func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 	_root = root
@@ -72,59 +56,48 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 	skeleton = Skeleton3D.new()
 	skeleton.name = "HumanSkeleton"
 	root.add_child(skeleton)
-	var rest: Dictionary = {}
-	for part: String in SURFACE.keys():
-		var idx: int = skeleton.add_bone(part)
-		_bones[part] = idx
-		var xf: Transform3D = _part_xform(part)
-		rest[part] = xf
-		skeleton.set_bone_rest(idx, xf)
+	var rest: Dictionary = FighterMesh.rest_pose()
+	var skin: Skin = Skin.new()
+	for part: String in SURFACE:
+		var xf: Transform3D = rest[part]
+		_bones[part] = skeleton.add_bone(part)
+		_rest_scale[part] = xf.basis.get_scale()
+		skeleton.set_bone_rest(_bones[part], xf)
+		skin.add_bind(_bones[part], xf.affine_inverse())
 	# Joint helper bones: one at each joint, turned halfway between the two parts. The skin around
 	# a joint follows it, so a bent elbow / knee keeps its thickness instead of pinching thin (the
 	# classic linear-blend-skinning collapse).
-	for part: String in PARENT.keys():
-		var jdx: int = skeleton.add_bone(part + "_joint")
-		_joints[part] = jdx
-		var jxf: Transform3D = _joint_xform(part, {})
-		rest[part + "_joint"] = jxf
-		skeleton.set_bone_rest(jdx, jxf)
-	var skin: Skin = Skin.new()
-	for part: String in SURFACE.keys():
-		skin.add_bind(_bones[part], (rest[part] as Transform3D).affine_inverse())
-	for part: String in PARENT.keys():
-		skin.add_bind(_joints[part], (rest[part + "_joint"] as Transform3D).affine_inverse())
+	for part: String in PARENT:
+		var cm: CapsuleMesh = (parts[part] as MeshInstance3D).mesh
+		var stretch: float = (_rest_scale[part] as Vector3).y
+		# Limbs: exactly the joint (FighterRig._seg_framed draws a part of length L at L / height + 0.15).
+		_near[part] = cm.height * 0.5 - cm.radius if part in ["chest", "neck"] else (stretch - 0.15) * cm.height * 0.5 / stretch
+		_joints[part] = skeleton.add_bone(part + "_joint")
+		var jxf: Transform3D = _joint(rest[part], rest[PARENT[part]], part)
+		skeleton.set_bone_rest(_joints[part], jxf)
+		skin.add_bind(_joints[part], jxf.affine_inverse())
 
-	var mesh: ArrayMesh = ArrayMesh.new()
-	for surf: int in 3:
-		var verts: PackedVector3Array = PackedVector3Array()
-		var normals: PackedVector3Array = PackedVector3Array()
-		var bones: PackedInt32Array = PackedInt32Array()
-		var weights: PackedFloat32Array = PackedFloat32Array()
-		var indices: PackedInt32Array = PackedInt32Array()
-		var uv: PackedVector2Array = PackedVector2Array()
-		var uv2: PackedVector2Array = PackedVector2Array()
-		for part: String in SURFACE.keys():
-			if int(SURFACE[part]) != surf:
-				continue
-			_add_limb(part, rest[part], verts, normals, bones, weights, indices, uv, uv2)
-		var arrays: Array = []
-		arrays.resize(Mesh.ARRAY_MAX)
-		arrays[Mesh.ARRAY_VERTEX] = verts
-		arrays[Mesh.ARRAY_NORMAL] = normals
-		arrays[Mesh.ARRAY_TEX_UV] = uv
-		arrays[Mesh.ARRAY_TEX_UV2] = uv2
-		arrays[Mesh.ARRAY_BONES] = bones
-		arrays[Mesh.ARRAY_WEIGHTS] = weights
-		arrays[Mesh.ARRAY_INDEX] = indices
-		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		mesh.surface_set_material(surf, mats[surf])
+	var look: int = int(root.get("index")) if root.get("index") != null else 0
+	var plain: StandardMaterial3D = StandardMaterial3D.new() # trim, hair, eyes: coloured in the mesh
+	plain.vertex_color_use_as_albedo = true
+	plain.vertex_color_is_srgb = true
+	plain.roughness = 0.8
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "HumanMesh"
-	mesh_instance.mesh = mesh
+	mesh_instance.mesh = FighterMesh.body(look, rest, _bones, _joints)
 	mesh_instance.skin = skin
 	skeleton.add_child(mesh_instance)
 	mesh_instance.skeleton = NodePath("..")
-	for part: String in SURFACE.keys():
+	# The meshes are shared, so each fighter wears his own materials (damage colours, blood) on the instance.
+	for surf: int in FighterMesh.SURFACES:
+		mesh_instance.set_surface_override_material(surf, mats[surf] if surf < mats.size() else plain)
+	head_instance = MeshInstance3D.new()
+	head_instance.name = "HumanHead"
+	head_instance.mesh = FighterMesh.head(look)
+	head_instance.set_surface_override_material(0, (parts["head"] as MeshInstance3D).material_override)
+	head_instance.set_surface_override_material(1, plain)
+	skeleton.add_child(head_instance)
+	for part: String in SURFACE:
 		(parts[part] as MeshInstance3D).visible = false
 	sync({})
 
@@ -133,102 +106,38 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 ## ragdoll, the transform of that part's ragdoll piece (`override`: part -> Node3D).
 func sync(override: Dictionary = {}) -> void:
 	var inv: Transform3D = _root.global_transform.affine_inverse()
-	for part: String in _bones.keys():
+	var now: Dictionary = {}
+	for part: String in _bones:
 		var src: Node3D = override[part] if override.has(part) else _parts[part]
 		var xf: Transform3D = inv * src.global_transform
-		var idx: int = _bones[part]
-		skeleton.set_bone_pose_position(idx, xf.origin)
-		skeleton.set_bone_pose_rotation(idx, xf.basis.get_rotation_quaternion())
-		skeleton.set_bone_pose_scale(idx, xf.basis.get_scale())
-	for part: String in _joints.keys():
-		var jxf: Transform3D = _joint_xform(part, override)
-		var jdx: int = _joints[part]
-		skeleton.set_bone_pose_position(jdx, jxf.origin)
-		skeleton.set_bone_pose_rotation(jdx, jxf.basis.get_rotation_quaternion())
-		skeleton.set_bone_pose_scale(jdx, Vector3.ONE)
+		now[part] = xf
+		_place(_bones[part], xf)
+	head_instance.transform = now["head"]
+	for part: String in _joints:
+		_place(_joints[part], _joint(now[part], now[PARENT[part]], part))
 
 
-## The helper bone between `part` and its parent: at the part's near end, turned halfway between
-## the two parts (skeleton space). `override` as in sync().
-func _joint_xform(part: String, override: Dictionary) -> Transform3D:
-	var inv: Transform3D = _root.global_transform.affine_inverse()
-	var c_src: Node3D = override[part] if override.has(part) else _parts[part]
-	var par: String = PARENT[part]
-	var p_src: Node3D = override[par] if override.has(par) else _parts[par]
-	var cx: Transform3D = inv * c_src.global_transform
-	var px: Transform3D = inv * p_src.global_transform
-	var h: float = ((_parts[part] as MeshInstance3D).mesh as CapsuleMesh).height
-	var cm: CapsuleMesh = (_parts[part] as MeshInstance3D).mesh
-	var near_end: Vector3 = cx.origin - cx.basis.y * (h * 0.5 - cm.radius)
-	var qc: Quaternion = cx.basis.orthonormalized().get_rotation_quaternion()
-	var qp: Quaternion = px.basis.orthonormalized().get_rotation_quaternion()
+func _place(bone: int, xf: Transform3D) -> void:
+	skeleton.set_bone_pose_position(bone, xf.origin)
+	skeleton.set_bone_pose_rotation(bone, xf.basis.get_rotation_quaternion())
+	skeleton.set_bone_pose_scale(bone, xf.basis.get_scale())
+
+
+## The helper bone between `part` (at `child`) and its parent: at the part's near end, turned halfway
+## between the two, and as much bigger or smaller than at rest as the part is (weight classes).
+func _joint(child: Transform3D, parent: Transform3D, part: String) -> Transform3D:
+	var qc: Quaternion = child.basis.get_rotation_quaternion()
+	var qp: Quaternion = parent.basis.get_rotation_quaternion()
 	if qp.dot(qc) < 0.0:
 		qp = -qp
-	return Transform3D(Basis(qp.slerp(qc, 0.5)), near_end)
+	return Transform3D(Basis(qp.slerp(qc, 0.5)) * Basis.from_scale(child.basis.get_scale() / (_rest_scale[part] as Vector3)),
+		child.origin - child.basis.y * float(_near[part]))
 
 
 func set_visible(v: bool) -> void:
 	if mesh_instance != null:
 		mesh_instance.visible = v
-
-
-func _part_xform(part: String) -> Transform3D:
-	return _root.global_transform.affine_inverse() * (_parts[part] as Node3D).global_transform
-
-
-## One limb: a tube along the capsule's local Y with rounded ends, shaped by PROFILE,
-## written in skeleton space at the rest pose.
-func _add_limb(part: String, rest: Transform3D, verts: PackedVector3Array, normals: PackedVector3Array,
-		bones: PackedInt32Array, weights: PackedFloat32Array, indices: PackedInt32Array,
-		uv: PackedVector2Array, uv2: PackedVector2Array) -> void:
-	var cm: CapsuleMesh = (_parts[part] as MeshInstance3D).mesh
-	var r: float = cm.radius
-	var h: float = cm.height
-	var key: String = part.replace("rear_", "lead_")
-	var prof: Array = PROFILE.get(key, [[0.0, 1.0], [1.0, 1.0]])
-	var sec: Vector2 = SECTION.get(key, Vector2.ONE)
-	var base: int = verts.size()
-	var self_b: int = _bones[part]
-	# Near ends blend into the joint helper bones (see build), not straight into the neighbour.
-	var par_b: int = _joints[part] if _joints.has(part) else -1
-	var child_b: int = _joints[CHILD[part]] if CHILD.has(part) and _joints.has(CHILD[part]) else -1
-	# Rings run from tip to tip of the capsule (end rings close to points).
-	for ri: int in RINGS + 1:
-		var u: float = float(ri) / float(RINGS)
-		var y: float = -h * 0.5 + h * u
-		# Capsule end rounding: inside the end caps the radius follows the hemisphere.
-		var core: float = clampf(y, -h * 0.5 + r, h * 0.5 - r)
-		var dy: float = y - core
-		var cap: float = sqrt(maxf(0.0, r * r - dy * dy))
-		var rad: float = maxf(cap * _sample(prof, u), 0.002)
-		# Joint blending: near ends share the vertex with the neighbouring part.
-		var w_par: float = 0.0
-		var w_child: float = 0.0
-		if par_b >= 0 and u < BLEND_U:
-			w_par = 1.0 * _smooth(1.0 - u / BLEND_U)
-		if child_b >= 0 and u > 1.0 - BLEND_U:
-			w_child = 1.0 * _smooth((u - (1.0 - BLEND_U)) / BLEND_U)
-		var w_self: float = 1.0 - w_par - w_child
-		for si: int in SEGS:
-			var a: float = TAU * float(si) / float(SEGS)
-			var dir: Vector3 = Vector3(cos(a) * sec.x, 0.0, sin(a) * sec.y)
-			var p_local: Vector3 = Vector3(dir.x * rad, y, dir.z * rad)
-			# Normal: radial, tilted toward the axis in the rounded ends.
-			var n_local: Vector3 = Vector3(cos(a) / sec.x, 0.0, sin(a) / sec.y).normalized() * (cap / r) \
-				+ Vector3(0, dy / r, 0)
-			verts.append(rest * p_local)
-			uv.append(Vector2(p_local.x, p_local.z))
-			uv2.append(Vector2(y, float(BLOOD_REGION.get(part, 0))))
-			normals.append((rest.basis * n_local).normalized())
-			bones.append_array(PackedInt32Array([self_b, maxi(par_b, 0), maxi(child_b, 0), 0]))
-			weights.append_array(PackedFloat32Array([w_self, w_par, w_child, 0.0]))
-	for ri: int in RINGS:
-		for si: int in SEGS:
-			var a0: int = base + ri * SEGS + si
-			var a1: int = base + ri * SEGS + (si + 1) % SEGS
-			var b0: int = a0 + SEGS
-			var b1: int = a1 + SEGS
-			indices.append_array(PackedInt32Array([a0, a1, b0, a1, b1, b0]))
+		head_instance.visible = v
 
 
 static func _sample(keys: Array, u: float) -> float:
