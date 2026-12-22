@@ -385,7 +385,7 @@ const MOVES: Dictionary = {
 		# standing leg; the chest goes back to let the knee through.
 		"rear_foot": [
 			{"s": 0.45, "p": Vector3(0.12, 0.42, 0.12), "ease": "out"},
-			{"s": 1.0, "p": Vector3(0.08, 0.61, -0.16), "ease": "out3"}],
+			{"s": 1.0, "p": Vector3(0.08, 0.61, -0.2), "ease": "out3"}], # moves with the hips ("off"), or the knee drops
 		"lead_hand": [{"s": 0.5, "p": Vector3(-0.12, 0.7, -0.5), "ease": "out"},
 			{"s": 1.0, "p": Vector3(-0.1, 0.48, -0.36), "ease": "inout"}, {"s": 2.0, "p": Vector3(-0.1, 0.44, -0.34)}],
 		"rear_hand": [{"s": 0.5, "p": Vector3(0.12, 0.7, -0.5), "ease": "out"},
