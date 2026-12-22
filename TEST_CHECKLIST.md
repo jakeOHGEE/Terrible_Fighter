@@ -1,0 +1,44 @@
+# Test checklist: hit reactions and CPU stamina
+
+Things to try by hand, and what you should see. The automatic tests cover the rules; this is for how
+it looks and feels. Press **O** in a fight for the debug overlay (states, sweep meter, KO rolls, CPU mode).
+
+Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** CPU level, **R** restart.
+
+## 1. Reaction states
+- [ ] With the overlay on, hit an idle dummy: State goes to STAGGERED and back to NORMAL.
+- [ ] After any knockdown or sweep it says RECOVERING for about a second once he's up.
+
+## 2. Body-shot knee
+- [ ] Dummy on idle, land only body jabs and crosses without stopping (about 6 in a row). He clutches
+      his body and drops to a knee for 1.5-2.5 s. The clock keeps running and it isn't a knockdown.
+- [ ] A jab while he's on the knee moves him but leaves him there. A cross drops him for a count.
+
+## 3. Delayed KO
+- [ ] Watch CPU vs CPU until there's a KO (not a TKO). The overlay log says whether the delayed roll came up
+      (about 1 in 8). If it did, he sways on his feet for 1.5-3 s, then falls.
+- [ ] The drift looks like a man who's out, not like sliding.
+
+## 4. Leg sweeps
+- [ ] Kick the legs and watch "Sweep meter". It fills with clean leg kicks and drains when you stop.
+- [ ] About one leg kick a second on an idle dummy: he often gets swept after 5 or so. Much faster or
+      slower than that never fills the meter.
+- [ ] Spamming leg kicks raises "Leg-kick heat", and each kick then adds less.
+- [ ] After a sweep the meter says "immune" for 5 s on his feet.
+- [ ] A swept fighter drops to a knee, loses his footing or goes down. None of them is a knockdown.
+
+## 5. CPU stamina
+- [ ] On Ranked or Champion, block and move until the CPU tires. Overlay: "saving energy". It backs off and
+      throws cheap shots, then comes back at about 60%.
+- [ ] Tire yourself out. Overlay: "pressing (opponent tired)", and it comes forward.
+
+## 6. Edge cases
+- [ ] Hit him while he's getting up: nothing lands until he's on his feet.
+- [ ] End a fight with a kick: the winner puts his leg down and stands normally (he used to freeze).
+- [ ] If the last bell goes while someone is down, he gets back up behind the scorecards (he used to stay down).
+- [ ] If the bell goes while someone is down between rounds, the next round starts with both standing.
+- [ ] Knock him down against the cage: he gets up without snapping or sinking into the fence.
+
+## 7. Overlay
+- [ ] O shows and hides it. U (hide all), pausing and the main menu hide it too.
+- [ ] It doesn't cover anything you need while fighting.

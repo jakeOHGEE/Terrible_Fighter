@@ -3295,3 +3295,133 @@ static func test_sweep_fields_are_saved_in_the_state() -> String:
 		if c.to_ints() == b.to_ints():
 			return "to_ints must include %s" % field
 	return ""
+
+
+# --------------------------------------------------------------------------- reaction phase 6: edge cases
+
+static func test_final_bell_lets_a_downed_fighter_up() -> String:
+	for timer: String in ["slip_timer", "kneel_timer"]:
+		var sim: FightSim = make_sim(1500)
+		var d: FighterState = sim.fighter(1)
+		sim.state.round = Cfg.ROUNDS
+		sim.state.round_frames_left = 5
+		d.set(timer, 120)
+		run(sim, 5, {}, {})
+		if sim.state.winner == -1:
+			return "%s: the final bell should end the fight" % timer
+		if int(d.get(timer)) == 0:
+			return "%s: the test needs him still down at the bell" % timer
+		var winner: int = sim.state.winner
+		var cards: Array[int] = sim.state.cards.duplicate()
+		run(sim, 130, {1: FightInput.REAR}, {1: FightInput.REAR})
+		if Reaction.is_down(d):
+			return "%s: he should get up after the final bell, not stay down for good" % timer
+		if sim.state.winner != winner or sim.state.cards != cards or sim.fighter(0).move_id != MoveDB.NONE:
+			return "%s: the decision stands and nobody can fight on" % timer
+	return ""
+
+
+static func test_winner_finishes_his_strike_and_impact_freeze_ends() -> String:
+	var sim: FightSim = make_sim(900)
+	var a: FighterState = sim.fighter(0)
+	var d: FighterState = sim.fighter(1)
+	d.round_knockdowns = Cfg.TKO_KNOCKDOWNS_PER_ROUND - 1
+	d.hp_head = 5
+	run(sim, 25, {1: FightInput.REAR}, {})
+	if sim.state.winner != 0:
+		return "test needs the cross to end it"
+	var hp: Array[int] = [a.hp_head, a.stamina, a.max_stamina, d.hp_head]
+	run(sim, 90, {}, {})
+	if a.move_id != MoveDB.NONE or sim.state.hitstop != 0:
+		return "the winner's strike and the impact freeze should finish (move %d, freeze %d)" % [a.move_id, sim.state.hitstop]
+	if d.is_ko != 1 or Reaction.of(d) != Reaction.State.KO_DOWN:
+		return "the loser stays down"
+	if [a.hp_head, a.stamina, a.max_stamina, d.hp_head] != hp:
+		return "no health or stamina changes after the fight"
+	return ""
+
+
+static func test_winner_dropped_in_a_trade_gets_up() -> String:
+	# Both land on the same frame: one is knocked out, the other knocked down. The winner gets up.
+	var sim: FightSim = make_sim(900)
+	var ev: Array[Dictionary] = []
+	sim._finish(1, FightState.RESULT_KO, ev)
+	sim._knockdown(0, false, ev, 0)
+	sim._check_finish_simultaneous(ev)
+	if sim.state.winner != 0 or Reaction.of(sim.fighter(0)) != Reaction.State.RAGDOLLED:
+		return "test needs a winner who's down"
+	run(sim, Cfg.KNOCKDOWN_FRAMES + Cfg.HITSTOP_KNOCKDOWN + 5, {}, {})
+	if Reaction.is_down(sim.fighter(0)) or Reaction.of(sim.fighter(1)) != Reaction.State.KO_DOWN:
+		return "the winner gets up, the loser stays down"
+	return ""
+
+
+static func test_ko_on_the_knee_is_never_delayed() -> String:
+	for sd: int in 60:
+		var sim: FightSim = make_sim(850)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 5)
+		var d: FighterState = sim.fighter(1)
+		d.kneel_timer = 120
+		d.hp_head = 5
+		sim.fighter(0).counter_window = 60
+		var ko: Dictionary = find(run(sim, 25, {1: FightInput.LEAD}, {}), "ko")
+		if ko.is_empty():
+			return "seed %d: a counter that empties the head on the knee is a KO" % sd
+		if int(ko["delayed"]) != 0 or d.kneel_timer != 0 or Reaction.of(d) != Reaction.State.KO_DOWN:
+			return "seed %d: out on the knee: down at once" % sd
+	return ""
+
+
+static func test_no_sweep_during_a_delayed_ko() -> String:
+	var sim: FightSim = make_sim(1250)
+	var d: FighterState = sim.fighter(1)
+	d.ko_stumble = 100
+	d.sweep_build = Cfg.SWEEP_THRESHOLD
+	d.hp_legs = 60
+	var ev: Array[Dictionary] = []
+	sim._finish(1, FightState.RESULT_KO, ev)
+	sim._check_finish_simultaneous(ev)
+	var after: Array[Dictionary] = run(sim, 110, {1: FightInput.KICK_REAR, 50: FightInput.KICK_REAR}, {})
+	if not find(after, "swept").is_empty() or not find(after, "hit").is_empty() or d.hp_legs != 60:
+		return "leg kicks do nothing to a man who's already out on his feet"
+	if count(after, "ko_fall") != 1 or Reaction.of(d) != Reaction.State.KO_DOWN:
+		return "he falls once, on time"
+	return ""
+
+
+static func test_leg_kicks_at_a_steady_pace_can_sweep() -> String:
+	# One leg kick a second into a man standing still, from an empty meter: the meter must be able to
+	# fill in play (at the old threshold of 1000 it never did, whatever the pace).
+	var swept: int = 0
+	for sd: int in 20:
+		var sim: FightSim = make_sim(1200)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 1)
+		for g: int in 900:
+			var b: int = FightInput.KICK_REAR if g % 60 == 0 else 0
+			if dist(sim) > 1220 and sim.fighter(0).move_id == MoveDB.NONE:
+				b |= FightInput.MOVE_FWD
+			if not find(sim.step(b, 0), "swept").is_empty():
+				swept += 1
+				break
+	if swept < 4:
+		return "steady leg kicks should sweep a standing man some of the time (%d of 20)" % swept
+	return ""
+
+
+static func test_body_punches_in_a_row_take_a_knee() -> String:
+	# Body jab, body cross, over and over on a man standing still: a knee after about 6, not at once.
+	var sim: FightSim = make_sim(850)
+	var hits: int = 0
+	var thrown: int = 0
+	for g: int in 420:
+		var b: int = 0
+		if g % 6 == 0:
+			b = FightInput.MOD_BODY | (FightInput.LEAD if thrown % 2 == 0 else FightInput.REAR)
+		if dist(sim) > 880:
+			b |= FightInput.MOVE_FWD
+		var ev: Array[Dictionary] = sim.step(b, 0)
+		thrown += count(ev, "strike_start")
+		hits += count(ev, "hit")
+		if not find(ev, "kneel").is_empty():
+			return "" if hits >= 4 and hits <= 8 else "the knee took %d body punches, want about 6" % hits
+	return "no knee after %d body punches" % hits
