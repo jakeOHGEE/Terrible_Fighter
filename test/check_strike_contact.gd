@@ -163,7 +163,8 @@ func _init() -> void:
 	print("Slips:")
 	var head_strikes: Array = [["jab", FI.LEAD, "glove"], ["cross", FI.REAR, "glove"],
 		["lead hook", FI.LEAD | FI.MOD_HOOK, "glove"], ["rear hook", FI.REAR | FI.MOD_HOOK, "glove"],
-		["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"]]
+		["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"],
+		["high teep", FI.HIGH_TEEP_CHORD, "sole"], ["rear high teep", FI.REAR_HIGH_TEEP_CHORD, "sole"]]
 	for s: Array in head_strikes if _part(2) else []:
 		var move_id: int = FI.strike_from(int(s[1]), int(s[1]))
 		var m: Dictionary = MoveDB.get_move(move_id)

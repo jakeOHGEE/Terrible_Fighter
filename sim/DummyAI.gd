@@ -85,6 +85,9 @@ const LHK: int = FightInput.KICK_LEAD | FightInput.MOD_HOOK
 const LEGK: int = FightInput.KICK_REAR
 const KNEE: int = FightInput.REAR_KNEE_CHORD
 const LKNEE: int = FightInput.LEAD_KNEE_CHORD
+const HTEEP: int = FightInput.HIGH_TEEP_CHORD
+const RHTEEP: int = FightInput.REAR_HIGH_TEEP_CHORD
+const PUSH: int = FightInput.PUSH_OFF_CHORD
 const HK: int = FightInput.KICK_REAR | FightInput.MOD_HOOK
 const BK: int = FightInput.KICK_REAR | FightInput.MOD_BODY
 
@@ -104,6 +107,9 @@ const COMBOS: Array = [
 	[[TEEP], 2],
 	[[RTEEP], 1],
 	[[J, RTEEP], 2],
+	[[HTEEP], 2],
+	[[J, RHTEEP], 1],
+	[[C, HTEEP], 1],
 	[[LU, C], 4],
 	[[J, RU, LH], 4],
 	[[RH], 4],
@@ -138,6 +144,9 @@ const HELD_LOOK: int = 16           # frames a head stays off the line before it
 const FAVOURITE_FROM: int = 1300    # one direction seen this much, and most of the time, is worth a trap
 const COUNTER_SEE: int = 13         # frames after its slip before it answers, on top of its reaction time
 const EVADE_LATE: int = 4           # its slips come up to this many frames (less one) after the ideal moment
+const CROWDED_MM: int = 760         # chest to chest: closer than this there is no room to work...
+const FENCE_NEAR_MM: int = 2900     # this far from the middle it has the fence close behind it
+const CROWDED_FOR: int = 14         # ...and after this long it thinks about pushing him off
 const TRAP_LOOK: int = 24           # how often it thinks about setting a trap for a habit
 const LEAN_SPARE_MM: int = 40       # room it wants to spare when it leans back from a strike
 const DECAY_EVERY: int = 60        # frames
@@ -189,6 +198,8 @@ var _back_ema: int = 0           # 0..1000: share of recent time backing off
 var _strike_rate: int = 0        # decaying count of strikes thrown
 var _whiff_punished: int = -1    # opponent move instance we already punished
 var _was_in_teep_range: bool = false
+var _crowded: int = 0            # frames he has been on top of it
+var _cover_leg: int = 0          # its kick is caught: 1 = it covers up as soon as it can, 2 = it forgets to
 var _last_read: String = "watching..."
 
 # ---- how the fight is going for the AI (drives its movement)
@@ -259,15 +270,15 @@ func think(st: Object, me: int, mode: int) -> int:
 	# by accident while throwing, only when the CPU means to feint.
 	var f: Object = st.fighters[me]
 	if (f.move_id != MoveDB.NONE and f.move_hit_done == 0 and not _feinting_now
-			and (_prev_out & FightInput.BLOCK) == 0 and not FightInput.is_guard_knee(out, out)):
+			and (_prev_out & FightInput.BLOCK) == 0 and not FightInput.is_guard_strike(out, out)):
 		out &= ~FightInput.BLOCK
 	# Strikes and evades trigger on press: release for a frame between repeated presses.
 	var edge_bits: int = (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD
 		| FightInput.KICK_REAR | FightInput.SLIP_LEFT | FightInput.SLIP_RIGHT | FightInput.DUCK
 		| FightInput.SLIP_BACK)
 	if out & _prev_out & edge_bits:
-		if FightInput.is_guard_knee(out, out):
-			out &= ~FightInput.BLOCK # the guard was only there for the knee
+		if FightInput.is_guard_strike(out, out):
+			out &= ~FightInput.BLOCK # the guard was only there for the strike
 		out &= ~edge_bits
 	_prev_out = out
 	return out
@@ -327,7 +338,8 @@ func _uppers() -> int:
 func _kicks() -> int:
 	return (_strikes[MoveDB.TEEP] + _strikes[MoveDB.REAR_LEG_KICK] + _strikes[MoveDB.HEAD_KICK]
 		+ _strikes[MoveDB.BODY_KICK] + _strikes[MoveDB.LEAD_LEG_KICK] + _strikes[MoveDB.LEAD_BODY_KICK]
-		+ _strikes[MoveDB.LEAD_HEAD_KICK] + _strikes[MoveDB.REAR_TEEP])
+		+ _strikes[MoveDB.LEAD_HEAD_KICK] + _strikes[MoveDB.REAR_TEEP] + _strikes[MoveDB.LEAD_HIGH_TEEP]
+		+ _strikes[MoveDB.REAR_HIGH_TEEP])
 
 
 ## How much of their offence goes to the body and legs (vs the head), from what it has seen.
@@ -423,6 +435,21 @@ func _spar(st: Object, me: int) -> int:
 	elif absi(edge) < 60:
 		_mood = 0
 
+	# ---- its own kick is caught: hands back up as soon as they'll go (the better ones remember to)
+	if f.caught_age > 0 and f.move_id != MoveDB.NONE:
+		if _cover_leg == 0:
+			_cover_leg = 1 if _roll(1000) < mini(950, _lv("defense") * 7 / 10) else 2
+			_plan.clear()
+			_scheduled.clear()
+		if f.caught_leg > 0 or o.move_id != MoveDB.NONE:
+			if _cover_leg == 2:
+				return 0
+			var at: int = int(MoveDB.get_move(o.move_id)["zone"]) if o.move_id != MoveDB.NONE and o.move_ticks >= _lv("react") * 2 \
+				else MoveDB.ZONE_HEAD
+			return _guard_for(at)
+	else:
+		_cover_leg = 0
+
 	# ---- react to the strike that's coming (decided once per strike, after a delay)
 	if o.move_id != MoveDB.NONE and o.move_ticks == 1 and f.move_id == MoveDB.NONE:
 		_react_to(o.move_id, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
@@ -452,10 +479,24 @@ func _spar(st: Object, me: int) -> int:
 		_start_plan([TEEP if _roll(3) < 2 else RTEEP], 20) # rear teep a third of the time
 	_was_in_teep_range = in_teep_range
 
+	# ---- he is on top of it: push him off, if it has a reason to want the room
+	_crowded = _crowded + 1 if d < CROWDED_MM and o.kneel_timer == 0 else 0
+	if _crowded >= CROWDED_FOR and _crowded % CROWDED_FOR == 0 and f.is_free() and _plan.is_empty() and o.caught_leg == 0:
+		var fenced: bool = f.pos_x * f.pos_x + f.pos_y * f.pos_y > FENCE_NEAR_MM * FENCE_NEAR_MM
+		var want_room: int = 6 + (14 if fenced else 0) + (12 if hurt else 0) + (8 if tired else 0) \
+			+ (10 if _pressure() or _mood == -1 else 0) - (6 if opp_weak else 0)
+		if o.blocking == 2:
+			want_room /= 3 # sat down behind a low guard he hardly moves
+		if _can_afford(f, PUSH) and _roll(100) < want_room:
+			_start_plan([PUSH], 20)
+
 	# ---- caught their kick: hit them while they hop (straight right or a hook, maybe two)
 	if o.caught_leg > 0 and f.is_free() and _plan.is_empty():
 		_scheduled.clear() # let go of the guard
-		_start_plan([[C], [LH], [C, LH], [RU]][_roll(4)], 30)
+		if o.blocking == 1 and _roll(1000) < _lv("reads"):
+			_start_plan([[BC], [BJ, BC], [KNEE]][_roll(3)], 30) # he has his hands back up: go under them
+		else:
+			_start_plan([[C], [LH], [C, LH], [RU]][_roll(4)], 30)
 
 	# ---- punish a whiffed strike in its recovery
 	if (o.move_id != MoveDB.NONE and o.move_hit_done == 1 and o.move_connected == 0
@@ -901,7 +942,8 @@ func _weight(c: Array, d: int) -> int:
 	var has_up: bool = buttons.has(LU) or buttons.has(RU) or buttons.has(KNEE) \
 		or buttons.has(LKNEE)
 	var has_kick: bool = buttons.has(LEGK) or buttons.has(TEEP) or buttons.has(HK) or buttons.has(BK) \
-		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK) or buttons.has(RTEEP)
+		or buttons.has(LLK) or buttons.has(LBK) or buttons.has(LHK) or buttons.has(RTEEP) \
+		or buttons.has(HTEEP) or buttons.has(RHTEEP)
 	# Set traps for their favourite head movement.
 	if has_lh:
 		w += w * mini(3000, _evades[FightInput.EVADE_SLIP_LEFT]) / 1000
@@ -913,7 +955,7 @@ func _weight(c: Array, d: int) -> int:
 	if _turtle() and (has_lh or has_rh or has_up):
 		w *= 3
 	# Pressure fighter: teeps and single jabs to keep them off.
-	if _pressure() and (buttons == [TEEP] or buttons == [RTEEP] or buttons == [J]):
+	if _pressure() and (buttons == [TEEP] or buttons == [RTEEP] or buttons == [J] or buttons == [HTEEP]):
 		w *= 3
 	# Runner: chop the legs.
 	if _runner() and (buttons.has(LEGK) or buttons.has(LLK)):

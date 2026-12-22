@@ -57,7 +57,9 @@ func _setup(dist: int, weights: Array = [1, 1]) -> void:
 ## Kneecap to the trunk of `d`, both at their real size (cm, negative = inside).
 static func gap_cm(a: Node3D, d: Node3D, side: String) -> float:
 	var knee: Vector3 = (a.get("_body") as Node3D).to_global(a.get("ik_debug")[side + "_leg"][1])
-	var t: Array = Reach.target_capsule(d, MoveDB.ZONE_BODY)
+	# A knee that is going for a lowered face is measured to that, any other to the trunk.
+	var to_face: bool = int(a.get("_knee_head")) == int(a.get("_strike_n"))
+	var t: Array = Reach.target_capsule(d, MoveDB.ZONE_HEAD if to_face else MoveDB.ZONE_BODY)
 	return (Reach.seg_seg(knee, knee, t[0], t[1]) - 0.07 * (a.get("_body") as Node3D).scale.x
 		- float(t[2]) * (d.get("_body") as Node3D).scale.x) * 100.0
 
@@ -281,10 +283,11 @@ func _controls() -> void:
 	for c: Array in [["RT held, then A", RT, A, MoveDB.LEAD_KNEE], ["RT held, then B", RT, B, MoveDB.REAR_KNEE],
 			["RT and A in the same instant", 0, RT | A, MoveDB.LEAD_KNEE], ["RT and B in the same instant", 0, RT | B, MoveDB.REAR_KNEE],
 			["A", 0, A, MoveDB.LEAD_LEG_KICK], ["B", 0, B, MoveDB.REAR_LEG_KICK], ["LT + A", LT, A, MoveDB.LEAD_BODY_KICK], ["LT + B", LT, B, MoveDB.BODY_KICK],
-			["LB + A", LB, A, MoveDB.LEAD_HEAD_KICK], ["LB + B", LB, B, MoveDB.HEAD_KICK], ["RB + A", RB, A, MoveDB.REAR_KNEE], ["RB + B", RB, B, MoveDB.REAR_KNEE],
-			["LB + RB + A", LB | RB, A, MoveDB.TEEP], ["LB + RB + B", LB | RB, B, MoveDB.REAR_TEEP],
+			["LB + A", LB, A, MoveDB.LEAD_HEAD_KICK], ["LB + B", LB, B, MoveDB.HEAD_KICK], ["RB + A", RB, A, MoveDB.LEAD_HIGH_TEEP], ["RB + B", RB, B, MoveDB.REAR_HIGH_TEEP],
+			["LB + RB + A", LB | RB, A, MoveDB.LEAD_HIGH_TEEP], ["LB + RB + B", LB | RB, B, MoveDB.REAR_HIGH_TEEP],
 			["low guard (RT + LT) + A", RT | LT, A, MoveDB.LEAD_BODY_KICK], ["low guard (RT + LT) + B", RT | LT, B, MoveDB.BODY_KICK],
-			["RT + LB + B", RT | LB, B, MoveDB.HEAD_KICK], ["RT + X", RT, FI.LEAD, MoveDB.JAB], ["RT + Y", RT, FI.REAR, MoveDB.CROSS]]:
+			["LT + RB + A", LT | RB, A, MoveDB.TEEP], ["LT + RB + B", LT | RB, B, MoveDB.REAR_TEEP],
+			["RT + LB + A", RT | LB, A, MoveDB.LEAD_HEAD_KICK], ["RT + LB + B", RT | LB, B, MoveDB.HEAD_KICK], ["RT + X", RT, FI.LEAD, MoveDB.JAB], ["RT + Y", RT, FI.REAR, MoveDB.CROSS]]:
 		var got: int = _thrown(c[1], c[2])
 		_check(got == c[3], "%-28s %s" % [c[0], "nothing" if got < 0 else MoveDB.get_move(got)["name"]])
 	# The guard still pulls a strike back (a feint) when it comes after it.
@@ -302,16 +305,24 @@ func _controls() -> void:
 		_check(id == MoveDB.LEAD_KNEE and sim.fighter(0).move_id == MoveDB.NONE and (sim.fighter(0).blocking == 1) == hold,
 			"left knee with RT %s: %s afterwards" % ["held on" if hold else "let go", "guard up" if hold else "hands free"])
 	# The keyboard, through real key events.
-	for c: Array in [["Space + K", KEY_K, MoveDB.LEAD_KNEE, true], ["Space + L", KEY_L, MoveDB.REAR_KNEE, true], ["K", KEY_K, MoveDB.LEAD_LEG_KICK, false],
-			["L", KEY_L, MoveDB.REAR_LEG_KICK, false]]:
-		if c[3]: _key(KEY_SPACE, true)
+	for c: Array in [["Space + K", KEY_K, MoveDB.LEAD_KNEE, [KEY_SPACE]], ["Space + L", KEY_L, MoveDB.REAR_KNEE, [KEY_SPACE]],
+			["K", KEY_K, MoveDB.LEAD_LEG_KICK, []], ["L", KEY_L, MoveDB.REAR_LEG_KICK, []],
+			["E + K", KEY_K, MoveDB.LEAD_BODY_KICK, [KEY_E]], ["E + L", KEY_L, MoveDB.BODY_KICK, [KEY_E]],
+			["E + Shift + K", KEY_K, MoveDB.TEEP, [KEY_E, KEY_SHIFT]], ["E + Shift + L", KEY_L, MoveDB.REAR_TEEP, [KEY_E, KEY_SHIFT]],
+			["Space + Q + K", KEY_K, MoveDB.LEAD_HEAD_KICK, [KEY_SPACE, KEY_Q]],
+			["Space + E + K", KEY_K, MoveDB.LEAD_BODY_KICK, [KEY_SPACE, KEY_E]], ["Q + K", KEY_K, MoveDB.LEAD_HEAD_KICK, [KEY_Q]],
+			["Shift + K", KEY_K, MoveDB.LEAD_HIGH_TEEP, [KEY_SHIFT]], ["Shift + L", KEY_L, MoveDB.REAR_HIGH_TEEP, [KEY_SHIFT]],
+			["Space + Q + J", KEY_J, MoveDB.PUSH_OFF, [KEY_SPACE, KEY_Q]]]:
+		for h: Key in c[3]:
+			_key(h, true)
 		await process_frame
 		var held: int = PadInput.read_keyboard()
 		_key(c[1], true)
 		await process_frame
 		var got: int = _thrown(held, PadInput.read_keyboard())
 		_key(c[1], false)
-		_key(KEY_SPACE, false)
+		for h: Key in c[3]:
+			_key(h, false)
 		await process_frame
 		_check(got == c[2], "%-28s %s" % [c[0], "nothing" if got < 0 else MoveDB.get_move(got)["name"]])
 	# Both men, same presses: the same result to the last number, twice.
@@ -327,7 +338,7 @@ func _controls() -> void:
 
 func _fights(part: int) -> void:
 	print("CPU fights:")
-	await _drawn([12, 13, 14, 15] if part == 0 else [16, 21, 22, 23])
+	await _drawn([4, 5, 56, 62] if part == 0 else [46, 50, 60, 86])
 
 
 func _usage() -> void:

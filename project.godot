@@ -35,6 +35,9 @@ joypads/ignore_joypad_on_unfocused_application=true
 [physics]
 
 3d/physics_engine="Jolt Physics"
+jolt_physics_3d/simulation/velocity_steps=20
+jolt_physics_3d/simulation/position_steps=8
+jolt_physics_3d/simulation/baumgarte_stabilization_factor=0.5
 
 [rendering]
 

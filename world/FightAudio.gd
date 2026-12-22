@@ -81,7 +81,7 @@ func on_event(e: Dictionary, move_is_kick: bool) -> void:
 				crowd_swell(clampf(dmg / 15.0, 4.0, 10.0))
 		"whiff":
 			play("whoosh_kick" if move_is_kick else "whoosh", -10.0, 0.1)
-		"evaded":
+		"evaded", "pushed":
 			play("whoosh", -12.0, 0.12)
 		"checked":
 			crowd_swell(4.0)

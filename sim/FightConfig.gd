@@ -220,8 +220,34 @@ const CHECK_CHIP_PERMILLE: int = 100     # the checker's shin takes a little too
 const CATCH_WINDOW_FRAMES: int = 7
 const CATCH_CHANCE_PERMILLE: int = 600
 const CATCH_HOLD_FRAMES: int = 45        # the kicker hops on one leg this long (or until hit)
+const CATCH_DROP_FRAMES: int = 18        # 0.3 s: his hands fly out for balance, then he can guard again
 const CATCH_HOP_STAMINA: int = 12        # per frame the kicker is held
 const CATCH_PULL_TO_MM: int = 820        # the caught kicker is dragged in to this distance
+# Push-off (RT + LB + X): MoveDB.PUSH_OFF has its range, frames and distance; this is what changes it.
+const PUSH_OFF_BRACED_PERMILLE: int = 500   # against a low guard: he is sat down into his stance
+const PUSH_OFF_ONE_LEG_PERMILLE: int = 1250 # mid-kick, or with a leg held
+const PUSH_OFF_STUMBLE: int = 24            # ...and he has to find his feet
+const PUSH_OFF_TIRED_LOSS: int = 350        # an empty tank pushes up to 35% less
+const PUSH_OFF_SLAM_MM: int = 150           # with less room than this he is already on the fence: no slam
+const PUSH_OFF_FENCE_BACK: int = 500        # half of what the fence stops comes back at the one pushing
+# Where a fighter's head really is (mm), for strikes that come up at it (HeadMove.head_place). Measured on
+# the body you see; test/check_close_range.gd keeps the two together.
+const HEAD_HEIGHT_MM: int = 1603
+const HEAD_RADIUS_MM: int = 105
+const HEAD_SIDE_MM: int = 390          # sideways at a full slip
+const HEAD_LEAN_BACK_MM: int = 290
+const HEAD_DIP_FWD_MM: int = 250       # forward at a full dip
+const HEAD_GUARD_LOW: Array[int] = [70, 100]              # a low guard sits down: lower, further forward
+const HEAD_BODY_JAB: Array[int] = [200, 250, 80]          # level changes: lower, forward, to his right
+const HEAD_BODY_CROSS: Array[int] = [225, 230, -290]
+const WEIGHT_HEIGHT: Array[int] = [970, 1000, 1030]
+# A knee comes up along one line: how high the kneecap gets, how far out in front of him, how wide it is.
+const KNEE_TOP_MM: int = 1290
+const KNEE_OUT_MM: int = 520
+const KNEE_TRUNK_MM: int = 270         # it stops this far in front of the middle of the other man
+const KNEE_LINE_MM: Array[int] = [-50, 30] # lead, rear: beside his own middle line (+ = his right)
+const KNEE_WIDE_MM: int = 135          # kneecap + head, side to side
+const KNEE_DEEP_MM: int = 110          # ...front to back
 # Inside: when fighters are chest to chest, straight shots and kicks have no room (smothered)
 # and short shots (hooks, uppercuts, knees) dig in harder. Fades in between the two distances.
 const INSIDE_START_MM: int = 780         # punches start to get crowded closer than this
@@ -370,6 +396,7 @@ const OVERWORK_EMPTY_LOSS: int = 375     # and emptying the tank costs 375 max s
 # and 3): ~760 max stamina lost per fighter per round before, ~1600-1900 after.
 const MAX_STAMINA_DRAIN_PERMILLE: int = 2300
 # A head kick needs room: thrown closer than this it comes out as a body kick.
+const HIGH_TEEP_MIN_RANGE_MM: int = 780   # closer than this a high teep comes out as a plain one
 const HEAD_KICK_MIN_RANGE_MM: int = 850 
 const ROUND_BREAK_FRAMES: int = 5 * 60           # short for testing; broadcast rules use 60 s
 const BREAK_STAMINA_RECOVER_PERMILLE: int = 600  # share of missing stamina recovered in the corner

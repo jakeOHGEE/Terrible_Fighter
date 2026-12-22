@@ -45,7 +45,7 @@ depth first; features second. The controls "feel really good right now" - don't 
 ## Controls (pad / keyboard)
 Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
-RB / Shift = close (uppercut, right knee). Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Teep LB+RB+A / Q+Shift+K, rear teep LB+RB+B / Q+Shift+L (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
+RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. RT + LB + X (Space + Q + J) = push-off. F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: bigger shove). Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Head movement: right stick (any direction ON SCREEN, held) / arrows; flick or tap = quick slip. Start / P pause, Share-View / R restart,
 D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
@@ -102,8 +102,12 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   (sweep meter fills at 700, body-shot knee after ~6 body punches). Not yet played by a person. See AGENT_NOTES.
 - Boxing glove rework (done, uncommitted on `main`, rig only, owner's brief): new modelled glove, wrist and fist angle set per punch, gloves
   stop on what they touch instead of sinking in, padding squashes on impact. See AGENT_NOTES "Boxing gloves".
+- Close range (done, uncommitted on `main`, owner's brief): guard again 0.3 s after your kick is caught, the leg really held, knees to a lowered face, high teeps, push-off, FPS counter. See AGENT_NOTES.md.
 - Knee strikes (done, uncommitted on `main`, owner's brief and video): right knee re-animated, new left knee, hold RT + A / B. New strike
   `LEAD_KNEE` in the sim, so seeded fights differ from before. Not yet felt on a real pad by the owner. See AGENT_NOTES "Knee strikes".
+- Physics pass (done, uncommitted on `main`, look only, owner's brief): the head no longer comes off the neck in a knockdown, punches go
+  through the body by weight and direction, heavier falls, get-ups off a planted hand from however he lies, solid fence. Fight results
+  untouched. Not yet seen by the owner. See AGENT_NOTES "Physics pass".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
@@ -119,6 +123,7 @@ Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.g
 Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-fps 60`.
 Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
 guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).
+Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 

@@ -117,6 +117,11 @@ var _hud_layer: CanvasLayer
 var _summary: Control
 var _input_dev: InputDevice
 var _audio: FightAudio
+var show_fps: bool = true # the frame counter bottom right (F3, or Settings)
+var _fps_label: Label
+var _fps_wait: float = 0.0
+var _fps_shown: int = -1
+var _prev_fps_key: bool = false
 var _blood: Blood
 var updater: Updater
 var _update_label: Label
@@ -482,6 +487,7 @@ func _advance(p1: int, p2: int) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_fps(delta)
 	if sim == null:
 		return
 	# Hold the exact pose during the impact freeze (no interpolation back and forth).
@@ -618,6 +624,12 @@ func _handle_debug_buttons() -> void:
 	if upd_key and not _prev_update_key and paused and updater != null and updater.state == "available":
 		updater.download()
 	_prev_update_key = upd_key
+	var fps_key: bool = Input.is_physical_key_pressed(KEY_F3)
+	if fps_key and not _prev_fps_key:
+		set_fps_shown(not show_fps)
+		if _menu != null:
+			_menu._changed() # remembered like the choice in the settings menu
+	_prev_fps_key = fps_key
 	var mute_key: bool = Input.is_physical_key_pressed(KEY_N)
 	if mute_key and not _prev_mute_key and _audio != null:
 		_audio.set_muted(not _audio.muted)
@@ -647,6 +659,10 @@ func _on_event(e: Dictionary) -> void:
 			_message("CHECKED", Color(1, 0.85, 0.3), 45)
 		"caught":
 			_message("CAUGHT THE KICK", Color(1, 0.7, 0.2), 50)
+		"pushed":
+			_rigs[int(e["defender"])].on_pushed(int(e["power"]), bool(e["braced"]))
+			_kick_camera(int(e["defender"]), 0.4)
+			_message("HOLDS HIS GROUND" if bool(e["braced"]) else "PUSHED OFF", Color(0.9, 0.9, 0.9), 30)
 		"kd_recover":
 			if sim.state.winner == -1 and sim.state.break_frames_left == 0:
 				_message("BACK UP  +%d HEALTH\nBack to your corners" % int(e.get("recovered", 0)),
@@ -670,7 +686,8 @@ func _on_event(e: Dictionary) -> void:
 				_message("FIGHT!", Color(1, 0.85, 0.3), 45)
 		"strike_start":
 			if bool(e.get("too_close", false)):
-				_message("TOO CLOSE FOR A HEAD KICK - BODY KICK", Color(0.9, 0.9, 0.9), 50)
+				_message("TOO CLOSE FOR A HIGH TEEP - TEEP" if MoveDB.is_teep(int(e["move"])) \
+					else "TOO CLOSE FOR A HEAD KICK - BODY KICK", Color(0.9, 0.9, 0.9), 50)
 		"hit":
 			var d: int = e["defender"]
 			_flash[d] = HIT_FLASH_FRAMES
@@ -687,6 +704,8 @@ func _on_event(e: Dictionary) -> void:
 			if bool(e.get("punish", false)):
 				var into: String = "DIPPED INTO IT" if int(e["evade"]) == FightInput.EVADE_DUCK \
 					else "SLIPPED INTO IT"
+				if MoveDB.is_knee(int(e["move"])):
+					into = "KNEE TO THE FACE"
 				_message("%s  x%.2f" % [into, float(e["mult"]) / 1000.0], Color(1, 0.55, 0.1))
 				_kick_camera(d, 1.6)
 			elif String(e.get("counter_kind", "")) == "around_guard":
@@ -917,7 +936,8 @@ func _drop(d: int) -> void:
 	var hit: Dictionary = _last_hit[d]
 	var attacker: Vector3 = _render_pos[1 - d]
 	var zone: int = int(hit.get("zone", MoveDB.ZONE_HEAD))
-	_rigs[d].start_ragdoll(attacker, zone, int(hit.get("damage", 80)), bool(hit.get("counter", false)))
+	_rigs[d].start_ragdoll(attacker, zone, int(hit.get("damage", 80)), bool(hit.get("counter", false)),
+		int(hit.get("move", -1)))
 
 
 ## Tell the fence shader where the fighters are, so it stays clear between them and the camera.
@@ -1164,14 +1184,19 @@ func _build_physics_world() -> void:
 	add_child(floor_body)
 	# Fence: eight walls on the octagon edges keep ragdolls in the ring.
 	var ring_r: float = Cfg.RING_RADIUS_MM * MM_TO_M
-	var apothem: float = ring_r * cos(PI / 8.0) + 0.1
+	var thick: float = 1.0 # deep behind the mesh: a hard fall can't get through, and is pushed back inside
+	var apothem: float = ring_r * cos(PI / 8.0) + thick * 0.5
+	# Chain link gives and he slides down it: with canvas-like grip a fighter dropped at the fence hung on it.
+	var mesh_pm: PhysicsMaterial = PhysicsMaterial.new()
+	mesh_pm.friction = 0.25
 	var side_len: float = 2.0 * ring_r * sin(PI / 8.0) + 0.3
 	for k: int in 8:
 		var wall: StaticBody3D = StaticBody3D.new()
 		wall.collision_layer = FighterRig.LAYER_WORLD
+		wall.physics_material_override = mesh_pm
 		var ws: CollisionShape3D = CollisionShape3D.new()
 		var wb: BoxShape3D = BoxShape3D.new()
-		wb.size = Vector3(side_len, 2.0, 0.2)
+		wb.size = Vector3(side_len + thick, 3.0, thick)
 		ws.shape = wb
 		wall.add_child(ws)
 		var ang: float = TAU * (float(k) + 0.5) / 8.0 # octagon edge midpoints (mesh corners at k*45 deg)
@@ -1277,6 +1302,22 @@ func _build_hud() -> void:
 	ver.add_theme_constant_override("outline_size", 5)
 	layer.add_child(ver)
 
+	# Frames per second, on the same line as the version.
+	_fps_label = _label("", 13, Color.WHITE)
+	_fps_label.anchor_left = 1.0
+	_fps_label.anchor_right = 1.0
+	_fps_label.anchor_top = 1.0
+	_fps_label.anchor_bottom = 1.0
+	_fps_label.offset_left = -310
+	_fps_label.offset_right = -222
+	_fps_label.offset_top = -26
+	_fps_label.offset_bottom = -6
+	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_fps_label.add_theme_constant_override("outline_size", 5)
+	_fps_label.visible = show_fps
+	layer.add_child(_fps_label)
+
 	_update_label = _label("", 14, Color(0.6, 0.95, 0.6))
 	_update_label.anchor_left = 1.0
 	_update_label.anchor_right = 1.0
@@ -1290,6 +1331,28 @@ func _build_hud() -> void:
 	_update_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	_update_label.add_theme_constant_override("outline_size", 5)
 	layer.add_child(_update_label)
+
+
+## The frame counter: the engine's own count (frames drawn in the last second), written out four times a second
+## and only when it has changed. Nothing in the fight reads it.
+func _update_fps(delta: float) -> void:
+	if _fps_label == null or not _fps_label.visible:
+		return
+	_fps_wait -= delta
+	if _fps_wait > 0.0:
+		return
+	_fps_wait = 0.25
+	var fps: int = roundi(Engine.get_frames_per_second())
+	if fps != _fps_shown:
+		_fps_shown = fps
+		_fps_label.text = "%d FPS" % fps
+
+
+func set_fps_shown(on: bool) -> void:
+	show_fps = on
+	if _fps_label != null:
+		_fps_label.visible = on and not ui_hidden
+		_fps_wait = 0.0
 
 
 func _on_update_status(text: String) -> void:
@@ -1351,6 +1414,7 @@ const CONTROLS: Array = [
 		["LB + X / Y", "Q + J / I", "Left / right hook"],
 		["RB + X / Y", "Shift + J / I", "Left / right uppercut"],
 		["LT + X / Y", "E + J / I", "Body jab / body cross"],
+		["RT + LB + X", "Space + Q + J", "Push-off (both hands, close)"],
 	]],
 	["LEGS", [
 		["A", "K", "Lead leg kick"],
@@ -1361,17 +1425,18 @@ const CONTROLS: Array = [
 		["LB + B", "Q + L", "Rear head kick"],
 		["RT (hold) + A", "Space (hold) + K", "Left knee"],
 		["RT (hold) + B", "Space (hold) + L", "Right knee"],
-		["RB + A / B", "Shift + K / L", "Right knee (same one)"],
-		["LB + RB + A", "Q + Shift + K", "Teep (push kick)"],
-		["LB + RB + B", "Q + Shift + L", "Rear teep (harder push)"],
+		["RB + A / B", "Shift + K / L", "Left / right high teep (face)"],
+		["LT + RB + A", "E + Shift + K", "Left body teep (push kick)"],
+		["LT + RB + B", "E + Shift + L", "Right body teep (harder push)"],
 		["Teep walking in", "Teep walking in", "Momentum teep: big shove"],
 	]],
 	["COUNTERS", [
 		["They slip left", "They slip left", "Left hook (x2+)"],
 		["They slip right", "They slip right", "Right hook (x2+)"],
-		["They dip", "They dip", "Uppercut or knee (x2+)"],
+		["They dip", "They dip", "Uppercut, or a knee to the face"],
 		["They lean back", "They lean back", "Step in: cross (x1.6)"],
 		["They stay slipped", "They stay slipped", "Straight punch (x1.4)"],
+		["They hold your leg", "They hold your leg", "Guard: it is back after 0.3 s"],
 		["They kick", "They kick", "Hit them on one leg (x1.6)"],
 		["Head off the line", "Head off the line", "Body or leg shot (x1.5)"],
 		["They walk in", "They walk in", "Teep stops them (x1.5)"],
@@ -1399,6 +1464,7 @@ const CONTROLS: Array = [
 		["-", "O", "Debug overlay (states, sweeps, KO rolls)"],
 		["-", "1 - 5", "AI level"],
 		["-", "M", "Reduced motion"],
+		["Settings", "F3", "FPS counter on / off"],
 	]],
 ]
 
@@ -1406,7 +1472,7 @@ var _scheme: int = SCHEME_PAD
 var _controls_panel: PanelContainer
 var _controls_body: VBoxContainer
 var _scheme_buttons: Array[Button] = []
-var _controls_page: int = 0 # 0: strikes and defence, 1: counters, combos and system
+var _controls_page: int = 0 # 0: hands and defence, 1: legs and counters, 2: combos and system
 var _page_row: HBoxContainer
 var _controls_open: bool = false
 var _toggle_btn: Button
@@ -1446,12 +1512,12 @@ func _build_controls_panel() -> Control:
 	header.add_child(_toggle_btn)
 	outer.add_child(header)
 
-	# Two pages so the panel never runs off the bottom of the screen.
+	# Three pages so the panel never runs off the bottom of the screen.
 	_page_row = HBoxContainer.new()
 	_page_row.add_theme_constant_override("separation", 4)
 	var pgroup: ButtonGroup = ButtonGroup.new()
-	for k: int in 2:
-		var pb: Button = _toggle_button(["Strikes & defense", "Counters, combos & system"][k], pgroup, 4, 13)
+	for k: int in 3:
+		var pb: Button = _toggle_button(["Hands & defense", "Legs & counters", "Combos & system"][k], pgroup, 4, 13)
 		pb.button_pressed = k == _controls_page
 		pb.pressed.connect(func() -> void:
 			_controls_page = k
@@ -1681,12 +1747,18 @@ func _fill_controls() -> void:
 	for c: Node in _controls_body.get_children():
 		c.queue_free()
 	# Sections laid out two per row so the panel stays short.
-	var pairs: Array = [[0, 1], [2, 3]] if _controls_page == 0 else [[4, 5], [6, 7]]
+	var pairs: Array = [[[0, 1], [2, 3]], [[4, 5]], [[[6, 7], 8]]][_controls_page]
 	for pair: Array in pairs:
 		var row: HBoxContainer = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 18)
-		for idx: int in pair:
-			row.add_child(_section(CONTROLS[idx]))
+		for idx: Variant in pair:
+			if idx is int:
+				row.add_child(_section(CONTROLS[idx]))
+				continue
+			var stack: VBoxContainer = VBoxContainer.new() # two short sections on top of each other
+			for sub: int in idx:
+				stack.add_child(_section(CONTROLS[sub]))
+			row.add_child(stack)
 		_controls_body.add_child(row)
 
 
@@ -1844,6 +1916,7 @@ func set_ui_hidden(h: bool) -> void:
 	for c: Node in _hud_layer.get_children():
 		if c is CanvasItem and c != _summary:
 			(c as CanvasItem).visible = not h
+	set_fps_shown(show_fps) # (stays off if it was off)
 	for n: Node in get_children():
 		if n is Label3D and n.has_meta("popup"):
 			(n as Label3D).visible = not h

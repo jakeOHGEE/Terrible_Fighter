@@ -86,6 +86,7 @@ var head_regen_delay: int = 0  # head health starts recovering when this reaches
 var guard_age: int = 999       # frames since the guard was last tapped up (checks / catches)
 var check_cd: int = 0          # frames until the next leg check can happen
 var caught_leg: int = 0        # frames left with the kicking leg held by the opponent
+var caught_age: int = 0        # frames since this kick was caught (0 = it wasn't): his hands drop, then he can guard again
 var landed_last: int = 0       # 1 if his current / last strike landed clean (punch -> kick flow)
 var stumble: int = 0           # frames left of a stumble on damaged legs
 var feint_lock: int = 0        # frames after a feint before he can strike again
@@ -138,7 +139,7 @@ func copy_from(o: Object) -> void:
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
-	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; slip_timer = o.slip_timer
+	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; caught_age = o.caught_age; slip_timer = o.slip_timer
 	kneel_timer = o.kneel_timer
 	ko_stumble = o.ko_stumble
 	kneel_sweep = o.kneel_sweep; sweep_build = o.sweep_build; sweep_immune = o.sweep_immune; leg_heat = o.leg_heat
@@ -167,7 +168,7 @@ func to_ints() -> PackedInt64Array:
 		cap_head, cap_body, cap_legs, regen_delay, round_knockdowns, stamina_delay, guard_delay, exhausted, move_slow, move_ticks, vel_fwd, vel_side, move_momentum, weight_class, stun,
 		move_windup_pm, move_flow, last_move, since_move, chain_len, chain_hits, buffered_move2,
 		still_frames, move_planted, guard_break_age, evade_age, evade_buf, evade_buf_frames, kd_kind, burst_head, burst_body, buffer_age,
-		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
+		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, caught_age, slip_timer, feint_lock, since_feint, stumble, landed_last,
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
 		cut_focus,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,

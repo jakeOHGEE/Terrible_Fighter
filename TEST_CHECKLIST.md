@@ -81,3 +81,14 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Hold your head on one side all fight against Contender or up: he starts finding it.
 - [ ] Always slip the same way against Ranked: he starts catching you. Mix it up: it works again.
 - [ ] Do all of this while walking and circling.
+
+## 12. Close range
+
+- [ ] CPU on "You vs CPU", Tab until the dummy fights. Throw body kicks (LT + B) until he catches one: his hand is under your shin, your arms fly out, then hold RT: your guard is up again after about a third of a second.
+- [ ] Catch one of his (press the guard just as the kick lands): your hand holds the leg, the other one stays up. Punch with either hand.
+- [ ] Knee (hold RT, press A or B) when he ducks low in front of you: it takes him in the face. When he stands or slips aside: it goes to the body or misses.
+- [ ] RB + A and RB + B: left and right foot to the face. Up close it turns into a normal teep. Guard high, slip or duck: it doesn't get you.
+- [ ] LT + RB + A: left push kick to the body, LT + RB + B: right one. Walk in while you do it: a much bigger shove.
+- [ ] RT + LB + X up close: both hands on his chest, he goes back. From further away: nothing but air, and you can be hit.
+- [ ] Push him with his back to the fence: he stays inside the cage.
+- [ ] FPS counter bottom right; F3 and Settings switch it off and on, and it remembers.

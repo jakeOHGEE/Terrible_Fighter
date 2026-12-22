@@ -164,9 +164,53 @@ static func read_lead(d: Object, ev: int) -> int:
 	return clampi((d.slip_habit[ev - 1] - Cfg.HABIT_FREE) * Cfg.HABIT_LEAD_PERMILLE / 1000, 0, Cfg.HABIT_LEAD_MAX)
 
 
+## Where d's head is with it at (hx, hy): [to his right, up from the canvas, toward the opponent] in mm.
+## Slips and dips lower it; so do a low guard and going down for a body punch.
+static func head_place(d: Object, hx: int, hy: int) -> Array[int]:
+	var dip: int = maxi(0, hy)
+	var back: int = maxi(0, -hy)
+	var side: int = hx * Cfg.HEAD_SIDE_MM / 1000
+	var low: int = dip * 386 / 1000 - dip * dip * 86 / 1000000 + absi(hx) * dip * 60 / 1000000 \
+		+ hx * hx * 94 / 1000000 + back * back * 90 / 1000000
+	var fwd: int = dip * Cfg.HEAD_DIP_FWD_MM / 1000 - back * Cfg.HEAD_LEAN_BACK_MM / 1000
+	if d.blocking == 2:
+		low += Cfg.HEAD_GUARD_LOW[0]
+		fwd += Cfg.HEAD_GUARD_LOW[1]
+	if d.move_id == MoveDB.BODY_JAB or d.move_id == MoveDB.BODY_CROSS:
+		var m: Dictionary = MoveDB.get_move(d.move_id)
+		var into: int = mini(1000, d.move_frame * 1000 / int(m["windup"]))
+		var out: int = d.move_frame - int(m["windup"]) - int(m["active"])
+		if out > 0:
+			into = maxi(0, 1000 - out * 1000 / int(m["recovery"]))
+		var by: Array[int] = Cfg.HEAD_BODY_JAB if d.move_id == MoveDB.BODY_JAB else Cfg.HEAD_BODY_CROSS
+		low += by[0] * into / 1000
+		fwd += by[1] * into / 1000
+		side += by[2] * into / 1000
+	return [side, (Cfg.HEAD_HEIGHT_MM - low) * Cfg.WEIGHT_HEIGHT[d.weight_class] / 1000, fwd]
+
+
+## Does a knee meet his head on its way? It comes up in front of the one who throws it, along one line, to
+## one height: the head has to hang low enough, in front of him, and on that line. (Nothing here asks
+## whether he "ducked": a head beside the knee, over it or back out of its way is missed.)
+static func knee_finds_head(a: Object, move_id: int, dist: int, hx: int, hy: int, d: Object) -> bool:
+	if d.kd_timer > 0 or d.kneel_timer > 0 or d.ko_stumble > 0:
+		return false # (on a knee: the strike to the body, as before)
+	var head: Array[int] = head_place(d, hx, hy)
+	if head[1] - Cfg.HEAD_RADIUS_MM > Cfg.KNEE_TOP_MM * Cfg.WEIGHT_HEIGHT[a.weight_class] / 1000:
+		return false
+	var line: int = Cfg.KNEE_LINE_MM[0 if move_id == MoveDB.LEAD_KNEE else 1]
+	if absi(-head[0] - line) > Cfg.KNEE_WIDE_MM: # (they face each other: his right is the other one's left)
+		return false
+	var out: int = mini(Cfg.KNEE_OUT_MM, dist - Cfg.KNEE_TRUNK_MM)
+	return absi(dist - head[2] - out) <= Cfg.KNEE_DEEP_MM
+
+
 ## What d's head at (hx, hy) does to strike `move_id`, aimed at (ax, ay), `dist` mm away with `reach`
-## mm of range. Pure.
-static func outcome(move_id: int, dist: int, reach: int, ax: int, ay: int, hx: int, hy: int, d: Object) -> int:
+## mm of range. Pure.  = who throws it (knees: how tall he is).
+static func outcome(move_id: int, dist: int, reach: int, ax: int, ay: int, hx: int, hy: int, d: Object, a: Object = null) -> int:
+	if MoveDB.is_knee(move_id):
+		if knee_finds_head(a if a != null else d, move_id, dist, hx, hy, d):
+			return INTO
 	if d.hitstun > 0 or d.kd_timer > 0 or d.kneel_timer > 0 or d.ko_stumble > 0:
 		return HITS # not moving his head: it's being moved for him
 	var head_strike: bool = int(MoveDB.get_move(move_id)["zone"]) == MoveDB.ZONE_HEAD

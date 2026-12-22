@@ -94,7 +94,8 @@ static func random_inputs(seed_value: int, frames: int) -> PackedInt64Array:
 			b |= [FightInput.LEAD, FightInput.REAR, FightInput.KICK_LEAD, FightInput.KICK_REAR,
 				FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR | FightInput.MOD_BODY,
 				FightInput.KICK_REAR | FightInput.MOD_CLOSE, FightInput.SLIP_LEFT,
-				FightInput.SLIP_RIGHT, FightInput.DUCK, FightInput.SLIP_BACK][(s >> 8) % 11]
+				FightInput.SLIP_RIGHT, FightInput.DUCK, FightInput.SLIP_BACK,
+				FightInput.PUSH_OFF_CHORD, FightInput.HIGH_TEEP_CHORD, FightInput.LEAD_KNEE_CHORD][(s >> 8) % 14]
 		if s % 100 >= 70: # the right stick somewhere on its circle
 			b |= FightInput.head_bits(s / 100 % 201 - 100, s / 40000 % 201 - 100)
 		out.append(b)
@@ -410,7 +411,7 @@ static func test_overwork_wears_down_max_stamina() -> String:
 
 
 static func test_hook_and_knee_land_from_normal_range() -> String:
-	for btn: int in [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_CLOSE]:
+	for btn: int in [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR_KNEE_CHORD]:
 		var sim: FightSim = make_sim(900)
 		var ev: Array[Dictionary] = run(sim, 40, {1: btn}, {})
 		if find(ev, "hit").is_empty():
@@ -510,8 +511,8 @@ static func test_lead_kick_controls() -> String:
 		[FightInput.KICK_LEAD, MoveDB.LEAD_LEG_KICK, "A"],
 		[FightInput.KICK_LEAD | FightInput.MOD_BODY, MoveDB.LEAD_BODY_KICK, "LT + A"],
 		[FightInput.KICK_LEAD | FightInput.MOD_HOOK, MoveDB.LEAD_HEAD_KICK, "LB + A"],
-		[FightInput.KICK_LEAD | FightInput.MOD_CLOSE, MoveDB.REAR_KNEE, "RB + A"],
-		[FightInput.TEEP_CHORD, MoveDB.TEEP, "LB + RB + A"],
+		[FightInput.KICK_LEAD | FightInput.MOD_CLOSE, MoveDB.LEAD_HIGH_TEEP, "RB + A"],
+		[FightInput.TEEP_CHORD, MoveDB.TEEP, "LT + RB + A"],
 	]
 	for c: Array in cases:
 		var sim: FightSim = make_sim(1300)
@@ -519,17 +520,17 @@ static func test_lead_kick_controls() -> String:
 		if sim.fighter(0).move_id != int(c[1]):
 			return "%s should throw %s, got %d" % [c[2], MoveDB.get_move(int(c[1]))["name"],
 				sim.fighter(0).move_id]
-	# Holding both bumpers first, then pressing A, also teeps.
-	var both: int = FightInput.MOD_HOOK | FightInput.MOD_CLOSE
+	# Holding LT and RB first, then pressing A, also teeps.
+	var both: int = FightInput.MOD_BODY | FightInput.MOD_CLOSE
 	var sim2: FightSim = make_sim(1300)
 	run(sim2, 4, {1: both, 2: both, 3: FightInput.TEEP_CHORD}, {})
 	if sim2.fighter(0).move_id != MoveDB.TEEP:
-		return "holding LB + RB then pressing A should teep"
-	# Both bumpers without A throw nothing.
+		return "holding LT + RB then pressing A should teep"
+	# LT + RB without A throws nothing.
 	var sim3: FightSim = make_sim(1300)
 	run(sim3, 4, {1: both}, {})
 	if sim3.fighter(0).move_id != MoveDB.NONE:
-		return "LB + RB alone shouldn't throw anything"
+		return "LT + RB alone shouldn't throw anything"
 	return ""
 
 
@@ -584,8 +585,8 @@ static func test_both_knees_land_to_the_body() -> String:
 				ev3.append_array(sim3.step(chord if k == 5 else 0, int(g[0])))
 			if find(ev3, g[1]).is_empty():
 				return "%s into guard %d should be %s" % [m["name"], g[0], g[1]]
-		if not MoveDB.punishes(id, MoveDB.EVADE_DUCK) or not MoveDB.is_knee(id) or MoveDB.is_punch(id) or MoveDB.is_catchable(id):
-			return "%s: ducks run into it, and it is no punch and can't be caught" % m["name"]
+		if not MoveDB.is_knee(id) or MoveDB.is_punch(id) or MoveDB.is_catchable(id):
+			return "%s is no punch and can't be caught" % m["name"]
 	# The lead knee is the quick one, the rear knee the heavy one.
 	var l: Dictionary = MoveDB.get_move(MoveDB.LEAD_KNEE)
 	var r: Dictionary = MoveDB.get_move(MoveDB.REAR_KNEE)
@@ -816,18 +817,18 @@ static func test_rear_teep_controls() -> String:
 	var sim: FightSim = make_sim(1300)
 	run(sim, 2, {1: FightInput.REAR_TEEP_CHORD}, {})
 	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
-		return "LB + RB + B should throw the rear teep, got %d" % sim.fighter(0).move_id
-	# RB + B alone is still the knee.
+		return "LT + RB + B should throw the rear teep, got %d" % sim.fighter(0).move_id
+	# RB + B alone is the high one.
 	sim = make_sim(1300)
 	run(sim, 2, {1: FightInput.KICK_REAR | FightInput.MOD_CLOSE}, {})
-	if sim.fighter(0).move_id != MoveDB.REAR_KNEE:
-		return "RB + B should still be the knee"
-	# Holding both bumpers first, then pressing B, also rear-teeps.
-	var both: int = FightInput.MOD_HOOK | FightInput.MOD_CLOSE
+	if sim.fighter(0).move_id != MoveDB.REAR_HIGH_TEEP:
+		return "RB + B should be the right high teep"
+	# Holding LT and RB first, then pressing B, also rear-teeps.
+	var both: int = FightInput.MOD_BODY | FightInput.MOD_CLOSE
 	sim = make_sim(1300)
 	run(sim, 4, {1: both, 2: both, 3: FightInput.REAR_TEEP_CHORD}, {})
 	if sim.fighter(0).move_id != MoveDB.REAR_TEEP:
-		return "holding LB + RB then pressing B should rear-teep"
+		return "holding LT + RB then pressing B should rear-teep"
 	if MoveDB.flow(MoveDB.JAB, MoveDB.REAR_TEEP) != MoveDB.FLOW_NATURAL:
 		return "jab -> rear teep should be a natural pair (hand into the other-side leg)"
 	return ""
@@ -874,6 +875,34 @@ static func test_momentum_teep() -> String:
 	if rear_push > surging * 1150 / 1000:
 		return "the rear momentum teep should top out near the lead one (%d vs %d mm)" % [rear_push, surging]
 	return ""
+
+
+static func test_momentum_teep_with_the_buttons_held() -> String:
+	# LT and RB go down before the button: they cost him no speed, it is a momentum teep all the same.
+	var plain: int = _teep_push(14, 1450)
+	for early: int in [3, 8, 20]:
+		var sim: FightSim = make_sim(1450 + early * 14)
+		var ev: Array[Dictionary] = []
+		for k: int in range(1, 75 + early):
+			var mods: int = FightInput.MOD_BODY | FightInput.MOD_CLOSE
+			var b: int = FightInput.MOVE_FWD | (mods if k > 14 else 0)
+			if k == 15 + early:
+				b = FightInput.TEEP_CHORD
+			elif k > 15 + early:
+				b = 0
+			ev.append_array(sim.step(b, 0))
+		var h: Dictionary = find(ev, "hit")
+		if h.is_empty() or not bool(h["surge"]):
+			return "walking in, LT + RB held %d frames before A: should be a momentum teep" % early
+	# Standing still or backing up there is no walk behind it.
+	for hold: int in [0, FightInput.MOVE_BACK]:
+		var sim2: FightSim = make_sim(1100)
+		for k: int in 12:
+			sim2.step(hold | FightInput.MOD_BODY | FightInput.MOD_CLOSE, 0)
+		sim2.step(hold | FightInput.TEEP_CHORD, 0)
+		if sim2.fighter(0).move_id != MoveDB.TEEP or sim2.fighter(0).move_surge != 0:
+			return "standing or backing up it is a normal teep"
+	return "" if plain > 0 else "setup: the walking teep should push"
 
 
 static func test_momentum_teep_costs_and_overruns() -> String:
@@ -1474,7 +1503,7 @@ static func test_right_hook_punishes_slip_right() -> String:
 
 static func test_uppercuts_and_knee_punish_duck() -> String:
 	for strike: int in [FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.REAR | FightInput.MOD_CLOSE,
-			FightInput.KICK_REAR | FightInput.MOD_CLOSE]:
+			FightInput.REAR_KNEE_CHORD, FightInput.LEAD_KNEE_CHORD]:
 		var ev: Array[Dictionary] = _vs_evade(strike, FightInput.DUCK, 850)
 		var hit: Dictionary = find(ev, "hit")
 		if hit.is_empty() or not bool(hit["punish"]):
@@ -4061,4 +4090,374 @@ static func test_cuts_are_rare_and_the_same_every_time() -> String:
 		return "both fighters should pick up cuts over 8 fights %s" % [cuts]
 	if share < 0.02 or share > 0.15:
 		return "%.1f%% of clean head shots cut, want 2-15%%" % (share * 100.0)
+	return ""
+
+# --------------------------------------------------------------------------- blocking after a caught kick
+
+## A fight in which P2 has just caught P1's `chord` (the seed is looked for: a catch is a 60% roll).
+static func _caught(chord: int) -> FightSim:
+	var windup: int = int(MoveDB.get_move(FightInput.strike_from(chord, chord))["windup"])
+	for sd: int in range(1, 60):
+		var sim: FightSim = FightSim.new(sd)
+		sim.fighter(0).pos_y = 550
+		sim.fighter(1).pos_y = -550
+		sim.fighter(0).pos_x = 0
+		sim.fighter(1).pos_x = 0
+		for k: int in range(1, windup + 8):
+			sim.step(chord if k == 1 else 0, FightInput.BLOCK | FightInput.MOD_BODY if k > windup - 3 else 0)
+			if sim.fighter(0).caught_leg > 0:
+				return sim
+	return null
+
+
+static func test_guard_comes_back_after_a_caught_kick() -> String:
+	for chord: int in [FightInput.KICK_REAR | FightInput.MOD_BODY, FightInput.KICK_LEAD | FightInput.MOD_BODY,
+			FightInput.TEEP_CHORD, FightInput.REAR_TEEP_CHORD]:
+		var sim: FightSim = _caught(chord)
+		if sim == null:
+			return "kick %d was never caught" % chord
+		var f: FighterState = sim.fighter(0)
+		for k: int in range(1, 60):
+			sim.step(FightInput.BLOCK, 0)
+			var want: int = 1 if k >= Cfg.CATCH_DROP_FRAMES else 0
+			if f.blocking != want:
+				return "guard is %d, %d frames after the catch (leg held %d)" % [f.blocking, k, f.caught_leg]
+			if k == Cfg.CATCH_DROP_FRAMES and f.caught_leg == 0:
+				return "he should be able to guard while the leg is still held"
+		# Not locked in, not locked out.
+		sim.step(0, 0)
+		if f.blocking != 0:
+			return "letting go of the button should lower the guard"
+	if Cfg.CATCH_DROP_FRAMES != 18:
+		return "0.3 s is 18 frames"
+	return ""
+
+
+static func test_caught_guard_follows_the_button_and_the_level() -> String:
+	var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+	run(sim, 20, {}, {}, 0)
+	var f: FighterState = sim.fighter(0)
+	for c: Array in [[FightInput.BLOCK, 1], [0, 0], [FightInput.BLOCK | FightInput.MOD_BODY, 2], [0, 0]]:
+		sim.step(int(c[0]), 0)
+		if f.caught_leg == 0 or f.blocking != int(c[1]):
+			return "buttons %d: guard %d (held %d)" % [c[0], f.blocking, f.caught_leg]
+	# He still can't strike out of it.
+	sim.step(FightInput.LEAD, 0)
+	sim.step(0, 0)
+	if f.last_move == MoveDB.JAB or f.buffered_move != MoveDB.NONE:
+		return "no striking on one leg"
+	return ""
+
+
+static func test_caught_kick_punch_too_early_and_too_late() -> String:
+	# A cross thrown at once lands while his hands are down; one thrown late meets the guard.
+	for c: Array in [[1, "hit"], [16, "blocked"]]:
+		var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+		var ev: Array[Dictionary] = []
+		for k: int in range(1, 60):
+			ev.append_array(sim.step(FightInput.BLOCK, FightInput.REAR if k == int(c[0]) else 0))
+		if find(ev, c[1]).is_empty():
+			return "a cross %d frames after the catch should be %s" % [c[0], c[1]]
+	# The guard still up when the leg is let go, and the high guard doesn't cover the body.
+	var sim2: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+	var ev2: Array[Dictionary] = []
+	for k: int in range(1, 60):
+		ev2.append_array(sim2.step(FightInput.BLOCK, FightInput.REAR | FightInput.MOD_BODY if k == 16 else 0))
+	if find(ev2, "hit").is_empty() or int(find(ev2, "hit")["zone"]) != MoveDB.ZONE_BODY:
+		return "a body cross should go under the high guard"
+	return ""
+
+
+static func test_leg_is_let_go_when_the_hand_is_needed() -> String:
+	# The right leg is held in the left hand: a left hook (blocked) lets it go, a right cross doesn't.
+	for c: Array in [[FightInput.LEAD | FightInput.MOD_HOOK, true], [FightInput.REAR, false], [FightInput.KICK_REAR, true]]:
+		var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+		var ev: Array[Dictionary] = []
+		var after: int = -1
+		for k: int in range(1, 45):
+			ev = sim.step(FightInput.BLOCK if int(c[0]) != FightInput.KICK_REAR else FightInput.BLOCK | FightInput.MOD_BODY,
+				int(c[0]) if k == 6 else 0)
+			if not find(ev, "blocked").is_empty():
+				after = sim.fighter(0).caught_leg
+				break
+		if after == -1:
+			return "%d was not blocked" % c[0]
+		if (after == 0) != bool(c[1]):
+			return "%d: leg held %d more frames" % [c[0], after]
+	return ""
+
+
+# --------------------------------------------------------------------------- knees and a lowered head
+
+## One knee into a man holding his head at (hx, hy) (per cent) the whole time.
+static func _knee_at(chord: int, dist: int, hx: int, hy: int, hold: int = 0) -> Dictionary:
+	var sim: FightSim = make_sim(dist)
+	var out: Dictionary = {}
+	var b: int = FightInput.head_bits(hx, hy) | hold
+	for k: int in range(1, 50):
+		for e: Dictionary in sim.step(chord if k == 20 else 0, b):
+			if e["type"] in ["hit", "blocked"] and out.is_empty():
+				out = e.duplicate()
+	return out
+
+
+static func test_knees_reach_a_lowered_head() -> String:
+	for chord: int in [FightInput.LEAD_KNEE_CHORD, FightInput.REAR_KNEE_CHORD]:
+		for dist: int in [700, 850, 950]:
+			var low: Dictionary = _knee_at(chord, dist, 0, 100)
+			if low.is_empty() or int(low["zone"]) != MoveDB.ZONE_HEAD:
+				return "%d at %d mm: a deep dip should meet the knee with the face, got %s" % [chord, dist, low]
+			for c: Array in [[0, 0, "standing"], [0, 35, "a little dip"], [100, 0, "slipped right"], [-100, 0, "slipped left"],
+					[0, -100, "leaning back"], [75, 65, "low, but off to the right"], [-75, 65, "low, but off to the left"]]:
+				var e: Dictionary = _knee_at(chord, dist, c[0], c[1])
+				if e.is_empty() or int(e["zone"]) != MoveDB.ZONE_BODY:
+					return "%d at %d mm, %s: should land on the body, got %s" % [chord, dist, c[2], e]
+	return ""
+
+
+static func test_knee_height_is_what_decides() -> String:
+	# From standing to a full dip, body until the head is low enough, then head: one change, no gaps.
+	for chord: int in [FightInput.LEAD_KNEE_CHORD, FightInput.REAR_KNEE_CHORD]:
+		var from: int = -1
+		for hy: int in range(0, 101, 5):
+			var z: int = int(_knee_at(chord, 800, 0, hy).get("zone", -1))
+			if z == MoveDB.ZONE_HEAD and from < 0:
+				from = hy
+			elif from >= 0 and z != MoveDB.ZONE_HEAD:
+				return "%d: head at %d but not at %d" % [chord, from, hy]
+		if from < 50 or from > 80:
+			return "%d: head found from %d%% of a dip" % [chord, from]
+	# Behind the high guard he can't dip that far: it goes to the body. Low guard and a dip: the face.
+	if int(_knee_at(FightInput.REAR_KNEE_CHORD, 800, 0, 100, FightInput.BLOCK)["zone"]) != MoveDB.ZONE_BODY:
+		return "high guard: should be the body"
+	var lg: Dictionary = _knee_at(FightInput.REAR_KNEE_CHORD, 800, 0, 100, FightInput.BLOCK | FightInput.MOD_BODY)
+	if int(lg["zone"]) != MoveDB.ZONE_HEAD or String(lg["type"]) != "hit":
+		return "bent over behind a low guard his face is open"
+	if String(_knee_at(FightInput.REAR_KNEE_CHORD, 800, 0, 0, FightInput.BLOCK | FightInput.MOD_BODY)["type"]) != "blocked":
+		return "upright behind a low guard the knee is blocked"
+	# Out of reach is out of reach.
+	if not _knee_at(FightInput.REAR_KNEE_CHORD, 1150, 0, 100).is_empty():
+		return "a knee from 1.15 m should fall short of a dipped head"
+	return ""
+
+
+# --------------------------------------------------------------------------- high teeps
+
+static func test_high_teep_controls_and_neighbours() -> String:
+	var rb: int = FightInput.MOD_CLOSE
+	for c: Array in [[rb | FightInput.KICK_LEAD, MoveDB.LEAD_HIGH_TEEP], [rb | FightInput.KICK_REAR, MoveDB.REAR_HIGH_TEEP],
+			[rb | FightInput.LEAD, MoveDB.LEAD_UPPERCUT], [rb | FightInput.REAR, MoveDB.REAR_UPPERCUT],
+			[FightInput.TEEP_CHORD, MoveDB.TEEP], [FightInput.REAR_TEEP_CHORD, MoveDB.REAR_TEEP],
+			[FightInput.LEAD_KNEE_CHORD, MoveDB.LEAD_KNEE], [FightInput.REAR_KNEE_CHORD, MoveDB.REAR_KNEE],
+			[FightInput.PUSH_OFF_CHORD, MoveDB.PUSH_OFF], [FightInput.LEAD | FightInput.MOD_HOOK, MoveDB.LEAD_HOOK],
+			[FightInput.REAR | FightInput.MOD_HOOK | FightInput.BLOCK, MoveDB.REAR_HOOK],
+			[FightInput.LEAD | FightInput.BLOCK, MoveDB.JAB]]:
+		var sim: FightSim = make_sim(1300)
+		if not FightInput.is_guard_strike(int(c[0]), int(c[0])): # (guard and punch in the same press call each other off)
+			sim.step(int(c[0]) & FightInput.BLOCK, 0)
+		sim.step(int(c[0]), 0)
+		sim.step(int(c[0]), 0)
+		if sim.fighter(0).move_id != int(c[1]):
+			return "buttons %d should throw %s, got %d" % [c[0], MoveDB.get_move(int(c[1]))["name"], sim.fighter(0).move_id]
+	return ""
+
+
+static func test_high_teeps_land_and_are_beaten() -> String:
+	for chord: int in [FightInput.HIGH_TEEP_CHORD, FightInput.REAR_HIGH_TEEP_CHORD]:
+		var id: int = FightInput.strike_from(chord, chord)
+		var m: Dictionary = MoveDB.get_move(id)
+		var reach: int = int(m["range_mm"]) + int(m["lunge_mm"])
+		for c: Array in [[900, 0, 0, 0, "hit"], [reach - 20, 0, 0, 0, "hit"], [reach + 60, 0, 0, 0, "whiff"],
+				[950, FightInput.BLOCK, 0, 0, "blocked"], [950, FightInput.BLOCK | FightInput.MOD_BODY, 0, 0, "hit"],
+				[950, 0, 100, 0, "evaded"], [950, 0, -100, 0, "evaded"], [950, 0, 0, 100, "evaded"], [1040, 0, 0, -100, "evaded"]]:
+			var sim: FightSim = make_sim(int(c[0]))
+			var ev: Array[Dictionary] = []
+			for k: int in range(1, 60):
+				# (he moves once it is on its way)
+				var h: int = FightInput.head_bits(int(c[2]), int(c[3])) if k > int(m["windup"]) - 7 else 0
+				ev.append_array(sim.step(chord if k == 1 else 0, int(c[1]) | h))
+			if find(ev, c[4]).is_empty():
+				return "%s at %d, guard %d, head %d/%d should be %s" % [m["name"], c[0], c[1], c[2], c[3], c[4]]
+			var hit: Dictionary = find(ev, "hit")
+			if not hit.is_empty() and int(hit["zone"]) != MoveDB.ZONE_HEAD:
+				return "%s should land on the head" % m["name"]
+		# No room for it: a plain teep to the body.
+		var sim2: FightSim = make_sim(700)
+		sim2.step(chord, 0)
+		if not MoveDB.is_teep(sim2.fighter(0).move_id):
+			return "%s from 0.7 m should come out as a plain teep" % m["name"]
+		if MoveDB.is_catchable(id) or MoveDB.is_punch(id) or MoveDB.is_teep(id):
+			return "%s is too high to catch, and no plain teep" % m["name"]
+	# Between the jab and the head kick, whichever leg.
+	for p: Array in [[MoveDB.LEAD_HIGH_TEEP, MoveDB.LEAD_HEAD_KICK], [MoveDB.REAR_HIGH_TEEP, MoveDB.HEAD_KICK]]:
+		var t: Dictionary = MoveDB.get_move(int(p[0]))
+		var k2: Dictionary = MoveDB.get_move(int(p[1]))
+		if int(t["damage"]) * 3 > int(k2["damage"]) * 2 or int(t["windup"]) >= int(k2["windup"]):
+			return "%s should be quicker and much lighter than %s" % [t["name"], k2["name"]]
+	return ""
+
+
+# --------------------------------------------------------------------------- push-off
+
+## P1 pushes P2 off at `dist`; both `out` mm along the line toward the fence behind P2.
+static func _pushed(dist: int, out: int = 0, p2: int = 0) -> Dictionary:
+	var sim: FightSim = make_sim(dist)
+	sim.fighter(0).pos_y -= out
+	sim.fighter(1).pos_y -= out
+	var ev: Array[Dictionary] = []
+	var most: int = 0
+	var step_max: int = 0
+	var y: int = sim.fighter(1).pos_y
+	for k: int in range(1, 70):
+		ev.append_array(sim.step(FightInput.PUSH_OFF_CHORD if k == 1 else 0, p2))
+		for i: int in 2:
+			var f: FighterState = sim.fighter(i)
+			most = maxi(most, CombatMath.isqrt(f.pos_x * f.pos_x + f.pos_y * f.pos_y))
+		step_max = maxi(step_max, absi(sim.fighter(1).pos_y - y))
+		y = sim.fighter(1).pos_y
+	return {"ev": ev, "gap": dist(sim), "most": most, "step": step_max, "sim": sim}
+
+
+static func test_push_off_makes_room() -> String:
+	var reach: int = int(MoveDB.get_move(MoveDB.PUSH_OFF)["range_mm"]) + int(MoveDB.get_move(MoveDB.PUSH_OFF)["lunge_mm"])
+	for dist_mm: int in [650, 700, 800, reach - 10]:
+		var r: Dictionary = _pushed(dist_mm)
+		if find(r["ev"], "pushed").is_empty():
+			return "should reach him from %d mm" % dist_mm
+		if int(r["gap"]) < 1150 or int(r["gap"]) > 1700:
+			return "from %d mm he ends up %d mm away" % [dist_mm, r["gap"]]
+		if int(r["step"]) > Cfg.PUSH_SLIDE_MAX_MM + 2:
+			return "he moved %d mm in one frame" % r["step"]
+		var d: FighterState = (r["sim"] as FightSim).fighter(1)
+		if d.hp_head != Cfg.MAX_HP_HEAD or d.hp_body != Cfg.MAX_HP_BODY or (r["sim"] as FightSim).fighter(0).damage_dealt != 0:
+			return "a push does no damage"
+		if not find(r["ev"], "hit").is_empty():
+			return "a push is no strike"
+	for dist_mm: int in [reach + 30, 1200, 2000]:
+		var r2: Dictionary = _pushed(dist_mm)
+		if not find(r2["ev"], "pushed").is_empty() or find(r2["ev"], "whiff").is_empty():
+			return "from %d mm it should miss" % dist_mm
+	return ""
+
+
+static func test_push_off_and_the_fence() -> String:
+	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
+	for room: int in [0, 60, 200, 400, 900]:
+		var r: Dictionary = _pushed(700, limit - 350 - room)
+		if find(r["ev"], "pushed").is_empty():
+			return "%d mm from the fence: no push" % room
+		if int(r["most"]) > limit:
+			return "%d mm from the fence: somebody is %d mm through it" % [room, int(r["most"]) - limit]
+		if room < Cfg.PUSH_OFF_SLAM_MM and not find(r["ev"], "cage").is_empty():
+			return "already on the fence: nothing to slam into"
+		# Against the fence there is less to win, but the one who pushes gets some of it.
+		var gap: int = r["gap"]
+		if gap < 850 or gap > 1500:
+			return "%d mm from the fence: they end up %d mm apart" % [room, gap]
+	return ""
+
+
+static func test_push_off_can_be_punished_and_resisted() -> String:
+	# Sat down behind a low guard he goes half as far and keeps his guard.
+	var plain: int = _pushed(700)["gap"]
+	var braced: Dictionary = _pushed(700, 0, FightInput.BLOCK | FightInput.MOD_BODY)
+	if int(braced["gap"]) > plain - 200:
+		return "a low guard should hold him (%d against %d)" % [braced["gap"], plain]
+	# A jab beats it to the punch.
+	var sim: FightSim = make_sim(720)
+	var ev: Array[Dictionary] = run(sim, 40, {1: FightInput.PUSH_OFF_CHORD}, {1: FightInput.LEAD})
+	if find(ev, "hit").is_empty() or not find(ev, "pushed").is_empty():
+		return "a jab thrown at the same moment should stop it"
+	# One that misses leaves him open to a cross; one that lands never gives a free hit.
+	var sim2: FightSim = make_sim(980)
+	var ev2: Array[Dictionary] = run(sim2, 50, {1: FightInput.PUSH_OFF_CHORD}, {14: FightInput.REAR})
+	if find(ev2, "hit").is_empty():
+		return "a missed push should be punishable"
+	var m: Dictionary = MoveDB.get_move(MoveDB.PUSH_OFF)
+	if int(m["hit_stun"]) >= int(m["recovery"]):
+		return "the push should not stun longer than it takes to recover from it"
+	# Not a strike for the judges, but it costs him.
+	var sim3: FightSim = make_sim(700)
+	run(sim3, 40, {1: FightInput.PUSH_OFF_CHORD}, {})
+	if Scoring.total(sim3.state.stats, 0, Scoring.THROWN, 1) != 0 or Scoring.total(sim3.state.stats, 0, Scoring.LANDED, 1) != 0:
+		return "a push should not count as a strike"
+	if sim3.fighter(0).max_stamina - sim3.fighter(0).stamina < 100:
+		return "a push should cost stamina"
+	return ""
+
+
+static func test_push_off_from_a_held_guard_is_no_feint() -> String:
+	var guard: int = FightInput.BLOCK | FightInput.MOD_HOOK
+	var sim: FightSim = make_sim(700)
+	for k: int in 10:
+		sim.step(guard, 0)
+	sim.step(guard | FightInput.LEAD, 0)
+	if sim.fighter(0).move_id != MoveDB.PUSH_OFF:
+		return "guard held + LB + X should push off, got %d" % sim.fighter(0).move_id
+	for k: int in 10:
+		sim.step(guard, 0)
+	if sim.fighter(0).move_id != MoveDB.PUSH_OFF:
+		return "holding the guard should not call it off"
+	return ""
+
+
+static func test_new_moves_replay_and_roll_back() -> String:
+	# The same inputs give the same fight, also from a copy taken in the middle of a caught kick.
+	var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+	run(sim, 7, {}, {}, FightInput.BLOCK)
+	var saved: FightState = FightState.new()
+	saved.copy_from(sim.state)
+	var ends: Array = []
+	for pass_n: int in 2:
+		if pass_n == 1:
+			sim.state.copy_from(saved)
+		var inp: PackedInt64Array = random_inputs(99, 400)
+		for k: int in inp.size():
+			sim.step(inp[k] | (FightInput.BLOCK if k < 30 else 0), inp[inp.size() - 1 - k])
+		ends.append(sim.state.checksum())
+	return "" if ends[0] == ends[1] else "the replay from the saved state differs"
+
+
+static func test_cpu_covers_up_when_caught() -> String:
+	# The better the level, the more often its hands are back up when the punch comes.
+	var by_level: Array[int] = [0, 0]
+	for lv: int in 2:
+		for sd: int in 40:
+			var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
+			var ai: DummyAI = DummyAI.new(sd + 1)
+			ai.level = [DummyAI.LEVEL_AMATEUR, DummyAI.LEVEL_CHAMPION][lv]
+			for k: int in 30:
+				sim.step(ai.think(sim.state, 0, DummyAI.MODE_SPAR), 0)
+			by_level[lv] += 1 if sim.fighter(0).blocking != 0 else 0
+	if by_level[1] < 30 or by_level[0] >= by_level[1] or by_level[0] == 0:
+		return "covered up %d of 40 times as an amateur, %d as a champion" % by_level
+	return ""
+
+
+static func test_cpu_uses_the_new_options() -> String:
+	var used: Dictionary = {"pushed": 0, "high": 0, "guard": 0, "caught": 0}
+	for sd: int in 6:
+		var sim: FightSim = FightSim.new(500 + sd)
+		var ai: Array = [DummyAI.new(40 + sd), DummyAI.new(90 + sd)]
+		for a: Object in ai:
+			a.level = DummyAI.LEVEL_RANKED
+		for k: int in 5400:
+			var e: Array[Dictionary] = sim.step(ai[0].think(sim.state, 0, DummyAI.MODE_SPAR), ai[1].think(sim.state, 1, DummyAI.MODE_SPAR))
+			for x: Dictionary in e:
+				if x["type"] == "pushed":
+					used["pushed"] += 1
+				elif x["type"] == "caught":
+					used["caught"] += 1
+				elif x["type"] == "strike_start" and MoveDB.is_high_teep(int(x["move"])):
+					used["high"] += 1
+			for i: int in 2:
+				if sim.fighter(i).caught_leg > 0 and sim.fighter(i).blocking != 0:
+					used["guard"] += 1
+			if sim.state.winner != -1:
+				break
+	if used["pushed"] == 0 or used["high"] == 0:
+		return "never used: %s" % used
+	if used["pushed"] > 90:
+		return "pushes all the time: %s" % used
+	print("    CPU use over six fights: ", used)
 	return ""

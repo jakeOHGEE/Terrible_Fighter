@@ -19,9 +19,11 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 | Body jab / body cross | LT + X / Y | E + J / I |
 | Lead (left) leg / body / head kick | A / LT + A / LB + A | K / E + K / Q + K |
 | Rear (right) leg / body / head kick | B / LT + B / LB + B | L / E + L / Q + L |
-| Teep (push kick) | LB + RB + A | Q + Shift + K |
+| Left / right body teep (push kick) | LT + RB + A / B | E + Shift + K / L |
 | Left / right knee | RT (hold) + A / B | Space (hold) + K / L |
-| Right knee (other way) | RB + A / B | Shift + K / L |
+| Left / right high teep (to the face) | RB + A / B | Shift + K / L |
+| Push-off (both hands, up close) | RT + LB + X | Space + Q + J |
+| FPS counter on / off | Settings | F3 |
 | High guard (head) | RT (hold) | Space (hold) |
 | Low guard (body, legs) | RT + LT (hold) | Space + E (hold) |
 | Head movement, the way you push on screen (hold: the head stays there) | Right stick, any direction and any depth | Hold an arrow key (two for a diagonal) |

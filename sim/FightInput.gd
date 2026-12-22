@@ -15,7 +15,7 @@ const KICK_LEAD: int = 1 << 6    # A  - lead (left) kick
 const KICK_REAR: int = 1 << 7    # B  - rear leg kick
 const MOD_HOOK: int = 1 << 8     # LB - hook variant
 const MOD_BODY: int = 1 << 9     # LT - body variant
-const MOD_CLOSE: int = 1 << 10   # RB - close range: uppercuts (X/Y), knees (A/B)
+const MOD_CLOSE: int = 1 << 10   # RB - uppercuts (X/Y), high teeps (A/B)
 const BLOCK: int = 1 << 11       # RT - high guard
 const SLIP_LEFT: int = 1 << 12   # head to his own left (PadInput turns the screen direction into these)
 const SLIP_RIGHT: int = 1 << 13  # ...to his right
@@ -28,13 +28,21 @@ const SLIP_BACK: int = 1 << 15   # ...away from him: leans back
 const HEAD_X_SHIFT: int = 16
 const HEAD_Y_SHIFT: int = 24
 const HEAD_MASK: int = (0xFF << HEAD_X_SHIFT) | (0xFF << HEAD_Y_SHIFT)
-## Teep: hold both bumpers and press A (LB + RB + A / Q + Shift + K).
-const TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_LEAD
-## Rear teep: both bumpers and B (LB + RB + B / Q + Shift + L). RB + B alone is still the knee.
-const REAR_TEEP_CHORD: int = MOD_HOOK | MOD_CLOSE | KICK_REAR
+## Teeps to the body: the body and close modifiers held, and a kick button. LT + RB + A / E + Shift + K is
+## the left one, LT + RB + B / E + Shift + L the right one. RB on its own is the high teep, LT the body kick.
+const TEEP_CHORD: int = MOD_BODY | MOD_CLOSE | KICK_LEAD
+const REAR_TEEP_CHORD: int = MOD_BODY | MOD_CLOSE | KICK_REAR
+
+## High teeps, to the face: RB + A / Shift + K left, RB + B / Shift + L right. (These two used to be a second
+## way to throw the right knee; the knees are on the guard button below.)
+const HIGH_TEEP_CHORD: int = MOD_CLOSE | KICK_LEAD
+const REAR_HIGH_TEEP_CHORD: int = MOD_CLOSE | KICK_REAR
+## Push-off: guard and hook modifier held, lead hand (RT + LB + X / Space + Q + J). Let go of the guard for
+## the lead hook.
+const PUSH_OFF_CHORD: int = BLOCK | MOD_HOOK | LEAD
 
 ## The knees: hold the guard and press a kick button. RT + A / Space + K is the left (lead) knee,
-## RT + B / Space + L the right (rear) one. Any other modifier picks its own strike as always, so
+## RT + B / Space + L the right (rear) one. Any other modifier picks its own strike, so
 ## LT + RT (low guard) + A is still the body kick.
 const LEAD_KNEE_CHORD: int = BLOCK | KICK_LEAD
 const REAR_KNEE_CHORD: int = BLOCK | KICK_REAR
@@ -72,6 +80,8 @@ static func strike_from(pressed: int, held: int) -> int:
 	if pressed & LEAD:
 		if held & MOD_BODY:
 			return MoveDB.BODY_JAB
+		if (held & (BLOCK | MOD_HOOK)) == (BLOCK | MOD_HOOK):
+			return MoveDB.PUSH_OFF
 		if held & MOD_HOOK:
 			return MoveDB.LEAD_HOOK
 		if held & MOD_CLOSE:
@@ -86,10 +96,10 @@ static func strike_from(pressed: int, held: int) -> int:
 			return MoveDB.REAR_UPPERCUT
 		return MoveDB.CROSS
 	if pressed & KICK_LEAD:
-		if (held & (MOD_HOOK | MOD_CLOSE)) == (MOD_HOOK | MOD_CLOSE):
+		if (held & (MOD_BODY | MOD_CLOSE)) == (MOD_BODY | MOD_CLOSE):
 			return MoveDB.TEEP
 		if held & MOD_CLOSE:
-			return MoveDB.REAR_KNEE
+			return MoveDB.LEAD_HIGH_TEEP
 		if held & MOD_HOOK:
 			return MoveDB.LEAD_HEAD_KICK
 		if held & MOD_BODY:
@@ -98,10 +108,10 @@ static func strike_from(pressed: int, held: int) -> int:
 			return MoveDB.LEAD_KNEE
 		return MoveDB.LEAD_LEG_KICK
 	if pressed & KICK_REAR:
-		if (held & (MOD_HOOK | MOD_CLOSE)) == (MOD_HOOK | MOD_CLOSE):
+		if (held & (MOD_BODY | MOD_CLOSE)) == (MOD_BODY | MOD_CLOSE):
 			return MoveDB.REAR_TEEP
 		if held & MOD_CLOSE:
-			return MoveDB.REAR_KNEE
+			return MoveDB.REAR_HIGH_TEEP
 		if held & MOD_HOOK:
 			return MoveDB.HEAD_KICK
 		if held & MOD_BODY:
@@ -112,10 +122,10 @@ static func strike_from(pressed: int, held: int) -> int:
 	return MoveDB.NONE
 
 
-## The guard button is part of this press (a knee thrown from the guard), not a guard of its own.
-static func is_guard_knee(pressed: int, held: int) -> bool:
+## The guard button is part of this press (a knee or a push-off), not a guard of its own.
+static func is_guard_strike(pressed: int, held: int) -> bool:
 	var id: int = strike_from(pressed, held)
-	return id != MoveDB.NONE and MoveDB.is_knee(id) and (held & BLOCK) != 0 and (held & MOD_CLOSE) == 0
+	return (held & BLOCK) != 0 and (MoveDB.is_knee(id) or MoveDB.is_push(id))
 
 
 static func evade_from(pressed: int) -> int:

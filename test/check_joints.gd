@@ -54,7 +54,7 @@ func _init() -> void:
 		"lupper": FI.LEAD | FI.MOD_CLOSE, "rupper": FI.REAR | FI.MOD_CLOSE, "bjab": FI.LEAD | FI.MOD_BODY,
 		"bcross": FI.REAR | FI.MOD_BODY, "teep": FI.TEEP_CHORD, "rteep": FI.REAR_TEEP_CHORD, "legkick": FI.KICK_REAR, "llegkick": FI.KICK_LEAD,
 		"lbodykick": FI.KICK_LEAD | FI.MOD_BODY, "lheadkick": FI.KICK_LEAD | FI.MOD_HOOK,
-		"knee": FI.KICK_REAR | FI.MOD_CLOSE, "bodykick": FI.KICK_REAR | FI.MOD_BODY, "headkick": FI.KICK_REAR | FI.MOD_HOOK}
+		"knee": FI.REAR_KNEE_CHORD, "high teep": FI.HIGH_TEEP_CHORD, "rear high teep": FI.REAR_HIGH_TEEP_CHORD, "push": FI.PUSH_OFF_CHORD, "bodykick": FI.KICK_REAR | FI.MOD_BODY, "headkick": FI.KICK_REAR | FI.MOD_HOOK}
 	for name in moves:
 		for dist in [800, 1200, 1800]:
 			scene._restart(); scene.ai_mode = 0

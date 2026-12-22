@@ -50,6 +50,7 @@ var _row_weight: Array[OptionRow] = []
 var _row_camera: OptionRow
 var _row_motion: OptionRow
 var _row_full: OptionRow
+var _row_fps: OptionRow
 var _wasd: Dictionary = {KEY_W: "ui_up", KEY_S: "ui_down", KEY_A: "ui_left", KEY_D: "ui_right"}
 
 
@@ -203,6 +204,7 @@ func sync_from_arena() -> void:
 	_row_camera.set_value(arena.cam_mode)
 	_row_motion.set_value(1 if arena.reduced_motion else 0)
 	_row_full.set_value(1 if fullscreen else 0)
+	_row_fps.set_value(1 if arena.show_fps else 0)
 	_name_weights()
 
 
@@ -294,6 +296,7 @@ func save_settings() -> void:
 	cf.set_value("video", "camera", int(arena.cam_mode))
 	cf.set_value("video", "reduced_motion", bool(arena.reduced_motion))
 	cf.set_value("video", "fullscreen", fullscreen)
+	cf.set_value("video", "show_fps", bool(arena.show_fps))
 	cf.save(SETTINGS_PATH)
 
 
@@ -314,6 +317,7 @@ func load_settings() -> void:
 	if cam >= 0 and cam < arena.CAM_NAMES.size():
 		arena.set_camera_mode(cam)
 	arena.reduced_motion = bool(cf.get_value("video", "reduced_motion", false))
+	arena.set_fps_shown(bool(cf.get_value("video", "show_fps", true)))
 	fullscreen = bool(cf.get_value("video", "fullscreen", false))
 	if fullscreen:
 		_apply_fullscreen()
@@ -493,6 +497,11 @@ func _build_settings(parent: Control) -> void:
 	_row_full = _row("Fullscreen", ["Off", "On"], "Fill the whole screen, or play in a window.")
 	_row_full.picked.connect(_on_fullscreen)
 	v.add_child(_row_full)
+	_row_fps = _row("FPS counter", ["Off", "On"], "Frames per second, small, in the bottom right corner. F3 switches it mid-fight.")
+	_row_fps.picked.connect(func(k: int) -> void:
+		arena.set_fps_shown(k == 1)
+		_changed())
+	v.add_child(_row_fps)
 	var snd: HBoxContainer = HBoxContainer.new()
 	snd.add_child(_gap_w(14))
 	var snd_name: Label = _text("Sound", 17, Color(TEXT, 0.6), _font_bold)

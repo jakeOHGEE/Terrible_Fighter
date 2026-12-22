@@ -9,7 +9,7 @@
 ## (hooks and knees step in, so their reach at contact is range_mm + lunge_mm).
 ## punishes: head-movement types this strike "catches". Rock-paper-scissors:
 ##   slip left  -> eaten by the left (lead) hook      slip right -> eaten by the right (rear) hook
-##   duck       -> eaten by uppercuts and the knees
+##   duck       -> eaten by uppercuts (a knee has to find the head: HeadMove.knee_finds_head)
 ##   lean back  -> only as good as the distance: whatever still reaches him lands harder
 ## Any other head strike misses a head that has moved off its line (sim/HeadMove.gd). Punishes do
 ## PUNISH multiplier damage.
@@ -36,7 +36,10 @@ const LEAD_BODY_KICK: int = 14
 const LEAD_HEAD_KICK: int = 15
 const REAR_TEEP: int = 16
 const LEAD_KNEE: int = 17
-const COUNT: int = 18
+const LEAD_HIGH_TEEP: int = 18
+const REAR_HIGH_TEEP: int = 19
+const PUSH_OFF: int = 20
+const COUNT: int = 21
 
 ## Short shots made for close range: stronger inside.
 static func is_inside_strike(id: int) -> bool:
@@ -51,7 +54,23 @@ static func is_knee(id: int) -> bool:
 
 ## Hand strikes (not kicks or the knees).
 static func is_punch(id: int) -> bool:
-	return not bool(MOVES[id]["kick"]) and not is_knee(id)
+	return not bool(MOVES[id]["kick"]) and not is_push(id)
+
+
+## The two-hand shove: moves him, doesn't hurt him.
+static func is_push(id: int) -> bool:
+	return id == PUSH_OFF
+
+
+## Teeps to the face.
+static func is_high_teep(id: int) -> bool:
+	return id == LEAD_HIGH_TEEP or id == REAR_HIGH_TEEP
+
+
+## The hand that catches this kick: the one on the side the leg comes in on (they face each other, so his
+## right leg is on the other man's left).
+static func catching_hand(id: int) -> int:
+	return LIMB_LEAD_HAND if int(MOVES[id]["limb"]) == LIMB_REAR_LEG else LIMB_REAR_HAND
 
 
 ## Leg kicks (can be checked).
@@ -64,7 +83,7 @@ static func is_catchable(id: int) -> bool:
 	return id == BODY_KICK or id == LEAD_BODY_KICK or is_teep(id)
 
 
-## Push kicks with the sole (lead or rear leg).
+## Push kicks to the body with the sole (lead or rear leg).
 static func is_teep(id: int) -> bool:
 	return id == TEEP or id == REAR_TEEP
 
@@ -137,7 +156,7 @@ const MOVES: Array[Dictionary] = [
 		"limb": LIMB_REAR_LEG, "name": "Rear Knee", "windup": 14, "active": 4, "recovery": 20,
 		"damage": 110, "stamina_cost": 740, "range_mm": 790, "zone": ZONE_BODY,
 		"guard_damage": 180, "hit_stun": 28, "block_stun": 14, "push_mm": 60,
-		"lunge_mm": 170, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [EVADE_DUCK],
+		"lunge_mm": 170, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [],
 	},
 	{ # REAR_HOOK
 		"limb": LIMB_REAR_HAND, "name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
@@ -204,7 +223,28 @@ const MOVES: Array[Dictionary] = [
 		"limb": LIMB_LEAD_LEG, "name": "Lead Knee", "windup": 12, "active": 4, "recovery": 18,
 		"damage": 85, "stamina_cost": 600, "range_mm": 780, "zone": ZONE_BODY,
 		"guard_damage": 145, "hit_stun": 26, "block_stun": 12, "push_mm": 50,
-		"lunge_mm": 180, "stamina_drain": 540, "max_stamina_drain": 140, "kick": true, "punishes": [EVADE_DUCK],
+		"lunge_mm": 180, "stamina_drain": 540, "max_stamina_drain": 140, "kick": true, "punishes": [],
+	},
+	# High teeps: the sole to the face. Longer than any punch and quicker than a head kick, but far lighter,
+	# and easy to read: a slip either way, a dip or a lean back all beat them, and so does being close.
+	{ # LEAD_HIGH_TEEP
+		"limb": LIMB_LEAD_LEG, "name": "Lead High Teep", "windup": 17, "active": 4, "recovery": 24,
+		"damage": 75, "stamina_cost": 800, "range_mm": 1050, "zone": ZONE_HEAD,
+		"guard_damage": 130, "hit_stun": 24, "block_stun": 11, "push_mm": 260,
+		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
+	},
+	{ # REAR_HIGH_TEEP - the whole hip behind it: slower, harder
+		"limb": LIMB_REAR_LEG, "name": "Rear High Teep", "windup": 20, "active": 4, "recovery": 26,
+		"damage": 95, "stamina_cost": 920, "range_mm": 1080, "zone": ZONE_HEAD,
+		"guard_damage": 160, "hit_stun": 26, "block_stun": 13, "push_mm": 340,
+		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
+	},
+	{ # PUSH_OFF - both palms on the chest (FightSim._apply_push_off). hit_stun is shorter than its own
+		# recovery: it buys room, never a free hit.
+		"limb": LIMB_LEAD_HAND, "name": "Push-Off", "windup": 11, "active": 4, "recovery": 24,
+		"damage": 0, "stamina_cost": 480, "range_mm": 790, "zone": ZONE_BODY,
+		"guard_damage": 0, "hit_stun": 14, "block_stun": 12, "push_mm": 620,
+		"lunge_mm": 120, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 ]
 

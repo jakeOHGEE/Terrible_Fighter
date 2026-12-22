@@ -14,7 +14,8 @@ const STRIKES: Array = [
 	["lead hook", FI.LEAD | FI.MOD_HOOK, "glove"], ["rear hook", FI.REAR | FI.MOD_HOOK, "glove"],
 	["lead upper", FI.LEAD | FI.MOD_CLOSE, "glove"], ["rear upper", FI.REAR | FI.MOD_CLOSE, "glove"],
 	["body jab", FI.LEAD | FI.MOD_BODY, "glove"], ["body cross", FI.REAR | FI.MOD_BODY, "glove"],
-	["teep", FI.TEEP_CHORD, "sole"], ["rear teep", FI.REAR_TEEP_CHORD, "sole"], ["knee", FI.KICK_REAR | FI.MOD_CLOSE, "knee"],
+	["teep", FI.TEEP_CHORD, "sole"], ["rear teep", FI.REAR_TEEP_CHORD, "sole"], ["knee", FI.REAR_KNEE_CHORD, "knee"],
+	["high teep", FI.HIGH_TEEP_CHORD, "sole"], ["rear high teep", FI.REAR_HIGH_TEEP_CHORD, "sole"],
 	["lead knee", FI.LEAD_KNEE_CHORD, "knee"],
 	["leg kick", FI.KICK_REAR, "shin"], ["body kick", FI.KICK_REAR | FI.MOD_BODY, "shin"],
 	["head kick", FI.KICK_REAR | FI.MOD_HOOK, "shin"], ["lead leg kick", FI.KICK_LEAD, "shin"],
@@ -57,7 +58,10 @@ static func gap_cm(att: Node3D, dfn: Node3D, part: String, side: String, zone: i
 	if part == "knee":
 		return (seg_seg(knee, knee, tc[0], tc[1]) - 0.07 - float(tc[2])) * 100.0
 	if part == "sole":
-		return (seg_seg(ankle, ankle, tc[0], tc[1]) - 0.06 - float(tc[2])) * 100.0
+		# The foot as it is drawn: toes pulled up, heel to toe.
+		var ft: MeshInstance3D = att.get("_parts")[side + "_foot"]
+		var up_f: Vector3 = ft.global_transform.basis.y * ((ft.mesh as CapsuleMesh).height * 0.5 - (ft.mesh as CapsuleMesh).radius)
+		return (seg_seg(ft.global_position - up_f, ft.global_position + up_f, tc[0], tc[1]) - 0.045 - float(tc[2])) * 100.0
 	# Round kick: anywhere from the middle of the shin down through the instep (the foot,
 	# pointed, carries on about 12 cm past the ankle).
 	var shin_top: Vector3 = knee.lerp(ankle, 0.33)

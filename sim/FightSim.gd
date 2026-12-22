@@ -87,8 +87,10 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		f.buffer_frames = 0
 		return
 	if f.caught_leg > 0:
-		f.blocking = 0
-		return # hopping on one leg with the other one held: can't do anything
+		# Hopping on one leg with the other one held: he can't strike or slip, only cover up.
+		if f.blockstun == 0:
+			_guard_on_one_leg(f, buttons)
+		return
 
 	var requested: int = FightInput.strike_from(pressed, buttons)
 	if requested != MoveDB.NONE:
@@ -103,8 +105,8 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 
 	# The guard button calls off the queued strikes; early in a wind-up it pulls the strike
 	# itself back (a feint), which keeps its full stamina cost and takes a moment to recover.
-	# (Not when guard and kick go down together: that press is a knee.)
-	if (pressed & FightInput.BLOCK) != 0 and not FightInput.is_guard_knee(pressed, buttons) and (f.move_id != MoveDB.NONE or f.buffered_move != MoveDB.NONE):
+	# (Not when the guard is part of the press: a knee, a push-off.)
+	if (pressed & FightInput.BLOCK) != 0 and not FightInput.is_guard_strike(pressed, buttons) and (f.move_id != MoveDB.NONE or f.buffered_move != MoveDB.NONE):
 		f.buffered_move = MoveDB.NONE
 		f.buffered_move2 = MoveDB.NONE
 		f.buffer_frames = 0
@@ -124,7 +126,7 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 		if _can_quick_slip(f) and MoveDB.is_punch(f.move_id) and not MoveDB.is_committed(f.move_id, f.move_frame):
 			_start_quick_slip(i, requested != MoveDB.NONE, events) # slips while the hand comes back
 			return
-		if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE:
+		if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and not MoveDB.is_push(f.move_id):
 			var fl: int = MoveDB.flow(f.move_id, f.buffered_move)
 			var after: int = Cfg.CHAIN_CANCEL_ON_CONNECT[fl] if f.move_connected == 1 \
 				else Cfg.CHAIN_CANCEL_ON_WHIFF[fl]
@@ -139,6 +141,8 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 				var into_recovery: int = f.move_frame - int(m0["windup"]) - int(m0["active"])
 				if into_recovery >= after:
 					_start_move(i, f.buffered_move, events, true)
+		if f.caught_age > 0 and f.move_id != MoveDB.NONE:
+			_guard_on_one_leg(f, buttons) # let go of: the guard stays up while the leg comes down
 		return
 
 	if _can_quick_slip(f):
@@ -163,6 +167,15 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 
 	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0:
 		_start_move(i, f.buffered_move, events, false)
+
+
+## The guard of a man whose kick was caught. His hands drop as the leg is grabbed (CATCH_DROP_FRAMES), then
+## he guards as always - except that he has no free leg to check a leg kick with.
+func _guard_on_one_leg(f: FighterState, buttons: int) -> void:
+	f.blocking = 0
+	if (buttons & FightInput.BLOCK) != 0 and f.guard_broken == 0 and f.caught_age > Cfg.CATCH_DROP_FRAMES:
+		f.blocking = 2 if (buttons & FightInput.MOD_BODY) != 0 else 1
+	f.guard_age = 999
 
 
 ## A flick of the stick / slip key. One pressed a moment too early waits QUICK_BUFFER_FRAMES.
@@ -218,9 +231,10 @@ func _feint(i: int, events: Array[Dictionary]) -> void:
 	f.blocking = 0
 	f.last_move = MoveDB.NONE # a feint breaks the combination
 	f.chain_len = 0
-	state.add_stat(i, Scoring.THROWN, -1) # it was never thrown
-	if Scoring.is_significant_move(move_id):
-		state.add_stat(i, Scoring.SIG_THROWN, -1)
+	if not MoveDB.is_push(move_id):
+		state.add_stat(i, Scoring.THROWN, -1) # it was never thrown
+		if Scoring.is_significant_move(move_id):
+			state.add_stat(i, Scoring.SIG_THROWN, -1)
 	events.append({"type": "feint", "fighter": i, "move": move_id})
 
 
@@ -257,6 +271,13 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 				< Cfg.HEAD_KICK_MIN_RANGE_MM * Cfg.HEAD_KICK_MIN_RANGE_MM:
 			move_id = MoveDB.BODY_KICK if move_id == MoveDB.HEAD_KICK else MoveDB.LEAD_BODY_KICK
 			too_close = true
+	elif MoveDB.is_high_teep(move_id):
+		# Nor for the knee to come up in front of him: it lands on the body, a plain teep.
+		var ot: FighterState = fighter(1 - i)
+		if CombatMath.dist_sq(f.pos_x, f.pos_y, ot.pos_x, ot.pos_y) \
+				< Cfg.HIGH_TEEP_MIN_RANGE_MM * Cfg.HIGH_TEEP_MIN_RANGE_MM:
+			move_id = MoveDB.TEEP if move_id == MoveDB.LEAD_HIGH_TEEP else MoveDB.REAR_TEEP
+			too_close = true
 	var m: Dictionary = MoveDB.get_move(move_id)
 	var was_gassed: bool = f.is_gassed()
 	# Combo flow: chained if it cuts into the last strike or starts right after it ends.
@@ -283,15 +304,17 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 		f.chain_hits = 0
 	f.last_move = move_id
 	f.since_move = 0
-	state.add_stat(i, Scoring.THROWN)
-	if Scoring.is_significant_move(move_id):
-		state.add_stat(i, Scoring.SIG_THROWN)
+	if not MoveDB.is_push(move_id): # (a shove is no strike: it never counts for the judges)
+		state.add_stat(i, Scoring.THROWN)
+		if Scoring.is_significant_move(move_id):
+			state.add_stat(i, Scoring.SIG_THROWN)
 	f.move_id = move_id
 	f.move_frame = 0
 	f.move_ticks = 0
 	f.move_hit_done = 0
 	f.move_connected = 0
 	f.move_missed = 0
+	f.caught_age = 0
 	# Thrown from wherever the head is (sim/HeadMove.gd): a slip loads one hand, a kick has to gather
 	# his feet first, and the answer to a punch he timed his slip on comes sooner.
 	f.move_power_pm = HeadMove.punch_power(move_id, f.head_x, f.head_y)
@@ -358,6 +381,8 @@ func _phase_hitstop(inputs: Array[int]) -> void:
 		var f: FighterState = fighter(i)
 		var pressed: int = inputs[i] & ~f.prev_buttons
 		f.prev_buttons = inputs[i]
+		if f.caught_age > 0:
+			f.caught_age += 1 # (0.3 s on the clock, freeze or not)
 		var requested: int = FightInput.strike_from(pressed, inputs[i])
 		if requested != MoveDB.NONE and f.kd_timer == 0 and f.is_ko == 0 and state.kd_reset == 0 \
 				and f.slip_timer == 0:
@@ -669,13 +694,17 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var m: Dictionary = MoveDB.get_move(a.move_id)
 	var reach: int = HeadMove.reach_of(a, a.move_id)
 	var dist_sq: int = CombatMath.dist_sq(a.pos_x, a.pos_y, d.pos_x, d.pos_y)
-	if dist_sq > reach * reach:
+	var knee_up: bool = MoveDB.is_knee(a.move_id) \
+		and HeadMove.knee_finds_head(a, a.move_id, CombatMath.isqrt(dist_sq), d.head_x, d.head_y, d)
+	if dist_sq > reach * reach and not knee_up: # (a head hanging forward is nearer than the rest of him)
 		return {} # out of range this frame; may still land on a later active frame
+	if MoveDB.is_push(a.move_id):
+		return {"kind": "pushed", "move": a.move_id}
 
 	var zone: int = m["zone"]
 	# Where his head is against where this was thrown (sim/HeadMove.gd).
 	var head: int = HeadMove.outcome(a.move_id, CombatMath.isqrt(dist_sq), reach,
-		a.move_aim_x, a.move_aim_y, d.head_x, d.head_y, d)
+		a.move_aim_x, a.move_aim_y, d.head_x, d.head_y, d, a)
 	if head == HeadMove.CLEARED or head == HeadMove.PULLED:
 		return {"kind": "evaded", "move": a.move_id, "how": head}
 	var punish: bool = head == HeadMove.INTO
@@ -686,7 +715,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 
 	# Leg check: a low guard tapped just now lifts the shin into the leg kick.
 	if MoveDB.is_leg_kick(a.move_id) and d.blocking == 2 and d.guard_broken == 0 \
-			and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES and d.check_cd == 0:
+			and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES and d.check_cd == 0 and d.caught_leg == 0:
 		return {"kind": "checked", "move": a.move_id, "zone": zone}
 	# Kick catch: a guard raised just before a body kick / teep lands may trap the leg.
 	if MoveDB.is_catchable(a.move_id) and d.blocking != 0 and d.guard_broken == 0 \
@@ -704,6 +733,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	var stopped: bool = MoveDB.is_teep(a.move_id) and d.vel_fwd >= Cfg.PRESSURE_VEL
 	var counter_kind: String = ""
 	var mult: int = 1000
+	if knee_up and (blocked or d.head_y < Cfg.HEAD_CLEAR):
+		punish = false # his gloves are in front of his face, or it isn't a duck that put his head there
 	if punish:
 		blocked = false
 		var depth: int = maxi(HeadMove.length(d.head_x, d.head_y),
@@ -822,9 +853,14 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		events.append({"type": "checked", "attacker": a_idx, "defender": d_idx, "move": move_id,
 			"damage": self_dmg})
 		return
+	if kind == "pushed":
+		_apply_push_off(a_idx, d_idx, events)
+		return
 	if kind == "caught":
 		# Leg trapped: the kicker hops, the catcher's hands are free to punch.
 		a.caught_leg = Cfg.CATCH_HOLD_FRAMES
+		a.caught_age = 1
+		a.blocking = 0
 		a.move_connected = 1
 		# The catcher drags the leg in: the kicker ends up in punching range.
 		var dx: int = d.pos_x - a.pos_x
@@ -999,10 +1035,67 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		_kneel(d_idx, events)                 # body shots: clutches his body, takes a knee (no count)
 
 
+## Push-off: both palms on his chest. No damage: it moves him, breaks off what he was starting and costs
+## him a moment. It moves him by as much as there is room for; with the fence at his back it is mostly the
+## one who pushes that goes backward.
+func _apply_push_off(a_idx: int, d_idx: int, events: Array[Dictionary]) -> void:
+	var a: FighterState = fighter(a_idx)
+	var d: FighterState = fighter(d_idx)
+	var m: Dictionary = MoveDB.get_move(MoveDB.PUSH_OFF)
+	a.move_connected = 1
+	var amount: int = int(m["push_mm"]) * 2 * a.weight() / (a.weight() + d.weight())
+	amount = amount * (1000 - _fatigue_pm(a) * Cfg.PUSH_OFF_TIRED_LOSS / 1000) / 1000
+	var braced: bool = d.blocking == 2 and d.guard_broken == 0 # sat down behind a low guard
+	var one_leg: bool = d.caught_leg > 0 or (d.move_id != MoveDB.NONE and MoveDB.is_kick(d.move_id) \
+		and MoveDB.is_committed(d.move_id, d.move_frame))
+	if braced:
+		amount = amount * Cfg.PUSH_OFF_BRACED_PERMILLE / 1000
+	elif one_leg:
+		amount = amount * Cfg.PUSH_OFF_ONE_LEG_PERMILLE / 1000
+	var room: int = _room_behind(a, d)
+	var back: int = maxi(0, amount - room) * Cfg.PUSH_OFF_FENCE_BACK / 1000
+	_push(a, d, amount if room >= Cfg.PUSH_OFF_SLAM_MM else mini(amount, room))
+	_push(d, a, back)
+	d.vel_fwd = 0
+	if d.blocking != 0 and d.guard_broken == 0:
+		d.blockstun = int(m["block_stun"])
+	else:
+		d.hitstun = int(m["hit_stun"])
+		d.blocking = 0
+	if one_leg:
+		d.stumble = maxi(d.stumble, Cfg.PUSH_OFF_STUMBLE)
+	d.move_id = MoveDB.NONE
+	d.move_frame = 0
+	d.caught_leg = 0
+	d.last_move = MoveDB.NONE
+	d.chain_len = 0
+	d.chain_hits = 0
+	d.landed_last = 0
+	d.buffered_move = MoveDB.NONE
+	d.buffered_move2 = MoveDB.NONE
+	d.buffer_frames = 0
+	d.evade_type = 0
+	d.evade_buf = MoveDB.EVADE_NONE
+	d.evade_buf_frames = 0
+	events.append({"type": "pushed", "attacker": a_idx, "defender": d_idx, "move": MoveDB.PUSH_OFF,
+		"power": amount, "braced": braced, "one_leg": one_leg, "room": room})
+
+
+## How far d can go straight away from a before he has the fence at his back (mm).
+func _room_behind(a: FighterState, d: FighterState) -> int:
+	var dx: int = d.pos_x - a.pos_x
+	var dy: int = d.pos_y - a.pos_y
+	var dist: int = maxi(1, CombatMath.isqrt(dx * dx + dy * dy))
+	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
+	var along: int = (d.pos_x * dx + d.pos_y * dy) / dist
+	var inside: int = maxi(0, limit * limit - d.pos_x * d.pos_x - d.pos_y * d.pos_y)
+	return maxi(0, CombatMath.isqrt(along * along + inside) - along)
+
+
 ## Which way he moved his head into this strike (for the message, and the CPU's memory).
 static func _into_which(a: FighterState, d: FighterState) -> int:
 	var ev: int = HeadMove.zone_of(d.head_x, d.head_y)
-	if ev != 0 and MoveDB.punishes(a.move_id, ev):
+	if ev != 0 and (MoveDB.is_knee(a.move_id) or MoveDB.punishes(a.move_id, ev)):
 		return ev
 	return HeadMove.zone_of(d.head_x - a.move_aim_x, d.head_y - a.move_aim_y)
 
@@ -1223,6 +1316,14 @@ func _lower_cap(f: FighterState, zone: int, amount: int) -> void:
 			f.cap_legs = maxi(f.hp_legs, f.cap_legs - amount)
 
 
+## The man holding a caught kick needs that hand (or both feet) for something else.
+static func _let_go(holder: FighterState, kick_id: int) -> bool:
+	if Reaction.is_down(holder):
+		return true
+	return holder.move_id != MoveDB.NONE and holder.move_hit_done == 1 \
+		and not (MoveDB.is_punch(holder.move_id) and int(MoveDB.get_move(holder.move_id)["limb"]) != MoveDB.catching_hand(kick_id))
+
+
 func _push(a: FighterState, d: FighterState, amount: int) -> void:
 	if amount <= 0:
 		return
@@ -1354,6 +1455,10 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 
 	if f.guard_age < 999:
 		f.guard_age += 1
+	if f.move_id == MoveDB.NONE:
+		f.caught_age = 0
+	elif f.caught_age > 0:
+		f.caught_age += 1
 	if f.feint_lock > 0:
 		f.feint_lock -= 1
 	if f.stumble > 0:
@@ -1365,6 +1470,8 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 	if f.caught_leg > 0:
 		# Held by the leg: the kick is frozen where it was caught, and hopping costs stamina.
 		f.caught_leg -= 1
+		if _let_go(fighter(1 - i), f.move_id):
+			f.caught_leg = 0
 		f.stamina = maxi(0, f.stamina - Cfg.CATCH_HOP_STAMINA)
 	elif f.move_id != MoveDB.NONE:
 		var m: Dictionary = MoveDB.get_move(f.move_id)
