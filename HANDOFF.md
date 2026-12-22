@@ -35,6 +35,8 @@ depth first; features second. The controls "feel really good right now" - don't 
    ~250 KB game data pack, never the exe; every update must carry an RSA seal made with the owner's
    private key (kept outside the repo, never ask for it). See AGENT_NOTES v0.2.24 and README.
    Releases: double-click `tools/release.bat`, upload `build/release/*` to a GitHub release.
+   Or `tools/publish_update.bat` (contributor): checks, tests, builds, seals, asks, then publishes; `-Check` changes nothing.
+   `make_keys.gd` breaks `BuildInfo.gd` if a PUBLIC_KEY is already set (it replaces only the first line): don't rerun it.
    The updater reads GitHub's *latest* release - keep the newest release marked Latest.
 
 ## Controls (pad / keyboard)

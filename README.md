@@ -63,7 +63,13 @@ can push code to players.
 3. Commit and push `updater/BuildInfo.gd`, then build and share a new exe once. Builds made
    before this step never update.
 
-**Every release**
+**Every release, the quick way:** double-click `tools\publish_update.bat` on an up-to-date `main`. It checks
+everything first, runs the fight tests, raises the version, builds and seals the update, then asks you to type
+PUBLISH before it pushes the version and creates the GitHub release. If anything fails before that, it puts the
+version back and publishes nothing. `tools\publish_update.bat -Check` only checks. It needs the GitHub CLI
+(`gh auth login`), Godot's export templates and a private key this game trusts.
+
+**Every release, by hand**
 1. Double-click `tools\release.bat`. It raises the version by one (e.g. v0.2.26 -> v0.2.27),
    builds and seals the update, and opens `build\release\`. (To rebuild without raising the
    version: `tools\release.bat "" same`.)
