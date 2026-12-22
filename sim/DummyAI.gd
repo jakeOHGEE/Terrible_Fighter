@@ -215,6 +215,13 @@ func read_text() -> String:
 	return mood + " | " + _last_read
 
 
+## Its stamina mode in a word or two, for the debug overlay.
+func mode_text() -> String:
+	if _conserving:
+		return "saving energy"
+	return "pressing (opponent tired)" if _opp_tired else "normal"
+
+
 ## True while it is saving energy.
 func is_conserving() -> bool:
 	return _conserving

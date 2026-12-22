@@ -241,9 +241,10 @@ const CONTROL_RANGE_MM: int = 2500
 const CONTROL_MARGIN_MM: int = 250       # this much nearer the centre than the opponent = control
 # Accumulated damage: a burst of clean damage in a short time can drop a fighter even with
 # health left (flash knockdown: he takes a knee instead of collapsing).
-const BURST_DECAY: int = 2             # per frame (~120 damage per second fades)
+const BURST_DECAY: int = 2             # head, per frame (~120 damage per second fades)
+const BURST_DECAY_BODY: int = 1        # body: fades half as fast (body shots add up; phase 6)
 const BURST_FLASH_HEAD: int = 300      # this much recent head damage = flash knockdown
-const BURST_FLASH_BODY: int = 340      # this much recent body damage = folds to a knee (liver)
+const BURST_FLASH_BODY: int = 260      # this much recent body damage = folds to a knee (liver)
 const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count than a full one
 # Neutral corner: during the count the standing fighter walks away to the far side.
 const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
@@ -254,10 +255,10 @@ const NEUTRAL_WALK_MM: int = 30          # per frame
 # worn them down: every clean leg kick fills a SWEEP METER on the man it lands on, which drains
 # again over time. Only when it is full can a leg kick sweep him, and even then it's a roll
 # (SLIP_* chances). A sweep empties the meter and makes him immune for a while.
-const SWEEP_THRESHOLD: int = 1000           # meter full = a leg kick can sweep him
-const SWEEP_BUILD_PER_KICK: int = 400       # a clean leg kick fills this much (3 to fill it, fresh)...
+const SWEEP_THRESHOLD: int = 700            # meter full = a leg kick can sweep him (was 1000: never filled)
+const SWEEP_BUILD_PER_KICK: int = 400       # a clean leg kick fills this much (~5 at one a second to sweep a standing man)...
 const SWEEP_BUILD_LEG_DAMAGE_PERMILLE: int = 500 # ...up to 50% more as his legs are chopped down
-const SWEEP_BUILD_DECAY: int = 3            # per frame: a full meter drains in ~5.5 s
+const SWEEP_BUILD_DECAY: int = 3            # per frame: a full meter drains in ~4 s
 const SWEEP_IMMUNE_FRAMES: int = 300        # after a sweep: 5 s on his feet with no sweep at all
 # Anti-spam, on the kicker: every leg kick thrown adds LEG_HEAT_PER_KICK to his "leg heat", which
 # fades again. The hotter he is, the less each leg kick builds and the more stamina it costs.
