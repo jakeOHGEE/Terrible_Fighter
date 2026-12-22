@@ -12,6 +12,9 @@ extends RefCounted
 ## shared between the two bones that meet there (linear blend skinning), so elbows, knees,
 ## shoulders, hips, waist and neck bend as one surface instead of showing separate capsules.
 ## The head and the gloves stay their own meshes (they flash / swell on their own).
+##
+## Every vertex also carries where it sits on its own part at rest (UV = x, z; UV2 = height, part), so
+## the blood layer (SkinBlood.gd, blood_skin.gdshader) can paint on the skin and stay on it.
 
 const RINGS: int = 14   # rings along each limb
 const SEGS: int = 16    # vertices around each ring
@@ -34,6 +37,8 @@ const SURFACE: Dictionary = {
 	"pelvis": 1, "chest": 0, "neck": 0, "lead_upper": 0, "rear_upper": 0, "lead_fore": 0, "rear_fore": 0,
 	"lead_thigh": 1, "rear_thigh": 1, "lead_shin": 2, "rear_shin": 2, "lead_foot": 2, "rear_foot": 2,
 }
+## Parts blood can run down (UV2.y; 0 = none). The same numbers as the shader's regions, plus one.
+const BLOOD_REGION: Dictionary = {"neck": 2, "chest": 3}
 ## Muscle profile along each limb: [u, radius multiplier] keys (u 0 = near end, 1 = far end).
 const PROFILE: Dictionary = {
 	"lead_upper": [[0.0, 1.0], [0.15, 1.22], [0.55, 1.08], [0.9, 0.88], [1.0, 0.9]],
@@ -96,14 +101,18 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 		var bones: PackedInt32Array = PackedInt32Array()
 		var weights: PackedFloat32Array = PackedFloat32Array()
 		var indices: PackedInt32Array = PackedInt32Array()
+		var uv: PackedVector2Array = PackedVector2Array()
+		var uv2: PackedVector2Array = PackedVector2Array()
 		for part: String in SURFACE.keys():
 			if int(SURFACE[part]) != surf:
 				continue
-			_add_limb(part, rest[part], verts, normals, bones, weights, indices)
+			_add_limb(part, rest[part], verts, normals, bones, weights, indices, uv, uv2)
 		var arrays: Array = []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = verts
 		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_TEX_UV] = uv
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2
 		arrays[Mesh.ARRAY_BONES] = bones
 		arrays[Mesh.ARRAY_WEIGHTS] = weights
 		arrays[Mesh.ARRAY_INDEX] = indices
@@ -170,7 +179,8 @@ func _part_xform(part: String) -> Transform3D:
 ## One limb: a tube along the capsule's local Y with rounded ends, shaped by PROFILE,
 ## written in skeleton space at the rest pose.
 func _add_limb(part: String, rest: Transform3D, verts: PackedVector3Array, normals: PackedVector3Array,
-		bones: PackedInt32Array, weights: PackedFloat32Array, indices: PackedInt32Array) -> void:
+		bones: PackedInt32Array, weights: PackedFloat32Array, indices: PackedInt32Array,
+		uv: PackedVector2Array, uv2: PackedVector2Array) -> void:
 	var cm: CapsuleMesh = (_parts[part] as MeshInstance3D).mesh
 	var r: float = cm.radius
 	var h: float = cm.height
@@ -207,6 +217,8 @@ func _add_limb(part: String, rest: Transform3D, verts: PackedVector3Array, norma
 			var n_local: Vector3 = Vector3(cos(a) / sec.x, 0.0, sin(a) / sec.y).normalized() * (cap / r) \
 				+ Vector3(0, dy / r, 0)
 			verts.append(rest * p_local)
+			uv.append(Vector2(p_local.x, p_local.z))
+			uv2.append(Vector2(y, float(BLOOD_REGION.get(part, 0))))
 			normals.append((rest.basis * n_local).normalized())
 			bones.append_array(PackedInt32Array([self_b, maxi(par_b, 0), maxi(child_b, 0), 0]))
 			weights.append_array(PackedFloat32Array([w_self, w_par, w_child, 0.0]))

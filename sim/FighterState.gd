@@ -82,6 +82,13 @@ var sweep_build: int = 0       # sweep meter: leg kicks taken lately (a sweep ne
 var sweep_immune: int = 0      # frames on his feet left with no sweep possible after one
 var leg_heat: int = 0          # leg kicks HE threw lately (anti-spam: less build, more stamina)
 
+# Facial cuts, one entry per spot (see sim/Cuts.gd: left cheek, left brow, right cheek, right brow).
+var cut_sev: Array[int] = [0, 0, 0, 0]   # 0..1000 how open each cut is: what bleeds
+var cut_peak: Array[int] = [0, 0, 0, 0]  # the worst each has been (treatment can't undo all of it)
+var cut_wear: Array[int] = [0, 0, 0, 0]  # bruising per spot: splits more easily
+var cut_taped: Array[int] = [0, 0, 0, 0] # 1 = closed up by the corner
+var cut_focus: int = -1        # between rounds: the cut the corner is working on (-1 = none yet: takes the worst)
+
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
 
@@ -124,10 +131,14 @@ func copy_from(o: Object) -> void:
 	push_x = o.push_x; push_y = o.push_y
 	knockdowns = o.knockdowns; round_knockdowns = o.round_knockdowns; kd_timer = o.kd_timer; is_ko = o.is_ko
 	damage_dealt = o.damage_dealt
+	# Copies, never shared: a saved state must not change when the live fight goes on.
+	cut_sev = o.cut_sev.duplicate(); cut_peak = o.cut_peak.duplicate()
+	cut_wear = o.cut_wear.duplicate(); cut_taped = o.cut_taped.duplicate()
+	cut_focus = o.cut_focus
 
 
 func to_ints() -> PackedInt64Array:
-	return PackedInt64Array([
+	var out: PackedInt64Array = PackedInt64Array([
 		pos_x, pos_y, prev_buttons, hp_head, hp_body, hp_legs, stamina, max_stamina,
 		guard, guard_broken, blocking, move_id, move_frame, move_hit_done, move_connected,
 		hitstun, blockstun, evade_type, evade_frame, counter_window, buffered_move,
@@ -137,7 +148,12 @@ func to_ints() -> PackedInt64Array:
 		still_frames, move_planted, guard_break_age, evade_hold, kd_kind, burst_head, burst_body, buffer_age,
 		recent_damage, kd_damage, kd_protect, head_regen_delay, guard_age, check_cd, caught_leg, slip_timer, feint_lock, since_feint, stumble, landed_last,
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
+		cut_focus,
 	])
+	for cuts: Array[int] in [cut_sev, cut_peak, cut_wear, cut_taped]:
+		for v: int in cuts:
+			out.append(v)
+	return out
 
 
 ## Can act freely (walk, block, start strikes or head movement).

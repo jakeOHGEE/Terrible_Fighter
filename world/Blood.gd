@@ -1,192 +1,341 @@
 extends Node3D
-## Blood (priority 12, presentation only: reads sim events, never feeds back).
+## Blood (presentation only: reads the fight state and its events, never feeds back).
 ##
-## Cuts build up from clean head damage over the fight - never at random. Once a fighter's cut
-## passes CUT_START it shows on the brow, a streak runs down the face as it gets worse, and
-## drops fall from the chin onto the canvas, more often the worse the cut. Hard clean head
-## shots on a cut fighter spray a few extra drops. Splats on the canvas stay for the fight,
-## capped (oldest reused) so the exe never slows down. Cleared on restart.
+## The sim owns the cuts: four spots per fighter with their own severity (sim/Cuts.gd). This draws
+## them and bleeds from them:
+##   - on the skin: cuts, bruises, trickles down the face, neck and chest (SkinBlood.gd, one per
+##     fighter: painted onto the head and torso themselves, so it goes wherever they go)
+##   - in the air: drops that fall off the jaw, and a few thrown off an open cut by a hard shot
+##   - on the canvas: pools that grow where drops keep landing
+##   - in the corner: the towel wipes him down between rounds, and closed cuts stop bleeding
 ##
-## The face mark is a few small meshes on the head; drops and splats share one mesh and one
-## material each.
+## From the active-ragdoll toolkit's gore model: every wound bleeds from its own place at its own
+## rate, a fresh one bleeds hardest and clots with time (Wound.tick), and landed drops merge into
+## capped pools (BloodSystem). Here it's all pooled: two draw calls for everything off the body.
 
-const CUT_START: float = 350.0     # clean head damage taken before a cut opens
-const CUT_FULL: float = 1800.0     # ...and before it's at its worst
-const DRIP_SLOW_S: float = 3.0     # seconds between drops when the cut just opened
-const DRIP_FAST_S: float = 0.55    # ...and at its worst
-const MAX_SPLATS: int = 70
-const MAX_DROPS: int = 16
+const Cfg := preload("res://sim/FightConfig.gd")
+const Cuts := preload("res://sim/Cuts.gd")
+const SkinBlood := preload("res://world/SkinBlood.gd")
+const POOL_SHADER := preload("res://world/blood_pool.gdshader")
+
+## Where the cuts are on the head: [angle from the front (rad, + = his right), height (m), tilt, seed].
+## Order as in Cuts.gd: left cheek, left brow, right cheek, right brow. Not mirror images on purpose.
+const SPOTS: Array = [
+	[-0.80, -0.030, 0.55, 3.1], [-0.56, 0.046, -0.20, 11.7],
+	[0.86, -0.024, -0.38, 23.9], [0.52, 0.050, 0.28, 37.3],
+]
+const BLEED_SLOW_S: float = 7.0    # seconds between trickles from a cut that has just opened up...
+const BLEED_FAST_S: float = 0.8    # ...and from one at its very worst
+const CLOT_S: float = 30.0         # a cut slows down over this long after the last shot on it...
+const CLOT_FLOOR: float = 0.45     # ...to this share, and stays there until the corner closes it
+
+const MAX_DROPS: int = 24
+const MAX_POOLS: int = 70
 const GRAVITY: float = 9.8
-const CANVAS_Y: float = 0.004
+const CANVAS_Y: float = 0.005
+const POOL_BASE: float = 0.022     # radius of the mark one drop makes
+const POOL_MAX: float = 0.11
+const POOL_MERGE: float = 0.05     # a drop landing this close to a pool joins it
 
 var rigs: Array = []
-var _cut_dmg: Array[float] = [0.0, 0.0]
-var _drip_t: Array[float] = [0.0, 0.0]
-var _drops: Array = []               # [MeshInstance3D, velocity]
-var _splats: Array[MeshInstance3D] = []
-var _next_splat: int = 0
-var _face: Array = [null, null]      # [cut mark, streak] per fighter
-var _drop_mesh: SphereMesh
-var _splat_mesh: CylinderMesh
-var _mat: StandardMaterial3D
+var state: Object = null           # the fight (FightState), set by the arena
+var paused: bool = false
+var _skin: Array = []              # SkinBlood per fighter
+var _fresh: Array = []             # per fighter: [4] 0..1, 1 = just been hit there
+var _next: Array = []              # per fighter: [4] 0..1, a trickle starts at 1
+var _shown: Array = []             # per fighter: [4] severity as drawn (eases to the real one)
+var _wiped: Array[int] = [-1, -1]  # rows of the mask towelled off so far this break (-1 = no break)
+var _drops: Array = []             # [position, velocity, volume]
+var _pools: Array = []             # [position, radius, seed]
+var _next_pool: int = 0
+var _drop_mm: MultiMesh
+var _pool_mm: MultiMesh
+var _pool_mat: ShaderMaterial
+var _now: float = 0.0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.seed = 99
-	_mat = StandardMaterial3D.new()
-	_mat.albedo_color = Color(0.42, 0.02, 0.03)
-	_mat.roughness = 0.25
-	_mat.metallic_specular = 0.6
-	_drop_mesh = SphereMesh.new()
-	_drop_mesh.radius = 0.011
-	_drop_mesh.height = 0.03
-	_drop_mesh.radial_segments = 6
-	_drop_mesh.rings = 3
-	_splat_mesh = CylinderMesh.new()
-	_splat_mesh.top_radius = 0.038
-	_splat_mesh.bottom_radius = 0.038
-	_splat_mesh.height = 0.002
-	_splat_mesh.radial_segments = 10
-
-
-## 0..1: how bad fighter i's cut is.
-func cut_level(i: int) -> float:
-	return clampf((_cut_dmg[i] - CUT_START) / (CUT_FULL - CUT_START), 0.0, 1.0)
-
-
-func reset() -> void:
-	_cut_dmg = [0.0, 0.0]
-	_drip_t = [0.0, 0.0]
-	for d: Array in _drops:
-		(d[0] as Node).queue_free()
-	_drops.clear()
-	for s: MeshInstance3D in _splats:
-		s.queue_free()
-	_splats.clear()
-	_next_splat = 0
 	for i: int in 2:
-		if _face[i] != null:
-			for n: Variant in _face[i]:
-				if is_instance_valid(n):
-					(n as Node).queue_free()
-			_face[i] = null
+		_skin.append(SkinBlood.new(1234 + i))
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.5, 0.01, 0.016)
+	mat.roughness = 0.15
+	var drop: SphereMesh = SphereMesh.new()
+	drop.radius = 0.006
+	drop.height = 0.012
+	drop.radial_segments = 8
+	drop.rings = 4
+	drop.material = mat
+	_drop_mm = _multimesh(drop, MAX_DROPS, false)
+	_pool_mat = ShaderMaterial.new()
+	_pool_mat.shader = POOL_SHADER
+	var quad: PlaneMesh = PlaneMesh.new()
+	quad.size = Vector2(2, 2)
+	quad.material = _pool_mat
+	_pool_mm = _multimesh(quad, MAX_POOLS, true)
+	reset()
+
+
+func _multimesh(mesh: Mesh, count: int, custom: bool) -> MultiMesh:
+	var mm: MultiMesh = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = custom
+	mm.mesh = mesh
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	var mi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-6, -1, -6), Vector3(12, 5, 12)) # the cage: never re-measured
+	add_child(mi)
+	return mm
+
+
+## A new fight: everyone and everything is clean.
+func reset() -> void:
+	_now = 0.0
+	_fresh = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+	_next = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+	_shown = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+	_wiped = [-1, -1]
+	_drops.clear()
+	_pools.clear()
+	_next_pool = 0
+	if _drop_mm != null:
+		_drop_mm.visible_instance_count = 0
+		_pool_mm.visible_instance_count = 0
+	for i: int in _skin.size():
+		(_skin[i] as SkinBlood).clear()
+		if i < rigs.size():
+			rigs[i].set_blood(null, null)
+
+
+## 0..1: how badly fighter i is bleeding, all his cuts together.
+func cut_level(i: int) -> float:
+	return float(Cuts.bleeding(state.fighters[i])) / 1000.0 if state != null else 0.0
+
+
+## Where a cut is right now (world space).
+func cut_position(i: int, spot: int) -> Vector3:
+	var s: SkinBlood = _skin[i]
+	return s.to_world("head", s.head_point(SPOTS[spot][0], SPOTS[spot][1]))
 
 
 func on_event(e: Dictionary) -> void:
-	if String(e["type"]) != "hit" or int(e["zone"]) != 0:
+	if state == null or rigs.size() < 2:
 		return
-	var d: int = int(e["defender"])
-	var was_cut: bool = cut_level(d) > 0.0
-	_cut_dmg[d] += float(e["damage"])
-	if was_cut and float(e["damage"]) >= 70.0:
-		for k: int in 2 + int(cut_level(d) * 3.0):
-			_spawn_drop(d, true)
+	match String(e["type"]):
+		"cut":
+			var i: int = int(e["fighter"])
+			if not _track(i):
+				return
+			var spot: int = int(e["spot"])
+			_fresh[i][spot] = 1.0
+			for k: int in 2:
+				_bleed(i, spot, 0.35 + float(e["severity"]) / 1600.0)
+			_throw(i, spot, 1 - i, 3 + int(e["severity"]) / 250)
+		"hit":
+			# A hard shot to a face that's already open knocks blood loose from the cuts it is near.
+			var d: int = int(e["defender"])
+			if int(e["zone"]) != 0 or int(e["damage"]) < 60 or not _track(d):
+				return
+			for s: int in Cuts.COUNT:
+				var sev: int = int(state.fighters[d].cut_sev[s])
+				if sev > 0:
+					_fresh[d][s] = maxf(_fresh[d][s], 0.6)
+					_throw(d, s, int(e["attacker"]), 1 + sev / 400)
+
+
+## Reads where his parts are now. False until there is a rig to bleed on.
+func _track(i: int) -> bool:
+	var s: SkinBlood = _skin[i]
+	if i >= rigs.size() or rigs[i] == null or not rigs[i].has_method("part_node"):
+		return false
+	if not s.is_bound():
+		s.bind(rigs[i])
+	s.track(rigs[i])
+	return true
 
 
 func _process(delta: float) -> void:
+	if state == null or paused:
+		return
+	delta = minf(delta, 0.05)
+	_now += delta
 	for i: int in mini(2, rigs.size()):
-		var lvl: float = cut_level(i)
-		_update_face(i, lvl)
-		if lvl <= 0.0:
+		if not _track(i):
 			continue
-		_drip_t[i] -= delta
-		if _drip_t[i] <= 0.0:
-			_drip_t[i] = lerpf(DRIP_SLOW_S, DRIP_FAST_S, lvl) * _rng.randf_range(0.7, 1.3)
-			_spawn_drop(i, false)
+		_corner(i)
+		_bleed_cuts(i, delta)
+		var skin: SkinBlood = _skin[i]
+		for d: Array in skin.step(delta):
+			_add_drop(d[0], Vector3(_rng.randf_range(-0.05, 0.05), 0.0, _rng.randf_range(-0.05, 0.05)), d[1])
+		_show(i, delta)
+		skin.upload(delta)
+	_fly(delta)
+	_pool_mat.set_shader_parameter("now", _now)
+
+
+## Every open cut feeds its own trickles: the worse it is and the fresher, the more often and the fuller.
+func _bleed_cuts(i: int, delta: float) -> void:
+	var f: Object = state.fighters[i]
+	for s: int in Cuts.COUNT:
+		_fresh[i][s] = maxf(0.0, float(_fresh[i][s]) - delta / CLOT_S)
+		var sev: float = float(f.cut_sev[s]) / 1000.0
+		if sev <= 0.0:
+			_next[i][s] = 0.0
+			continue
+		if state.break_frames_left > 0 and int(f.cut_taped[s]) == 1:
+			continue # the cutman has his thumb on it
+		var clot: float = lerpf(CLOT_FLOOR, 1.0, float(_fresh[i][s]))
+		_next[i][s] = float(_next[i][s]) + delta * clot / lerpf(BLEED_SLOW_S, BLEED_FAST_S, sqrt(sev))
+		if float(_next[i][s]) >= 1.0:
+			_next[i][s] = _rng.randf_range(-0.25, 0.25)
+			_bleed(i, s, lerpf(0.22, 1.0, sev) * _rng.randf_range(0.8, 1.2))
+
+
+## Starts a trickle somewhere along the cut.
+func _bleed(i: int, spot: int, volume: float) -> void:
+	var skin: SkinBlood = _skin[i]
+	var sp: Array = SPOTS[spot]
+	# Blood gathers at the low end of the cut and mostly leaves from there.
+	var low: float = -0.55 * signf(float(sp[2]))
+	var along: float = clampf(low + _rng.randfn(0.0, 0.3), -1.0, 1.0) \
+		* lerpf(0.007, 0.022, float(state.fighters[i].cut_peak[spot]) / 1000.0)
+	skin.start("head", skin.head_point(float(sp[0]) + along * cos(sp[2]) / 0.105, float(sp[1]) + along * sin(sp[2])),
+		minf(volume, 1.0), spot)
+
+
+## Drops thrown off a cut by the shot from fighter `from`.
+func _throw(i: int, spot: int, from: int, count: int) -> void:
+	var skin: SkinBlood = _skin[i]
+	var at: Vector3 = cut_position(i, spot)
+	var out: Vector3 = skin.world_normal("head", skin.head_point(SPOTS[spot][0], SPOTS[spot][1]))
+	var away: Vector3 = (rigs[i] as Node3D).global_position - (rigs[from] as Node3D).global_position
+	away.y = 0.0
+	away = away.normalized()
+	for k: int in mini(count, 7):
+		var v: Vector3 = out * _rng.randf_range(0.5, 1.5) + away * _rng.randf_range(-0.2, 0.9) \
+			+ Vector3(_rng.randf_range(-0.5, 0.5), _rng.randf_range(0.0, 1.1), _rng.randf_range(-0.5, 0.5))
+		_add_drop(at + out * 0.01, v, _rng.randf_range(0.15, 0.5))
+
+
+# --------------------------------------------------------------------------- what's shown on him
+
+## The cuts themselves. The extra pass on his skin is only there while there is something to draw.
+func _show(i: int, delta: float) -> void:
+	var f: Object = state.fighters[i]
+	var skin: SkinBlood = _skin[i]
+	var cuts: Array[Vector4] = []
+	var spots: Array[Vector4] = []
+	var marked: bool = false
+	for s: int in Cuts.COUNT:
+		_shown[i][s] = move_toward(float(_shown[i][s]), float(f.cut_sev[s]) / 1000.0, delta * 2.5)
+		cuts.append(Vector4(_shown[i][s], float(f.cut_peak[s]) / 1000.0, float(f.cut_wear[s]) / 1000.0, float(f.cut_taped[s])))
+		spots.append(Vector4(SPOTS[s][0], SPOTS[s][1], SPOTS[s][2], SPOTS[s][3]))
+		marked = marked or int(f.cut_wear[s]) > 100 or int(f.cut_peak[s]) > 0
+	skin.head_mat.set_shader_parameter("cuts", cuts)
+	skin.head_mat.set_shader_parameter("spots", spots)
+	rigs[i].set_blood(skin.head_mat if marked or skin.painted else null, skin.body_mat if skin.body_painted else null)
+
+
+## Between rounds the towel works its way down him, from the forehead to the waist, over the break.
+func _corner(i: int) -> void:
+	var skin: SkinBlood = _skin[i]
+	if state.break_frames_left > 0:
+		if _wiped[i] < 0:
+			_wiped[i] = 0
+			skin.trickles.clear()
+		var done: float = 1.0 - float(state.break_frames_left) / float(Cfg.ROUND_BREAK_FRAMES)
+		_wipe_to(i, int(clampf(done * 1.25, 0.0, 1.0) * float(SkinBlood.MAP_H)))
+	elif _wiped[i] >= 0:
+		_wipe_to(i, SkinBlood.MAP_H)
+		_wiped[i] = -1
+
+
+func _wipe_to(i: int, row: int) -> void:
+	if row > _wiped[i]:
+		if (_skin[i] as SkinBlood).painted:
+			(_skin[i] as SkinBlood).wipe_rows(_wiped[i], row)
+		_wiped[i] = row
+
+
+# --------------------------------------------------------------------------- drops and pools
+
+func _add_drop(at: Vector3, v: Vector3, volume: float) -> void:
+	if _drops.size() < MAX_DROPS:
+		_drops.append([at, v, volume])
+
+
+func _fly(delta: float) -> void:
 	for k: int in range(_drops.size() - 1, -1, -1):
-		var m: MeshInstance3D = _drops[k][0]
-		var v: Vector3 = _drops[k][1]
+		var d: Array = _drops[k]
+		var v: Vector3 = d[1]
 		v.y -= GRAVITY * delta
-		_drops[k][1] = v
-		m.global_position += v * delta
-		if m.global_position.y <= CANVAS_Y:
-			_splat(Vector3(m.global_position.x, CANVAS_Y, m.global_position.z))
-			m.queue_free()
+		var from: Vector3 = d[0]
+		var to: Vector3 = from + v * delta
+		d[1] = v
+		d[0] = to
+		if to.y <= CANVAS_Y:
+			_land(to, d[2])
 			_drops.remove_at(k)
+		elif _lands_on_body(from, to, d[2]):
+			_drops.remove_at(k)
+	for k: int in _drops.size():
+		var v: Vector3 = _drops[k][1]
+		var size: float = lerpf(0.6, 1.25, float(_drops[k][2]))
+		var up: Vector3 = v.normalized() if v.length() > 0.1 else Vector3.UP
+		var side: Vector3 = up.cross(Vector3.RIGHT if absf(up.x) < 0.8 else Vector3.BACK).normalized()
+		var b: Basis = Basis(side * size, up * size * (1.0 + minf(v.length() * 0.45, 1.6)), side.cross(up) * size)
+		_drop_mm.set_instance_transform(k, Transform3D(b, _drops[k][0]))
+	_drop_mm.visible_instance_count = _drops.size()
 
 
-## The cut mark on the brow and the streak down the face (children of the head mesh).
-func _update_face(i: int, lvl: float) -> void:
-	var rig: Node = rigs[i]
-	if rig == null or not rig.has_method("head_node"):
-		return
-	if lvl <= 0.0:
-		return
-	var head: Node3D = rig.head_node()
-	if head == null:
-		return
-	if _face[i] != null:
-		var marks: Array = _face[i]
-		if not is_instance_valid(marks[0]) or not is_instance_valid(marks[1]):
-			# They hung off the ragdoll's head piece, which is freed when he gets up: make new ones.
-			_face[i] = null
-		elif (marks[0] as Node).get_parent() != head:
-			# Knocked down / back up: the head node changed (animated head <-> ragdoll piece).
-			for n: Node in marks:
-				n.reparent(head, false)
-	if _face[i] == null:
-		var cut: MeshInstance3D = MeshInstance3D.new()
-		var cm: SphereMesh = SphereMesh.new()
-		cm.radius = 0.018
-		cm.height = 0.02
-		cut.mesh = cm
-		cut.material_override = _mat
-		head.add_child(cut)
-		var streak: MeshInstance3D = MeshInstance3D.new()
-		var sm: CapsuleMesh = CapsuleMesh.new()
-		sm.radius = 0.007
-		sm.height = 0.1
-		streak.mesh = sm
-		streak.material_override = _mat
-		head.add_child(streak)
-		_face[i] = [cut, streak]
-	var cut2: MeshInstance3D = _face[i][0]
-	var streak2: MeshInstance3D = _face[i][1]
-	# Brow over the lead eye, on the front of the head (-z faces the opponent).
-	cut2.position = Vector3(0.035, 0.06, -0.093)
-	cut2.scale = Vector3(1.0 + lvl * 0.6, 0.55, 0.45)
-	var len: float = lerpf(0.15, 1.0, lvl)
-	streak2.scale = Vector3(1.0, len, 0.6)
-	streak2.position = Vector3(0.038, 0.06 - 0.05 * len, -0.1)
+## A drop that meets someone's chest stays there: off his own chin, or thrown at the other man.
+func _lands_on_body(from: Vector3, to: Vector3, volume: float) -> bool:
+	for i: int in _skin.size():
+		var skin: SkinBlood = _skin[i]
+		if not skin.is_bound():
+			continue
+		for w: Vector3 in [from.lerp(to, 0.5), to]:
+			if skin.outside("chest", w) > 0.0:
+				continue
+			var p: Vector3 = skin.project("chest", (skin._inv["chest"] as Transform3D) * w)
+			if p.y > SkinBlood.WAIST_Y:
+				skin.dab("chest", p, lerpf(0.004, 0.009, volume))
+				if volume > 0.3:
+					skin.start("chest", p, volume * 0.6, -1)
+			return true
+	return false
 
 
-func _spawn_drop(i: int, spray: bool) -> void:
-	if _drops.size() >= MAX_DROPS:
-		return
-	var rig: Node = rigs[i]
-	if rig == null or not rig.has_method("head_node"):
-		return
-	var head: Node3D = rig.head_node()
-	if head == null or not head.is_visible_in_tree():
-		return
-	var m: MeshInstance3D = MeshInstance3D.new()
-	m.mesh = _drop_mesh
-	m.material_override = _mat
-	add_child(m)
-	# From the chin, a little in front of the face.
-	var fwd: Vector3 = -head.global_transform.basis.z.normalized()
-	m.global_position = head.global_position + Vector3(0, -0.09, 0) + fwd * 0.06
-	# Drops fall off a moving, bobbing head: a little drift so they don't stack in one spot.
-	var v: Vector3 = Vector3(_rng.randf_range(-0.25, 0.25), 0.0, _rng.randf_range(-0.25, 0.25))
-	if spray:
-		v = fwd * _rng.randf_range(-0.6, 0.6) + Vector3(_rng.randf_range(-0.8, 0.8), _rng.randf_range(0.2, 1.2),
-			_rng.randf_range(-0.8, 0.8))
-	_drops.append([m, v])
-
-
-func _splat(p: Vector3) -> void:
-	var s: MeshInstance3D
-	if _splats.size() < MAX_SPLATS:
-		s = MeshInstance3D.new()
-		s.mesh = _splat_mesh
-		s.material_override = _mat
-		add_child(s)
-		_splats.append(s)
+## A drop reaches the canvas: it joins the pool it lands in, or makes a new mark (oldest reused).
+func _land(at: Vector3, volume: float) -> void:
+	var p: Vector3 = Vector3(at.x, CANVAS_Y, at.z)
+	var best: int = -1
+	var best_d: float = INF
+	for k: int in _pools.size():
+		var d: float = (_pools[k][0] as Vector3).distance_to(p)
+		if d < POOL_MERGE + float(_pools[k][1]) * 0.5 and d < best_d:
+			best_d = d
+			best = k
+	if best >= 0:
+		var r: float = _pools[best][1]
+		# Same amount of blood on a bigger edge: it grows slower the bigger it is.
+		_pools[best][1] = minf(POOL_MAX, sqrt(r * r + POOL_BASE * POOL_BASE * lerpf(0.4, 1.0, volume)))
 	else:
-		s = _splats[_next_splat] # reuse the oldest
-		_next_splat = (_next_splat + 1) % MAX_SPLATS
-	s.global_position = p
-	var r: float = _rng.randf_range(0.5, 1.3)
-	s.scale = Vector3(r * _rng.randf_range(0.8, 1.3), 1.0, r)
-	s.rotation.y = _rng.randf() * TAU
+		var fresh: Array = [p, POOL_BASE * lerpf(0.6, 1.3, volume), _rng.randf()]
+		if _pools.size() < MAX_POOLS:
+			_pools.append(fresh)
+			best = _pools.size() - 1
+		else:
+			best = _next_pool
+			_pools[best] = fresh
+			_next_pool = (_next_pool + 1) % MAX_POOLS
+	var pool: Array = _pools[best]
+	var turn: Basis = Basis(Vector3.UP, float(pool[2]) * TAU).scaled(Vector3(float(pool[1]), 1.0, float(pool[1])))
+	_pool_mm.visible_instance_count = _pools.size()
+	_pool_mm.set_instance_transform(best, Transform3D(turn, pool[0]))
+	_pool_mm.set_instance_custom_data(best, Color(_now, pool[2], 0, 0))

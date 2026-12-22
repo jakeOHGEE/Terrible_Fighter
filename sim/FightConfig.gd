@@ -305,6 +305,24 @@ const CORNER_RESET_MAX_FRAMES: int = 600 # safety: never stall the fight more th
 # Between rounds the corner patches up some of the lasting damage.
 const BREAK_CAP_RECOVER_PERMILLE: int = 400       # of the permanently lost health
 const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
+# Facial cuts (sim/Cuts.gd): four separate spots. A cut takes a hard enough clean head shot AND a
+# roll, so most punches never cut anyone. "Edge" = damage x how well that strike splits skin.
+const CUT_MIN_EDGE: int = 60              # softer than this never cuts (a plain jab is 40)
+const CUT_CHANCE_BASE: int = 30           # chance (per mille) right at that line...
+const CUT_CHANCE_PER_EDGE_PERMILLE: int = 1300 # ...+1.3 per mille per point harder
+const CUT_CHANCE_WEAR: int = 120          # ...up to this much more on a spot that's already battered
+const CUT_CHANCE_REOPEN: int = 130        # ...and this much more on one that's already been cut
+const CUT_CHANCE_MAX: int = 450
+const CUT_WEAR_PERMILLE: int = 1000       # of the shot's damage becomes bruising at the spot it hit
+const CUT_GAIN_BASE: int = 160            # a cut opens (or widens) by this much...
+const CUT_GAIN_PER_EDGE: int = 2          # ...plus this per point harder...
+const CUT_GAIN_MAX: int = 420             # ...up to this much from one shot
+# Open cuts keep him from clearing his head: up to 40% slower head recovery when all of them pour.
+const CUT_REGEN_LOSS_PERMILLE: int = 400
+# Corner work between rounds: one cut at a time (the worst, or the one the fighter picks).
+const CUT_TREAT_PER_FRAME: int = 2        # 600 over a 5 s break: two or three bad cuts won't all get closed
+const CUT_FULL_HEAL_PEAK: int = 450       # a cut that was never worse than this can be closed completely
+const CUT_LASTING_PERMILLE: int = 500     # half of everything past that stays open whatever the corner does
 # Overwork: running on fumes wears the tank down for good (like permanent health damage),
 # but only when you keep spending below a quarter tank. Normal use costs nothing.
 const OVERWORK_LINE_PERMILLE: int = 250  # below 25% of your max...

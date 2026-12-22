@@ -14,6 +14,7 @@ const DummyAI := preload("res://sim/DummyAI.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
+const Cuts := preload("res://sim/Cuts.gd")
 
 
 static func all_tests() -> Array[String]:
@@ -3425,3 +3426,318 @@ static func test_body_punches_in_a_row_take_a_knee() -> String:
 		if not find(ev, "kneel").is_empty():
 			return "" if hits >= 4 and hits <= 8 else "the knee took %d body punches, want about 6" % hits
 	return "no knee after %d body punches" % hits
+
+
+# --------------------------------------------------------------------------- facial cuts
+
+## Sets fighter i's four cuts as if he'd taken them in the fight.
+static func _set_cuts(f: FighterState, sev: Array) -> void:
+	for s: int in Cuts.COUNT:
+		f.cut_sev[s] = int(sev[s])
+		f.cut_peak[s] = int(sev[s])
+
+
+## Runs the bell and the whole break. p1 = {frame of the break: buttons}. Stops as round 2 starts.
+static func _run_break(sim: FightSim, p1: Dictionary = {}) -> Array[Dictionary]:
+	sim.state.round_frames_left = 1
+	var ev: Array[Dictionary] = sim.step(0, 0)
+	var k: int = 0
+	while sim.state.break_frames_left > 0:
+		k += 1
+		ev.append_array(sim.step(int(p1.get(k, 0)), 0))
+	return ev
+
+
+static func test_every_spot_can_be_cut_alone() -> String:
+	# The same clean shot with different luck: each of the four spots gets cut, always just one per shot.
+	var seen: Array[int] = [0, 0, 0, 0]
+	for sd: int in 400:
+		var st: FightState = FightState.new()
+		st.setup(sd * 7919 + 3)
+		var e: Dictionary = Cuts.on_head_hit(st, 1, MoveDB.CROSS, 140)
+		var d: FighterState = st.fighters[1]
+		var open: int = 0
+		for s: int in Cuts.COUNT:
+			open += 1 if d.cut_sev[s] > 0 else 0
+		if e.is_empty():
+			if open != 0:
+				return "no cut event but a cut is open (seed %d)" % sd
+			continue
+		if open != 1 or d.cut_sev[int(e["spot"])] != int(e["severity"]):
+			return "one shot opens exactly the spot it reports (seed %d)" % sd
+		if Cuts.bleeding(st.fighters[0]) != 0:
+			return "the man who threw it got cut"
+		seen[int(e["spot"])] += 1
+	for s: int in Cuts.COUNT:
+		if seen[s] == 0:
+			return "%s was never cut in 400 shots %s" % [Cuts.NAMES[s], seen]
+	return ""
+
+
+static func test_cuts_land_on_the_right_side() -> String:
+	# Facing each other: his left hand / leg finds the other man's right side, and the other way round.
+	for roll: int in 1000:
+		for m: int in [MoveDB.LEAD_HOOK, MoveDB.LEAD_HEAD_KICK]:
+			if Cuts.is_left(Cuts.spot_for(m, roll)):
+				return "a left hook / kick can't cut his left side"
+		for m: int in [MoveDB.REAR_HOOK, MoveDB.HEAD_KICK]:
+			if not Cuts.is_left(Cuts.spot_for(m, roll)):
+				return "a right hook / kick can't cut his right side"
+	for m: int in Cuts.LANDS.keys():
+		var sum: int = 0
+		for w: int in Cuts.LANDS[m]:
+			sum += w
+		if sum != 1000:
+			return "%s: landing spots add up to %d, not 1000" % [MoveDB.get_move(m)["name"], sum]
+	return ""
+
+
+static func test_light_and_blocked_shots_never_cut() -> String:
+	var f: FighterState = FighterState.new()
+	for s: int in Cuts.COUNT:
+		f.cut_wear[s] = 1000
+		if Cuts.chance_pm(f, s, MoveDB.JAB, int(MoveDB.get_move(MoveDB.JAB)["damage"])) != 0:
+			return "a plain jab must never cut"
+	for sd: int in 60:
+		var sim: FightSim = make_sim(900)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 1)
+		var ev: Array[Dictionary] = run(sim, 30, {4: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+		if find(ev, "blocked").is_empty():
+			return "setup: the cross should be blocked"
+		if not find(ev, "cut").is_empty() or sim.fighter(1).cut_wear != ([0, 0, 0, 0] as Array[int]):
+			return "a blocked shot marked his face"
+	return ""
+
+
+static func test_cut_chance_follows_power_and_wear() -> String:
+	var f: FighterState = FighterState.new()
+	var soft: int = Cuts.chance_pm(f, 0, MoveDB.CROSS, 85)
+	var hard: int = Cuts.chance_pm(f, 0, MoveDB.CROSS, 170)
+	var kick: int = Cuts.chance_pm(f, 0, MoveDB.HEAD_KICK, 170)
+	if not (soft > 0 and hard > soft and kick > hard):
+		return "harder shots and shins cut more (%d, %d, %d)" % [soft, hard, kick]
+	if soft > 150:
+		return "an ordinary cross should rarely cut (%d per mille)" % soft
+	f.cut_wear[0] = 800
+	var worn: int = Cuts.chance_pm(f, 0, MoveDB.CROSS, 85)
+	if worn <= soft or Cuts.chance_pm(f, 1, MoveDB.CROSS, 85) != soft:
+		return "only the battered spot gets easier to cut"
+	f.cut_peak[0] = 300
+	if Cuts.chance_pm(f, 0, MoveDB.CROSS, 85) <= worn:
+		return "an old cut opens more easily"
+	if Cuts.chance_pm(f, 0, MoveDB.HEAD_KICK, 900) > Cfg.CUT_CHANCE_MAX:
+		return "chance over its cap"
+	return ""
+
+
+static func test_cuts_get_worse_and_stay_separate() -> String:
+	var st: FightState = FightState.new()
+	st.setup(5)
+	var d: FighterState = st.fighters[1]
+	_set_cuts(d, [0, 0, 200, 0])
+	var before: int = 200
+	var worse: int = 0
+	for k: int in 400:
+		var e: Dictionary = Cuts.on_head_hit(st, 1, MoveDB.LEAD_HOOK, 150)
+		if d.cut_sev[Cuts.LEFT_CHEEK] != 0 or d.cut_sev[Cuts.LEFT_BROW] != 0:
+			return "left hooks opened a cut on his left side"
+		if d.cut_sev[Cuts.RIGHT_CHEEK] < before:
+			return "a cut got better from being hit"
+		if d.cut_sev[Cuts.RIGHT_CHEEK] > before:
+			worse += 1
+			if int(e["spot"]) != Cuts.RIGHT_CHEEK or bool(e["opened"]):
+				return "a cut that was open already should be reported as widened"
+		before = d.cut_sev[Cuts.RIGHT_CHEEK]
+	if worse == 0 or before != 1000 or d.cut_peak[Cuts.RIGHT_CHEEK] != 1000:
+		return "it should have built up to its worst (%d)" % before
+	return ""
+
+
+static func test_cut_state_is_saved_copied_and_checksummed() -> String:
+	var a: FightState = FightState.new()
+	a.setup(9)
+	var base: int = a.checksum()
+	for field: String in ["cut_sev", "cut_peak", "cut_wear", "cut_taped"]:
+		for s: int in Cuts.COUNT:
+			for i: int in 2:
+				var b: FightState = a.duplicate_state()
+				(b.fighters[i].get(field) as Array)[s] = 1
+				if b.checksum() == base:
+					return "%s[%d] isn't in the checksum" % [field, s]
+				if a.checksum() != base:
+					return "%s is shared between a saved state and the live one" % field
+				if (b.duplicate_state() as FightState).checksum() != b.checksum():
+					return "%s isn't copied" % field
+	var c: FightState = a.duplicate_state()
+	c.fighters[0].cut_focus = 2
+	if c.checksum() == base or (c.duplicate_state() as FightState).checksum() != c.checksum():
+		return "cut_focus isn't saved"
+	return ""
+
+
+static func test_rollback_through_cuts_and_the_corner() -> String:
+	# Save before the bell, play the break with a cut picked, rewind, play it again: same fight.
+	var sim: FightSim = make_sim(1400)
+	_set_cuts(sim.fighter(0), [300, 500, 0, 800])
+	_set_cuts(sim.fighter(1), [0, 250, 700, 0])
+	sim.state.round_frames_left = 5
+	var saved: FightState = sim.state.duplicate_state()
+	var sums: Array[int] = [0, 0]
+	for go: int in 2:
+		sim.state.copy_from(saved)
+		run(sim, 400, {60: FightInput.KICK_LEAD, 340: FightInput.REAR}, {90: FightInput.REAR})
+		sums[go] = sim.state.checksum()
+	return "" if sums[0] == sums[1] else "replaying the break gave a different fight"
+
+
+static func test_corner_closes_small_cuts() -> String:
+	var sim: FightSim = make_sim(2400)
+	_set_cuts(sim.fighter(0), [0, 260, 0, 0])
+	var ev: Array[Dictionary] = _run_break(sim)
+	var f: FighterState = sim.fighter(0)
+	if f.cut_sev[Cuts.LEFT_BROW] != 0 or f.cut_taped[Cuts.LEFT_BROW] != 1:
+		return "a small cut should be closed (%d)" % f.cut_sev[Cuts.LEFT_BROW]
+	if f.cut_peak[Cuts.LEFT_BROW] != 260:
+		return "a closed cut is still a weak spot: its worst is kept"
+	var t: Dictionary = find(ev, "cut_treated")
+	if t.is_empty() or not bool(t["closed"]) or int(t["fighter"]) != 0 or count(ev, "cut_treated") != 1:
+		return "it should be reported closed, once"
+	return ""
+
+
+static func test_corner_cannot_close_a_deep_cut() -> String:
+	var sim: FightSim = make_sim(2400)
+	_set_cuts(sim.fighter(1), [0, 0, 850, 0]) # CPU's side: the corner works for both
+	_run_break(sim)
+	var f: FighterState = sim.fighter(1)
+	var left: int = (850 - Cfg.CUT_FULL_HEAL_PEAK) * Cfg.CUT_LASTING_PERMILLE / 1000
+	if f.cut_sev[Cuts.RIGHT_CHEEK] != maxi(left, 850 - Cfg.CUT_TREAT_PER_FRAME * Cfg.ROUND_BREAK_FRAMES):
+		return "a deep cut should come out better but still open (%d)" % f.cut_sev[Cuts.RIGHT_CHEEK]
+	# A second break can't take it any further.
+	var again: int = f.cut_sev[Cuts.RIGHT_CHEEK]
+	_run_break(sim)
+	return "" if f.cut_sev[Cuts.RIGHT_CHEEK] == mini(again, left) else "lasting damage was healed away"
+
+
+static func test_corner_runs_out_of_time() -> String:
+	# Four bad cuts: he finishes them one at a time, worst first, and some stay as they were.
+	var sim: FightSim = make_sim(2400)
+	var start: Array = [440, 430, 420, 410]
+	_set_cuts(sim.fighter(0), start)
+	_run_break(sim)
+	var f: FighterState = sim.fighter(0)
+	if f.cut_sev[0] != 0:
+		return "the worst cut is done first (%s)" % [f.cut_sev]
+	if f.cut_sev[2] != 420 or f.cut_sev[3] != 410 or f.cut_taped[2] == 1 or f.cut_taped[3] == 1:
+		return "there's no time for the last two: they stay open (%s)" % [f.cut_sev]
+	if f.cut_sev[1] <= 0 or f.cut_sev[1] >= 430:
+		return "the second should be part done (%s)" % [f.cut_sev]
+	return "" if f.cut_focus == -1 else "the pick should be forgotten when the round starts"
+
+
+static func test_pick_which_cut_gets_treated() -> String:
+	var keys: Dictionary = {FightInput.LEAD: Cuts.LEFT_BROW, FightInput.REAR: Cuts.RIGHT_BROW,
+		FightInput.KICK_LEAD: Cuts.LEFT_CHEEK, FightInput.KICK_REAR: Cuts.RIGHT_CHEEK}
+	for b: int in keys.keys():
+		var sim: FightSim = make_sim(2400)
+		_set_cuts(sim.fighter(0), [440, 440, 440, 440])
+		var ev: Array[Dictionary] = _run_break(sim, {2: b})
+		var want: int = keys[b]
+		if sim.fighter(0).cut_sev[want] != 0 or int(find(ev, "cut_treated")["spot"]) != want:
+			return "button %d should have the %s closed first" % [b, Cuts.NAMES[want]]
+	# Asking for a spot that isn't cut changes nothing, and no strike comes out of it.
+	var s2: FightSim = make_sim(2400)
+	_set_cuts(s2.fighter(0), [0, 0, 0, 300])
+	var ev2: Array[Dictionary] = _run_break(s2, {2: FightInput.LEAD})
+	if s2.fighter(0).cut_sev[3] != 0 or not find(ev2, "strike_start").is_empty():
+		return "picking a spot with no cut should leave the corner on the real one"
+	return ""
+
+
+static func test_treatment_leaves_everything_else_alone() -> String:
+	# The same break with and without cuts: only the cuts differ afterwards.
+	var sums: Array[int] = []
+	var wear: Array[int] = [120, 340, 560, 780]
+	for cut: int in 2:
+		var sim: FightSim = make_sim(2400)
+		var f: FighterState = sim.fighter(0)
+		f.hp_head = 300; f.cap_head = 600; f.hp_body = 500; f.cap_body = 700; f.hp_legs = 200; f.cap_legs = 400
+		f.max_stamina = 7000; f.stamina = 1000; f.knockdowns = 2
+		f.cut_wear = wear.duplicate()
+		if cut == 1:
+			_set_cuts(f, [300, 0, 900, 0])
+		_run_break(sim)
+		if f.cut_wear != wear:
+			return "treating the cuts changed the bruising"
+		_set_cuts(f, [0, 0, 0, 0])
+		f.cut_taped = [0, 0, 0, 0]
+		sums.append(sim.state.checksum())
+	return "" if sums[0] == sums[1] else "treating cuts changed something that isn't a cut"
+
+
+static func test_closed_cut_can_be_opened_again() -> String:
+	var st: FightState = FightState.new()
+	st.setup(77)
+	var d: FighterState = st.fighters[1]
+	d.cut_peak[Cuts.LEFT_CHEEK] = 400
+	d.cut_taped[Cuts.LEFT_CHEEK] = 1
+	for k: int in 300:
+		var e: Dictionary = Cuts.on_head_hit(st, 1, MoveDB.REAR_HOOK, 110)
+		if e.is_empty() or int(e["spot"]) != Cuts.LEFT_CHEEK:
+			continue
+		if not bool(e["reopened"]) or d.cut_taped[Cuts.LEFT_CHEEK] != 0 or d.cut_sev[Cuts.LEFT_CHEEK] <= 0:
+			return "the strips come off and it bleeds again"
+		return "" if d.cut_peak[Cuts.LEFT_CHEEK] >= 400 else "its worst can't go down"
+	return "300 hooks never opened it again"
+
+
+static func test_bleeding_slows_head_recovery_only() -> String:
+	# 20 s of rest from the same state: (head, body) recovered with no cuts, some, and all pouring.
+	var head: Array[int] = []
+	var body: Array[int] = []
+	for sev: int in [0, 500, 1000]:
+		var sim: FightSim = make_sim(2400)
+		var f: FighterState = sim.fighter(0)
+		f.hp_head = 100; f.hp_body = 100
+		_set_cuts(f, [sev, 0, 0, 0])
+		run(sim, 600, {}, {})
+		head.append(f.hp_head - 100)
+		body.append(f.hp_body - 100)
+	if body[0] != body[1] or body[1] != body[2]:
+		return "cuts shouldn't touch the body's recovery %s" % [body]
+	for k: int in [1, 2]:
+		var want: int = head[0] * (1000 - k * Cfg.CUT_REGEN_LOSS_PERMILLE / 2) / 1000
+		if absi(head[k] - want) > 2:
+			return "head recovery %s, want about %d for step %d" % [head, want, k]
+	return ""
+
+
+static func test_cuts_are_rare_and_the_same_every_time() -> String:
+	# CPU vs CPU: cuts happen, on both men, from a small share of the clean head shots, and the same
+	# fight cuts the same way twice.
+	var heads: int = 0
+	var cuts: Array[int] = [0, 0]
+	for sd: int in 8:
+		var sums: Array[int] = []
+		for go: int in (2 if sd < 2 else 1):
+			var sim: FightSim = FightSim.new(500 + sd * 31)
+			var ai: Array[DummyAI] = [DummyAI.new(sd + 1), DummyAI.new(sd + 100)]
+			for a: DummyAI in ai:
+				a.level = 3
+			var g: int = 0
+			while sim.state.winner == -1 and g < 60 * 100:
+				g += 1
+				for e: Dictionary in sim.step(ai[0].think(sim.state, 0, DummyAI.MODE_SPAR), ai[1].think(sim.state, 1, DummyAI.MODE_SPAR)):
+					if go == 0 and e["type"] == "hit" and int(e["zone"]) == MoveDB.ZONE_HEAD:
+						heads += 1
+					elif go == 0 and e["type"] == "cut":
+						cuts[int(e["fighter"])] += 1
+			sums.append(sim.state.checksum())
+		if sums.size() == 2 and sums[0] != sums[1]:
+			return "fight %d went differently the second time" % sd
+	var share: float = float(cuts[0] + cuts[1]) / float(maxi(1, heads))
+	if cuts[0] == 0 or cuts[1] == 0:
+		return "both fighters should pick up cuts over 8 fights %s" % [cuts]
+	if share < 0.02 or share > 0.15:
+		return "%.1f%% of clean head shots cut, want 2-15%%" % (share * 100.0)
+	return ""

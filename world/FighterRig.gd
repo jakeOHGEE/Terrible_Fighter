@@ -2566,11 +2566,24 @@ func clear_ragdoll() -> void:
 		_body.visible = true
 
 
-## The head mesh (blood marks hang off it). While ragdolled, the head's ragdoll piece.
+## A body part's mesh node, wherever it is now: while ragdolled, that part's ragdoll piece.
+func part_node(part: String) -> Node3D:
+	if _ragdoll != null and _rag_mesh.has(part):
+		return _rag_mesh[part]
+	return _parts.get(part)
+
+
 func head_node() -> Node3D:
-	if _ragdoll != null and _rag_mesh.has("head"):
-		return _rag_mesh["head"]
-	return _parts.get("head")
+	return part_node("head")
+
+
+## Blood is a second pass over the skin of the head and the torso (null = clean, no pass at all).
+## It's on the materials, so the ragdoll's pieces wear it too.
+func set_blood(head: Material, body: Material) -> void:
+	if _head_mat.next_pass != head:
+		_head_mat.next_pass = head
+	if _skin_mat.next_pass != body:
+		_skin_mat.next_pass = body
 
 
 func is_ragdolled() -> bool:
@@ -3292,7 +3305,8 @@ static func _basis_from_x(x_dir: Vector3) -> Basis:
 
 func _colour(f: FighterState, flash: bool) -> void:
 	var head_dmg: float = 1.0 - float(f.hp_head) / float(Cfg.MAX_HP_HEAD)
-	_head_mat.albedo_color = Color.WHITE if flash else SKIN.lerp(Color(0.75, 0.12, 0.12), head_dmg)
+	# Flushed, not painted red: the cuts, bruises and blood (Blood.gd) show the damage and must stand out.
+	_head_mat.albedo_color = Color.WHITE if flash else SKIN.lerp(Color(0.74, 0.4, 0.35), head_dmg)
 	var body_dmg: float = 1.0 - float(f.hp_body) / float(Cfg.MAX_HP_BODY)
 	_skin_mat.albedo_color = SKIN.lerp(Color(0.7, 0.2, 0.25), body_dmg * 0.8)
 	var leg_dmg: float = 1.0 - float(f.hp_legs) / float(Cfg.MAX_HP_LEGS)

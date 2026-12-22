@@ -42,3 +42,14 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 ## 7. Overlay
 - [ ] O shows and hides it. U (hide all), pausing and the main menu hide it too.
 - [ ] It doesn't cover anything you need while fighting.
+
+## 8. Cuts and blood
+- [ ] CPU vs CPU on Ranked: now and then a hard head shot shows "P1 CUT - LEFT EYEBROW". The face map under the
+      bars marks the same spot, and the blood starts there on the model.
+- [ ] Left hooks and left head kicks only ever cut his right side; right hands and kicks his left.
+- [ ] A small cut dries up on the face. A bad one runs down the jaw and neck onto the chest.
+- [ ] Switch cameras (C) with a cut fighter: the blood is on the skin from both.
+- [ ] Knock a bleeding fighter down: the blood goes with him and runs toward the canvas.
+- [ ] Between rounds the towel cleans him from the top down and strips go on the cut being closed. The buttons by
+      the face map switch to another cut. A deep cut still bleeds next round.
+- [ ] Next round, hit a closed cut hard: sometimes "CUT REOPENED" and the strips are gone.

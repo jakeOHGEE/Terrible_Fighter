@@ -33,6 +33,8 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 
 **Punches count only when they land:** a punch has to actually touch the other fighter's head or body; throw from too far and it's a miss.
 
+**Cuts:** hard clean head shots sometimes open a cut. Between rounds your corner closes them one at a time, worst first. Pick a different one with X / Y (left / right eyebrow) or A / B (left / right cheek), on keyboard J / I and K / L. Small cuts close completely, deep ones only partly, and a closed cut can be opened again.
+
 **Combos:** alternating sides flows fastest (jab-cross-hook, hook into leg kick, cross into lead kick); punches roll into kicks quickly. After a kick the leg has to land first; the same rear hand twice is slow.
 
 ## What's in it
@@ -41,6 +43,7 @@ A controller is recommended (Xbox or PlayStation, names shown for Xbox). Keyboar
 - Knockdowns (3 in a round is a TKO), flash knockdowns where the fighter takes a knee, neutral corners, KOs
 - Per-zone damage (head, body, legs) with injuries, stamina and gassing out, momentum and planted-feet power, hitstop, stagger and stun, weight classes, cage bounces
 - Physics ragdoll knockdowns with physics-driven get-ups
+- Facial cuts in four places (both eyebrows, both cheeks), each with its own severity. They bleed down the face, neck and chest, and open cuts slow your head's recovery
 - A sparring AI with 5 levels (Amateur, Prospect, Contender, Ranked, Champion) that reads and adapts to how you fight
 
 ## For developers
