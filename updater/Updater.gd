@@ -26,7 +26,7 @@ signal update_ready(version: String)
 var api_url: String = RELEASES_API
 var asset_prefix: String = ASSET_PREFIX
 var current_version: String = ""
-var key: CryptoKey = null
+var key: CryptoKey = null # null = any key this exe trusts (its own UpdateStore decides, as Boot will)
 
 var state: String = "idle"          # idle, checking, available, downloading, ready, none, failed
 var latest: Dictionary = {}          # the sealed manifest of the newer version
@@ -42,8 +42,6 @@ func _ready() -> void:
 	_http.timeout = 20.0
 	_http.use_threads = true
 	add_child(_http)
-	if key == null:
-		key = UpdateStore.public_key()
 	if current_version == "":
 		current_version = UpdateStore.build_version()
 
@@ -60,7 +58,7 @@ static func mark_running() -> void:
 
 
 func check() -> void:
-	if key == null:
+	if key == null and UpdateStore.public_key() == null:
 		_none("this build has no update seal") # never accept updates
 		return
 	if state == "checking" or state == "downloading":
@@ -88,7 +86,7 @@ func check() -> void:
 		_fail("couldn't download the release notes (" + last_error + ")")
 		return
 	if not UpdateStore.seal_ok(mb, sb.get_string_from_utf8(), key):
-		_fail("the release's seal doesn't match this game")
+		_fail("this game can't use that update - download the new full game from GitHub")
 		return
 	var m: Dictionary = UpdateStore.parse_manifest(mb)
 	if m.is_empty():

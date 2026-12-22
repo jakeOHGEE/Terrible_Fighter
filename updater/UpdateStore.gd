@@ -8,8 +8,12 @@ extends RefCounted
 ##   user://updates/v0.2.24/latest.json + latest.sig   its sealed manifest (checked again at boot)
 ##
 ## The exe is never modified. An update is only used if its manifest carries a valid seal
-## (RSA-2048 / SHA-256 signature made with the developer's private key, checked against
-## PUBLIC_KEY_PATH) and the pack's SHA-256 matches the manifest.
+## (RSA-2048 / SHA-256 signature made with the private key of someone in BuildInfo: PUBLIC_KEY or
+## EXTRA_PUBLIC_KEYS) and the pack's SHA-256 matches the manifest.
+##
+## Careful when adding functions here: an exe keeps ITS copy of this script loaded after an update
+## pack replaces the files, so Updater.gd (which comes from the pack) must only call functions that
+## players' exes already have, or the update crashes on start-up for them.
 
 const DIR: String = "user://updates"
 const STATE_PATH: String = "user://updates/state.json"
@@ -34,16 +38,32 @@ static func public_key() -> CryptoKey:
 	return k
 
 
+## Everyone whose seal is accepted: the main key and the extra ones.
+static func trusted_keys() -> Array[CryptoKey]:
+	var out: Array[CryptoKey] = []
+	var main: CryptoKey = public_key()
+	if main == null:
+		return out # updates are off for this build
+	out.append(main)
+	for pem: String in _build_info().get("EXTRA_PUBLIC_KEYS", []):
+		var k: CryptoKey = CryptoKey.new()
+		if k.load_from_string(pem, true) == OK:
+			out.append(k)
+	return out
+
+
 ## The version of the game data running now.
 static func build_version() -> String:
 	return String(_build_info().get("VERSION", ""))
 
 
-## Is the seal on `manifest_bytes` genuine? `sig_b64` is the base64 signature.
+## Is the seal on `manifest_bytes` genuine? `sig_b64` is the base64 signature. With no `key`, any
+## trusted key will do.
 static func seal_ok(manifest_bytes: PackedByteArray, sig_b64: String, key: CryptoKey = null) -> bool:
-	if key == null:
-		key = public_key()
-	if key == null or manifest_bytes.is_empty() or sig_b64.strip_edges() == "":
+	var keys: Array[CryptoKey] = trusted_keys()
+	if key != null:
+		keys = [key]
+	if keys.is_empty() or manifest_bytes.is_empty() or sig_b64.strip_edges() == "":
 		return false
 	var sig: PackedByteArray = Marshalls.base64_to_raw(sig_b64.strip_edges())
 	if sig.is_empty():
@@ -51,7 +71,11 @@ static func seal_ok(manifest_bytes: PackedByteArray, sig_b64: String, key: Crypt
 	var h: HashingContext = HashingContext.new()
 	h.start(HashingContext.HASH_SHA256)
 	h.update(manifest_bytes)
-	return Crypto.new().verify(HashingContext.HASH_SHA256, h.finish(), sig, key)
+	var digest: PackedByteArray = h.finish()
+	for k: CryptoKey in keys:
+		if Crypto.new().verify(HashingContext.HASH_SHA256, digest, sig, k):
+			return true
+	return false
 
 
 ## Parsed manifest if it's well formed, else {}.

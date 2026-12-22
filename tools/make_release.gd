@@ -20,8 +20,7 @@ func _init() -> void:
 		printerr("No private key at ", dir, "/private.key - run tools/make_keys.gd first.")
 		quit(1)
 		return
-	var pub: CryptoKey = UpdateStore.public_key()
-	if pub == null:
+	if UpdateStore.public_key() == null:
 		printerr("updater/BuildInfo.gd has no PUBLIC_KEY - run tools/make_keys.gd first.")
 		quit(1)
 		return
@@ -44,9 +43,9 @@ func _init() -> void:
 	h.start(HashingContext.HASH_SHA256)
 	h.update(mb)
 	var sig: String = Marshalls.raw_to_base64(Crypto.new().sign(HashingContext.HASH_SHA256, h.finish(), key))
-	# Self-check: the game's own public key must accept this seal (catches a key mix-up).
-	if not UpdateStore.seal_ok(mb, sig, pub):
-		printerr("The seal doesn't match the public key in BuildInfo.gd - wrong private key?")
+	# Self-check: the game must accept this seal (catches a key mix-up).
+	if not UpdateStore.seal_ok(mb, sig):
+		printerr("The seal doesn't match any public key in BuildInfo.gd - wrong private key?")
 		quit(1)
 		return
 	var mf: FileAccess = FileAccess.open(out + "/latest.json", FileAccess.WRITE)

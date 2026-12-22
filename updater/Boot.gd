@@ -21,6 +21,10 @@ static var running_version: String = ""
 func _ready() -> void:
 	running_version = UpdateStore.build_version()
 	last_boot = "built-in"
+	if OS.has_feature("editor"):
+		# Played from the Godot editor: always this project, never an update installed by the real game.
+		get_tree().change_scene_to_file.call_deferred(ARENA)
+		return
 	var st: Dictionary = UpdateStore.load_state()
 	var bad: Array = st["bad"]
 	# 1. A crash before the arena last time: don't try that version again.
