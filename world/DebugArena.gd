@@ -22,6 +22,7 @@ const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
 const Blood := preload("res://world/Blood.gd")
+const DebugOverlay := preload("res://world/DebugOverlay.gd")
 const MainMenu := preload("res://world/MainMenu.gd")
 ## Blood and cuts (priority 12). False = none.
 const ENABLE_BLOOD: bool = true
@@ -132,6 +133,9 @@ var _view_xf: Transform3D = Transform3D.IDENTITY # where the camera is settling 
 var _view_fov: float = 34.0
 var _prev_mute_key: bool = false
 var _prev_hide_key: bool = false
+var _debug: DebugOverlay # O: reaction states, sweep meter, KO rolls, CPU mode
+var _prev_debug_key: bool = false
+var debug_on: bool = false # wanted; it still hides with the rest of the HUD (U, pause, menu)
 var ui_hidden: bool = false # "hide all": every on-screen element except the end-of-fight summary
 # Controller ownership. P1 = every pad that woke up together on the first press (a pad that
 # Windows/Steam lists twice still counts as one player). P2 is the AI until a DIFFERENT pad
@@ -187,6 +191,9 @@ func _ready() -> void:
 	_camera.fov = 55.0
 	add_child(_camera)
 	_build_hud()
+	_debug = DebugOverlay.new()
+	_debug.name = "DebugOverlay"
+	add_child(_debug)
 	_build_showcase()
 	_restart()
 	_menu = MainMenu.new()
@@ -363,6 +370,8 @@ func _restart() -> void:
 		_summary = null
 	if _blood != null:
 		_blood.reset()
+	if _debug != null:
+		_debug.reset()
 	_message("ROUND 1  -  FIGHT!", Color(1, 0.85, 0.3))
 	_snap_camera()
 
@@ -470,6 +479,9 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	_update_fence_focus()
 	_update_hud()
+	_debug.visible = debug_on and _hud_layer.visible and not ui_hidden
+	_debug.refresh(sim, [_ai1 if p1_cpu else null,
+		_ai if _p2_pad < 0 and ai_mode == DummyAI.MODE_SPAR else null])
 
 
 ## True while any button on a pad is held. Sticks and triggers are left out on purpose: some
@@ -574,6 +586,10 @@ func _handle_debug_buttons() -> void:
 	if hide_key and not _prev_hide_key:
 		set_ui_hidden(not ui_hidden)
 	_prev_hide_key = hide_key
+	var debug_key: bool = Input.is_physical_key_pressed(KEY_O)
+	if debug_key and not _prev_debug_key:
+		debug_on = not debug_on
+	_prev_debug_key = debug_key
 	# Download an available update: only while paused, so Y never clashes with a fight button.
 	var upd_key: bool = Input.is_physical_key_pressed(KEY_F) or _p1_pad_button(JOY_BUTTON_Y)
 	if upd_key and not _prev_update_key and paused and updater != null and updater.state == "available":
@@ -595,6 +611,8 @@ func _handle_debug_buttons() -> void:
 
 
 func _on_event(e: Dictionary) -> void:
+	if _debug != null:
+		_debug.on_event(e, sim.state)
 	if _blood != null:
 		_blood.on_event(e)
 	if _audio != null:
@@ -1329,6 +1347,7 @@ const CONTROLS: Array = [
 		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
 		["RS click", "C", "Camera"],
 		["-", "H", "Hide this panel"],
+		["-", "O", "Debug overlay (states, sweeps, KO rolls)"],
 		["-", "1 - 5", "AI level"],
 		["-", "M", "Reduced motion"],
 	]],

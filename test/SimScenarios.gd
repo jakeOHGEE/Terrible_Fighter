@@ -11,6 +11,7 @@ const FightState := preload("res://sim/FightState.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
+const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 
@@ -1682,6 +1683,136 @@ static func test_ai_level_numbers_only_get_better() -> String:
 	return ""
 
 
+# --------------------------------------------------------------------------- AI stamina awareness
+
+## Two lines: starts saving energy around 30%, stops around 60%, and holds its mode in between.
+static func test_ai_saves_energy_between_two_lines() -> String:
+	var low: int = DummyAI.CONSERVE_BELOW_PM
+	var high: int = DummyAI.CONSERVE_UNTIL_PM
+	var j: int = DummyAI.CONSERVE_JITTER_PM
+	if low + j >= high - j:
+		return "the two lines must not overlap"
+	var ons: Dictionary = {}
+	for s: int in range(1, 21):
+		var sim: FightSim = FightSim.new(s)
+		var ai: DummyAI = DummyAI.new(s)
+		var f: FighterState = sim.fighter(1)
+		var on_at: int = -1
+		for cycle: int in 2: # the lines are re-rolled each switch
+			for pm: int in range(1000, 0, -10):
+				f.stamina = f.max_stamina * pm / 1000
+				ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+				if ai.is_conserving():
+					on_at = pm
+					break
+			if on_at < low - j - 10 or on_at > low + j:
+				return "seed %d: started saving energy at %d per mille" % [s, on_at]
+			var off_at: int = -1
+			for pm: int in range(on_at, 1001, 10):
+				f.stamina = f.max_stamina * pm / 1000
+				ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+				if not ai.is_conserving():
+					off_at = pm
+					break
+			if off_at < high - j or off_at > high + j + 10:
+				return "seed %d: stopped saving energy at %d per mille" % [s, off_at]
+			ons[on_at] = true
+	if ons.size() < 4:
+		return "the switching point should vary (%d different)" % ons.size()
+	return ""
+
+
+## Real fights, every level: it never starts a strike it can't pay for, so it never gasses itself.
+static func test_ai_never_throws_what_it_cant_afford() -> String:
+	for lv: int in DummyAI.LEVELS.size():
+		for s: int in 4:
+			var sim: FightSim = FightSim.new(300 + s)
+			var ais: Array[DummyAI] = [DummyAI.new(s + 1), DummyAI.new(s + 50)]
+			ais[0].level = lv
+			ais[1].level = lv
+			for i: int in 2: # start worn down, so it comes up often
+				sim.fighter(i).max_stamina = 6000
+				sim.fighter(i).stamina = 2500
+			for k: int in 3600:
+				var before: Array[int] = [sim.fighter(0).stamina, sim.fighter(1).stamina]
+				for e: Dictionary in sim.step(ais[0].think(sim.state, 0, DummyAI.MODE_SPAR),
+						ais[1].think(sim.state, 1, DummyAI.MODE_SPAR)):
+					if e["type"] == "gassed":
+						return "level %d seed %d: gassed itself out" % [lv, s]
+					if e["type"] == "strike_start" and before[int(e["fighter"])] \
+							< int(MoveDB.get_move(int(e["move"]))["stamina_cost"]):
+						return "level %d seed %d: threw a strike it couldn't pay for" % [lv, s]
+				if sim.state.winner != -1:
+					break
+	return ""
+
+
+## Held at one stamina level against a player who stands there, summed over 6 seeds.
+static func _ai_at_stamina(pm: int, p1_pm: int, level: int, frames: int) -> Dictionary:
+	var r: Dictionary = {"strikes": 0, "cost": 0, "dist": 0, "frames": 0, "noticed": 0, "strafe": 0}
+	for s: int in 6:
+		var sim: FightSim = FightSim.new(60 + s)
+		var ai: DummyAI = DummyAI.new(60 + s)
+		ai.level = level
+		for k: int in frames:
+			for i: int in 2:
+				var f: FighterState = sim.fighter(i)
+				f.stamina = f.max_stamina * (pm if i == 1 else p1_pm) / 1000
+				f.hp_head = f.cap_head # keep the fight even: only stamina differs
+				f.hp_body = f.cap_body
+				f.hp_legs = f.cap_legs
+			var b: int = ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+			for e: Dictionary in sim.step(0, b):
+				if e["type"] == "strike_start" and int(e["fighter"]) == 1:
+					r["strikes"] = int(r["strikes"]) + 1
+					r["cost"] = int(r["cost"]) + int(MoveDB.get_move(int(e["move"]))["stamina_cost"])
+			if b & (FightInput.MOVE_LEFT | FightInput.MOVE_RIGHT):
+				r["strafe"] = int(r["strafe"]) + 1
+			if bool(ai.get("_opp_tired")):
+				r["noticed"] = int(r["noticed"]) + 1
+			r["dist"] = int(r["dist"]) + CombatMath.isqrt(CombatMath.dist_sq(sim.fighter(0).pos_x,
+				sim.fighter(0).pos_y, sim.fighter(1).pos_x, sim.fighter(1).pos_y))
+			r["frames"] = int(r["frames"]) + 1
+			if sim.state.winner != -1:
+				break
+	return r
+
+
+static func test_tired_ai_backs_off_and_throws_cheap() -> String:
+	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200)
+	var tired: Dictionary = _ai_at_stamina(220, 900, DummyAI.LEVEL_RANKED, 1200)
+	if int(tired["strikes"]) == 0:
+		return "a tired AI should still throw now and then"
+	if int(tired["strikes"]) * 10 > int(fresh["strikes"]) * 7:
+		return "a tired AI should throw a lot less (%d vs %d)" % [tired["strikes"], fresh["strikes"]]
+	var ct: int = int(tired["cost"]) / int(tired["strikes"])
+	var cf: int = int(fresh["cost"]) / int(fresh["strikes"])
+	if ct >= cf:
+		return "a tired AI should throw cheaper strikes (%d vs %d)" % [ct, cf]
+	if int(tired["dist"]) / int(tired["frames"]) < int(fresh["dist"]) / int(fresh["frames"]) + 150:
+		return "a tired AI should keep its distance (%d vs %d mm)" % [
+			int(tired["dist"]) / int(tired["frames"]), int(fresh["dist"]) / int(fresh["frames"])]
+	if int(tired["strafe"]) * 4 < int(tired["frames"]):
+		return "a tired AI should circle"
+	return ""
+
+
+static func test_ai_presses_a_tired_player() -> String:
+	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200)
+	var tired: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_RANKED, 1200)
+	if int(fresh["noticed"]) > 0:
+		return "it should not think a fresh player is tired"
+	if int(tired["strikes"]) <= int(fresh["strikes"]):
+		return "it should throw more at a tired player (%d vs %d)" % [tired["strikes"], fresh["strikes"]]
+	var am: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_AMATEUR, 300)
+	var ch: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_CHAMPION, 300)
+	if int(ch["noticed"]) <= int(am["noticed"]):
+		return "a Champion should notice sooner than an Amateur (%d vs %d)" % [ch["noticed"], am["noticed"]]
+	if int(_ai_at_stamina(220, 200, DummyAI.LEVEL_CHAMPION, 300)["noticed"]) > 0:
+		return "it should not go after a tired player while it is saving energy itself"
+	return ""
+
+
 # --------------------------------------------------------------------------- stats and judges
 
 static func test_stats_count_thrown_landed_and_damage() -> String:
@@ -3164,3 +3295,133 @@ static func test_sweep_fields_are_saved_in_the_state() -> String:
 		if c.to_ints() == b.to_ints():
 			return "to_ints must include %s" % field
 	return ""
+
+
+# --------------------------------------------------------------------------- reaction phase 6: edge cases
+
+static func test_final_bell_lets_a_downed_fighter_up() -> String:
+	for timer: String in ["slip_timer", "kneel_timer"]:
+		var sim: FightSim = make_sim(1500)
+		var d: FighterState = sim.fighter(1)
+		sim.state.round = Cfg.ROUNDS
+		sim.state.round_frames_left = 5
+		d.set(timer, 120)
+		run(sim, 5, {}, {})
+		if sim.state.winner == -1:
+			return "%s: the final bell should end the fight" % timer
+		if int(d.get(timer)) == 0:
+			return "%s: the test needs him still down at the bell" % timer
+		var winner: int = sim.state.winner
+		var cards: Array[int] = sim.state.cards.duplicate()
+		run(sim, 130, {1: FightInput.REAR}, {1: FightInput.REAR})
+		if Reaction.is_down(d):
+			return "%s: he should get up after the final bell, not stay down for good" % timer
+		if sim.state.winner != winner or sim.state.cards != cards or sim.fighter(0).move_id != MoveDB.NONE:
+			return "%s: the decision stands and nobody can fight on" % timer
+	return ""
+
+
+static func test_winner_finishes_his_strike_and_impact_freeze_ends() -> String:
+	var sim: FightSim = make_sim(900)
+	var a: FighterState = sim.fighter(0)
+	var d: FighterState = sim.fighter(1)
+	d.round_knockdowns = Cfg.TKO_KNOCKDOWNS_PER_ROUND - 1
+	d.hp_head = 5
+	run(sim, 25, {1: FightInput.REAR}, {})
+	if sim.state.winner != 0:
+		return "test needs the cross to end it"
+	var hp: Array[int] = [a.hp_head, a.stamina, a.max_stamina, d.hp_head]
+	run(sim, 90, {}, {})
+	if a.move_id != MoveDB.NONE or sim.state.hitstop != 0:
+		return "the winner's strike and the impact freeze should finish (move %d, freeze %d)" % [a.move_id, sim.state.hitstop]
+	if d.is_ko != 1 or Reaction.of(d) != Reaction.State.KO_DOWN:
+		return "the loser stays down"
+	if [a.hp_head, a.stamina, a.max_stamina, d.hp_head] != hp:
+		return "no health or stamina changes after the fight"
+	return ""
+
+
+static func test_winner_dropped_in_a_trade_gets_up() -> String:
+	# Both land on the same frame: one is knocked out, the other knocked down. The winner gets up.
+	var sim: FightSim = make_sim(900)
+	var ev: Array[Dictionary] = []
+	sim._finish(1, FightState.RESULT_KO, ev)
+	sim._knockdown(0, false, ev, 0)
+	sim._check_finish_simultaneous(ev)
+	if sim.state.winner != 0 or Reaction.of(sim.fighter(0)) != Reaction.State.RAGDOLLED:
+		return "test needs a winner who's down"
+	run(sim, Cfg.KNOCKDOWN_FRAMES + Cfg.HITSTOP_KNOCKDOWN + 5, {}, {})
+	if Reaction.is_down(sim.fighter(0)) or Reaction.of(sim.fighter(1)) != Reaction.State.KO_DOWN:
+		return "the winner gets up, the loser stays down"
+	return ""
+
+
+static func test_ko_on_the_knee_is_never_delayed() -> String:
+	for sd: int in 60:
+		var sim: FightSim = make_sim(850)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 5)
+		var d: FighterState = sim.fighter(1)
+		d.kneel_timer = 120
+		d.hp_head = 5
+		sim.fighter(0).counter_window = 60
+		var ko: Dictionary = find(run(sim, 25, {1: FightInput.LEAD}, {}), "ko")
+		if ko.is_empty():
+			return "seed %d: a counter that empties the head on the knee is a KO" % sd
+		if int(ko["delayed"]) != 0 or d.kneel_timer != 0 or Reaction.of(d) != Reaction.State.KO_DOWN:
+			return "seed %d: out on the knee: down at once" % sd
+	return ""
+
+
+static func test_no_sweep_during_a_delayed_ko() -> String:
+	var sim: FightSim = make_sim(1250)
+	var d: FighterState = sim.fighter(1)
+	d.ko_stumble = 100
+	d.sweep_build = Cfg.SWEEP_THRESHOLD
+	d.hp_legs = 60
+	var ev: Array[Dictionary] = []
+	sim._finish(1, FightState.RESULT_KO, ev)
+	sim._check_finish_simultaneous(ev)
+	var after: Array[Dictionary] = run(sim, 110, {1: FightInput.KICK_REAR, 50: FightInput.KICK_REAR}, {})
+	if not find(after, "swept").is_empty() or not find(after, "hit").is_empty() or d.hp_legs != 60:
+		return "leg kicks do nothing to a man who's already out on his feet"
+	if count(after, "ko_fall") != 1 or Reaction.of(d) != Reaction.State.KO_DOWN:
+		return "he falls once, on time"
+	return ""
+
+
+static func test_leg_kicks_at_a_steady_pace_can_sweep() -> String:
+	# One leg kick a second into a man standing still, from an empty meter: the meter must be able to
+	# fill in play (at the old threshold of 1000 it never did, whatever the pace).
+	var swept: int = 0
+	for sd: int in 20:
+		var sim: FightSim = make_sim(1200)
+		sim.state.rng_state = SimRng.next(sd * 7919 + 1)
+		for g: int in 900:
+			var b: int = FightInput.KICK_REAR if g % 60 == 0 else 0
+			if dist(sim) > 1220 and sim.fighter(0).move_id == MoveDB.NONE:
+				b |= FightInput.MOVE_FWD
+			if not find(sim.step(b, 0), "swept").is_empty():
+				swept += 1
+				break
+	if swept < 4:
+		return "steady leg kicks should sweep a standing man some of the time (%d of 20)" % swept
+	return ""
+
+
+static func test_body_punches_in_a_row_take_a_knee() -> String:
+	# Body jab, body cross, over and over on a man standing still: a knee after about 6, not at once.
+	var sim: FightSim = make_sim(850)
+	var hits: int = 0
+	var thrown: int = 0
+	for g: int in 420:
+		var b: int = 0
+		if g % 6 == 0:
+			b = FightInput.MOD_BODY | (FightInput.LEAD if thrown % 2 == 0 else FightInput.REAR)
+		if dist(sim) > 880:
+			b |= FightInput.MOVE_FWD
+		var ev: Array[Dictionary] = sim.step(b, 0)
+		thrown += count(ev, "strike_start")
+		hits += count(ev, "hit")
+		if not find(ev, "kneel").is_empty():
+			return "" if hits >= 4 and hits <= 8 else "the knee took %d body punches, want about 6" % hits
+	return "no knee after %d body punches" % hits

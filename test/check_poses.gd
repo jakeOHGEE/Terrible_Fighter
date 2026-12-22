@@ -6,7 +6,7 @@ extends SceneTree
 const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
 const TRACKS: Array[String] = ["lead_hand", "rear_hand", "lead_foot", "rear_foot", "rot", "off", "poles"]
-const POLES: Array[String] = ["lead_elbow", "rear_elbow", "lead_knee", "rear_knee"]
+const POLES: Array[String] = ["lead_elbow", "rear_elbow", "lead_knee", "rear_knee", "lead_knee_up", "rear_knee_up"]
 const EASES: Array[String] = ["linear", "in", "out", "out3", "snap", "inout"]
 
 

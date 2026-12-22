@@ -9,7 +9,9 @@
 ##   - pressure fighters get teeps, jabs on the back foot and more blocking
 ##   - runners get cut off and leg-kicked
 ##   - whiffed strikes get punished in their recovery
-##   - gassed or hurt opponents get pressed
+##   - gassed, tired or hurt opponents get pressed
+## It LOOKS AFTER ITS OWN STAMINA: low on it, it saves energy (backs off, circles, covers up, picks
+## cheap shots or real openings) until it has recovered, and never starts a strike it can't pay for.
 ## It stays beatable: reactions have a human delay, only some strikes get a reaction, and it
 ## sometimes slips the wrong way.
 ##
@@ -20,6 +22,7 @@ extends RefCounted
 const Cfg := preload("res://sim/FightConfig.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const FightInput := preload("res://sim/FightInput.gd")
+const FightSim := preload("res://sim/FightSim.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 
@@ -47,17 +50,19 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # shell: how often it covers up between your strikes when you're throwing a lot
 # check: % of leg kicks it sees in time and checks; catch: % of body kicks / teeps it tries to catch
 # feint: per mille of combos it opens with a feint (pulls the first strike back, then throws it)
+# pacing: per mille of its attacks while saving energy that really are cheap ones (else it gets
+#   greedy and throws whatever it feels like, as long as it can pay for it)
 const LEVELS: Array[Dictionary] = [
 	{"react": 10, "react_rand": 7, "defense": 470, "wrong": 50, "punish": 380, "whiff": 50,
-		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0},
+		"counter": 30, "pace": 1500, "reads": 300, "drop": 30, "guard": 150, "shell": 0, "check": 4, "catch": 2, "feint": 0, "pacing": 500},
 	{"react": 9, "react_rand": 6, "defense": 760, "wrong": 40, "punish": 620, "whiff": 82,
-		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0},
+		"counter": 52, "pace": 1425, "reads": 425, "drop": 25, "guard": 350, "shell": 30, "check": 12, "catch": 5, "feint": 0, "pacing": 650},
 	{"react": 6, "react_rand": 5, "defense": 1000, "wrong": 38, "punish": 650, "whiff": 84,
-		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30},
+		"counter": 54, "pace": 1300, "reads": 600, "drop": 18, "guard": 600, "shell": 300, "check": 22, "catch": 10, "feint": 30, "pacing": 800},
 	{"react": 5, "react_rand": 4, "defense": 1150, "wrong": 30, "punish": 800, "whiff": 88,
-		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60},
+		"counter": 62, "pace": 1200, "reads": 800, "drop": 10, "guard": 850, "shell": 650, "check": 30, "catch": 14, "feint": 60, "pacing": 880},
 	{"react": 3, "react_rand": 3, "defense": 1400, "wrong": 12, "punish": 1300, "whiff": 90,
-		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90},
+		"counter": 80, "pace": 1080, "reads": 1400, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940},
 ]
 
 # Button shorthands for combos
@@ -125,6 +130,22 @@ const KICK_STEP_OUT_LEAD: int = 8    # needs to start backing off this many fram
 const DECAY_EVERY: int = 60        # frames
 const DECAY_PERMILLE: int = 950    # keep 95% each second: habits fade over ~15-20 s
 
+# ---- stamina (per mille of its current max). Two lines, so it doesn't flicker between modes.
+const CONSERVE_BELOW_PM: int = 300   # under this it starts saving energy...
+const CONSERVE_UNTIL_PM: int = 600   # ...and goes back to normal above this
+const CONSERVE_JITTER_PM: int = 60   # both lines move by up to this either way, re-rolled every switch
+const CONSERVE_COMBO_COST: int = 850 # dearest combo it counts as cheap (a jab-cross is 820)
+const CONSERVE_PAUSE_MIN: int = 100  # frames between attacks while saving energy (x pace)...
+const CONSERVE_PAUSE_RAND: int = 120 # ...plus up to this
+const CONSERVE_STILL_PM: int = 400   # out of range, share of the time it stands and breathes (recovers faster)
+const CONSERVE_EVADE_PM: int = 300   # slips / ducks this much as often (a slip costs as much as a cross); blocks instead
+const CONSERVE_GUARD_MM: int = 1200  # only keeps the guard up closer than this (guarding recovers slowest)
+# Noticing that YOU are tired: under OPP_TIRED_BELOW_PM it gets a look every OPP_TIRED_LOOK frames
+# (chance = half its "reads"), then presses until you're back over OPP_TIRED_UNTIL_PM.
+const OPP_TIRED_BELOW_PM: int = 300
+const OPP_TIRED_UNTIL_PM: int = 450
+const OPP_TIRED_LOOK: int = 30
+
 var level: int = LEVEL_CONTENDER
 var _rng: int = 1
 var _plan: Array[int] = []
@@ -157,6 +178,9 @@ var _dmg_taken: int = 0          # decaying health lost recently
 var _prev_my_hp: int = -1
 var _prev_opp_hp: int = -1
 var _mood: int = 0               # -1 backing off, 0 even (in-and-out), 1 pressing
+var _conserving: bool = false    # saving energy
+var _conserve_line: int = CONSERVE_BELOW_PM # where it switches next (jittered)
+var _opp_tired: bool = false     # it has noticed you're low on stamina
 
 
 func _lv(key: String) -> int:
@@ -184,7 +208,23 @@ func _roll(n: int) -> int:
 ## One line for the HUD: how the AI is fighting and what it thinks of your style.
 func read_text() -> String:
 	var mood: String = ["BACKING OFF", "feeling you out", "PRESSING"][_mood + 1]
+	if _conserving:
+		mood = "SAVING ENERGY"
+	elif _opp_tired:
+		mood += " (you look tired)"
 	return mood + " | " + _last_read
+
+
+## Its stamina mode in a word or two, for the debug overlay.
+func mode_text() -> String:
+	if _conserving:
+		return "saving energy"
+	return "pressing (opponent tired)" if _opp_tired else "normal"
+
+
+## True while it is saving energy.
+func is_conserving() -> bool:
+	return _conserving
 
 
 func think(st: Object, me: int, mode: int) -> int:
@@ -338,12 +378,12 @@ func _spar(st: Object, me: int) -> int:
 		_scheduled.clear()
 		return 0
 	var d: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y))
-	var tired: bool = f.stamina * 100 < f.max_stamina * 30 or f.is_gassed()
+	_update_conserving(f)
+	_look_for_tired(f, o, frame)
+	var tired: bool = _conserving
 	var hurt: bool = f.hp_head * 100 < Cfg.MAX_HP_HEAD * 35
 	var opp_weak: bool = (o.hp_head * 100 < Cfg.MAX_HP_HEAD * 40 or o.is_gassed()
-		or o.guard_broken > 0 or o.kd_timer > 0
-		# Smarter fighters see the hands dropping and go after a tired opponent.
-		or (o.fatigue_pm() >= 500 and _lv("reads") >= 600))
+		or o.guard_broken > 0 or o.kd_timer > 0 or _opp_tired)
 	_track_damage(f, o)
 	# Mood from how the exchanges are going (with a little hysteresis so it doesn't flicker).
 	var edge: int = _dmg_dealt - _dmg_taken
@@ -356,7 +396,7 @@ func _spar(st: Object, me: int) -> int:
 
 	# ---- react to the strike that's coming (decided once per strike, after a delay)
 	if o.move_id != MoveDB.NONE and o.move_ticks == 1 and f.move_id == MoveDB.NONE:
-		_react_to(o.move_id, frame, d, tired or hurt)
+		_react_to(o.move_id, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
 
 	# ---- punish their head movement (more often if it's a habit)
 	if o.evade_type != 0 and o.evade_frame == 1 and f.is_free() and d <= PUNCH_RANGE_MM + 100:
@@ -376,7 +416,7 @@ func _spar(st: Object, me: int) -> int:
 	# Decided once, as they step into teep range - not re-rolled every frame they stay there.
 	var in_teep_range: bool = d >= PUNCH_RANGE_MM and d <= _reach(TEEP) + 50
 	if (in_teep_range and not _was_in_teep_range and o.vel_fwd >= Cfg.PRESSURE_VEL and f.is_free()
-			and _plan.is_empty() and _roll(100) < _lv("counter") / 2):
+			and _plan.is_empty() and not tired and _roll(100) < _lv("counter") / 2):
 		_start_plan([TEEP if _roll(3) < 2 else RTEEP], 20) # rear teep a third of the time
 	_was_in_teep_range = in_teep_range
 
@@ -399,7 +439,7 @@ func _spar(st: Object, me: int) -> int:
 		_start_plan([[C, LH, RH, C, RU][_roll(5)]], 40)
 
 	# ---- go around a held guard: body/legs against a high guard, head against a low one
-	if o.blocking != 0 and f.is_free() and _plan.is_empty() and d <= KICK_RANGE_MM + 100 \
+	if o.blocking != 0 and not tired and f.is_free() and _plan.is_empty() and d <= KICK_RANGE_MM + 100 \
 			and _roll(1000) < _lv("reads") / 20:
 		if o.blocking == 1:
 			_start_plan([[BJ, BC], [BC, LEGK], [LEGK]][_roll(3)], 50)
@@ -407,7 +447,7 @@ func _spar(st: Object, me: int) -> int:
 			_start_plan([[J, C], [C, LH], [LH, C]][_roll(3)], 50)
 
 	# ---- a turtle drops the guard: hit them right away
-	if _turtle() and o.blocking == 0 and (o.prev_buttons & FightInput.BLOCK) == 0 \
+	if _turtle() and not tired and o.blocking == 0 and (o.prev_buttons & FightInput.BLOCK) == 0 \
 			and f.is_free() and _plan.is_empty() and d <= PUNCH_RANGE_MM + 100 and _roll(100) < 12:
 		_start_plan([J, C], 60)
 
@@ -416,10 +456,10 @@ func _spar(st: Object, me: int) -> int:
 	# ---- offence: start a new combo when ready
 	_idle -= 1
 	if _plan.is_empty() and _idle <= 0 and f.is_free():
-		if (tired or _mood == -1) and not opp_weak and _roll(100) < 60:
+		if _mood == -1 and not tired and not opp_weak and _roll(100) < 60:
 			_idle = 30 + _roll(40) # catch a breath
 		elif d <= 1800:
-			_pick_combo(d)
+			_pick_combo(f, o, d)
 			_plan_timeout = 150
 		var base: int = 60
 		if _mood == 1 or _runner():
@@ -428,7 +468,11 @@ func _spar(st: Object, me: int) -> int:
 			base = 95           # losing: reset, pick shots carefully
 		elif _busy() or _pressure():
 			base = 80           # let them come, counter-punch
-		_idle = maxi(_idle, (base + _roll(70)) * _lv("pace") / 1000)
+		var extra: int = 70
+		if tired:
+			base = CONSERVE_PAUSE_MIN
+			extra = CONSERVE_PAUSE_RAND
+		_idle = maxi(_idle, (base + _roll(extra)) * _lv("pace") / 1000)
 		# Work at punching range or kicking range (or just outside) - a different one each time.
 		var spot: int = _roll(100)
 		if spot < 45:
@@ -449,6 +493,8 @@ func _spar(st: Object, me: int) -> int:
 			_plan.clear()
 		elif f.hitstun > 0 or f.blockstun > 0:
 			_plan.clear()
+		elif not _can_afford(f, _plan[0]):
+			_plan.clear() # not enough left for that one: stop here rather than gas out
 		elif d > _reach(_plan[0]):
 			# Out of reach (or the last shot knocked them back): step in before throwing, rather
 			# than punching air.
@@ -487,7 +533,7 @@ func _spar(st: Object, me: int) -> int:
 	var near_cage: bool = from_center > Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM - 450
 	var want: int
 	var strafe: int = _strafe
-	match _mood:
+	match -1 if tired else _mood: # saving energy: give ground, whatever the score
 		1: # PRESSING: walk them down, cut the ring off, little circling
 			want = PUNCH_RANGE_MM - 80 + _roll(80)
 			if _runner() or _roll(3) != 0:
@@ -504,8 +550,10 @@ func _spar(st: Object, me: int) -> int:
 			elif phase >= 48 and phase < 72:
 				bounce = 200   # ...and back out
 			want = _pref_range + bounce
-	if tired and _mood != 1:
-		want += 200
+	if tired and d > KICK_RANGE_MM + 100 and o.vel_fwd < Cfg.PRESSURE_VEL \
+			and _window_roll(frame, 40) < CONSERVE_STILL_PM:
+		# Nobody is on top of him: stand and breathe, it recovers faster than walking.
+		return out
 	var out_move: int = 0
 	if d > want + 110:
 		out_move |= FightInput.MOVE_FWD
@@ -523,15 +571,75 @@ func _spar(st: Object, me: int) -> int:
 	# Guard habits get better with level: amateurs keep their hands low.
 	var guard_up: bool = (tired or hurt) and d < 1300 and (frame / 20) % 3 != 0 \
 		and _window_roll(frame, 20) < _lv("guard")
-	if _mood == -1 and d < 1450 and (frame / 18) % 4 != 0 and _window_roll(frame, 18) < _lv("guard"):
+	if (_mood == -1 or tired) and d < 1450 and (frame / 18) % 4 != 0 and _window_roll(frame, 18) < _lv("guard"):
 		guard_up = true # backing off behind a high guard
 	if _busy() and d < 1250 and (frame / 15) % 2 == 0 and _window_roll(frame, 15) < _lv("shell"):
 		guard_up = true # they're letting their hands go: shell up between counters
+	if tired and d > CONSERVE_GUARD_MM:
+		guard_up = false # out of range: hands down, breathe
 	if guard_up:
 		# Guess where they'll throw: keep the low guard against a body/leg-kick puncher.
 		out |= _guard_for(MoveDB.ZONE_BODY if _low_shots() > _head_shots() + HABIT_STRONG
 			else MoveDB.ZONE_HEAD)
 	return out
+
+
+## Saving energy: on when the tank runs low (or empty), off once it is well recovered. Both lines
+## are nudged at random on every switch, so it isn't readable to the exact percent.
+func _update_conserving(f: Object) -> void:
+	var pm: int = f.stamina * 1000 / maxi(1, f.max_stamina)
+	if not _conserving and (pm < _conserve_line or f.is_gassed()):
+		_conserving = true
+		_conserve_line = _jitter(CONSERVE_UNTIL_PM)
+		if _plan.size() > 1 and _roll(1000) < _lv("pacing"):
+			_plan.resize(1) # cut the combo short
+	elif _conserving and pm >= _conserve_line and not f.is_gassed():
+		_conserving = false
+		_conserve_line = _jitter(CONSERVE_BELOW_PM)
+
+
+func _jitter(line: int) -> int:
+	return line - CONSERVE_JITTER_PM + _roll(CONSERVE_JITTER_PM * 2 + 1)
+
+
+## Has it noticed that the opponent is low on stamina? Better readers see it sooner. It only goes
+## after them while it has the energy to do it.
+func _look_for_tired(f: Object, o: Object, frame: int) -> void:
+	var pm: int = o.stamina * 1000 / maxi(1, o.max_stamina)
+	if _conserving or pm >= OPP_TIRED_UNTIL_PM:
+		_opp_tired = false
+	elif not _opp_tired and pm < OPP_TIRED_BELOW_PM and frame % OPP_TIRED_LOOK == 0:
+		_opp_tired = _roll(1000) < _lv("reads") / 2
+
+
+## Can it pay for this strike, on top of any already queued, and still not be empty if it misses?
+func _can_afford(f: Object, buttons: int) -> bool:
+	var id: int = FightInput.strike_from(buttons, buttons)
+	if id == MoveDB.NONE:
+		return true
+	if f.is_gassed():
+		return false
+	var need: int = _full_cost(f, id)
+	if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE:
+		need += _full_cost(f, f.buffered_move)
+		if f.buffered_move2 != MoveDB.NONE:
+			need += _full_cost(f, f.buffered_move2)
+	return f.stamina > need
+
+
+## A strike's cost at walking speed (the worst case) plus what a miss adds.
+func _full_cost(f: Object, id: int) -> int:
+	var moving: int = 1000 if MoveDB.is_punch(id) else 0
+	return (FightSim.strike_cost(f, id, moving, MoveDB.is_teep(id))
+		+ int(MoveDB.get_move(id)["stamina_cost"]) * Cfg.WHIFF_EXTRA_STAMINA / 1000)
+
+
+## Listed stamina cost of a whole combo.
+func _combo_cost(buttons: Array) -> int:
+	var total: int = 0
+	for b: int in buttons:
+		total += int(MoveDB.get_move(FightInput.strike_from(b, b))["stamina_cost"])
+	return total
 
 
 func _start_plan(buttons: Array, timeout: int) -> void:
@@ -543,7 +651,7 @@ func _start_plan(buttons: Array, timeout: int) -> void:
 	_plan_fresh = true
 
 
-func _react_to(move_id: int, frame: int, d: int, defensive: bool) -> void:
+func _react_to(move_id: int, frame: int, d: int, defensive: bool, evade_too_dear: bool) -> void:
 	var m: Dictionary = MoveDB.get_move(move_id)
 	var windup: int = m["windup"]
 	var zone: int = m["zone"]
@@ -558,6 +666,11 @@ func _react_to(move_id: int, frame: int, d: int, defensive: bool) -> void:
 	if _pressure():
 		block_chance += 8
 	var trade_chance: int = 0 if defensive else (14 if _pressure() else 8)
+	if _conserving:
+		# Slipping is dear: mostly cover up instead (always, if a slip would about empty him).
+		var keep: int = 0 if evade_too_dear else evade_chance * CONSERVE_EVADE_PM / 1000
+		block_chance += evade_chance - keep
+		evade_chance = keep
 	block_chance = block_chance * _lv("defense") / 1000
 	evade_chance = evade_chance * _lv("defense") / 1000
 	# They're kicking: beat it with a fast jab while they stand on one leg if close enough,
@@ -653,19 +766,28 @@ func _reach(buttons: int) -> int:
 	return int(m["range_mm"]) + int(m["lunge_mm"]) - 80
 
 
-func _pick_combo(d: int) -> void:
+func _pick_combo(f: Object, o: Object, d: int) -> void:
 	_plan_started = false
+	# Saving energy: only cheap combos, unless he's wide open (worth spending on) or it gets greedy.
+	var open: bool = o.is_gassed() or o.guard_broken > 0 or o.hitstun > 0
+	var cheap: bool = _conserving and not open and _roll(1000) < _lv("pacing")
+	var weights: Array[int] = []
 	var total: int = 0
 	for c: Array in COMBOS:
-		total += _weight(c, d)
+		var w: int = 0
+		if _can_afford(f, int((c[0] as Array)[0])) \
+				and (not cheap or _combo_cost(c[0]) <= CONSERVE_COMBO_COST):
+			w = _weight(c, d)
+		weights.append(w)
+		total += w
 	if total == 0:
 		return
 	var pick: int = _roll(total)
-	for c: Array in COMBOS:
-		pick -= _weight(c, d)
+	for k: int in COMBOS.size():
+		pick -= weights[k]
 		if pick < 0:
 			_plan.clear()
-			for b: int in c[0]:
+			for b: int in COMBOS[k][0]:
 				_plan.append(b)
 			return
 

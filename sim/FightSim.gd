@@ -33,7 +33,7 @@ func fighter(i: int) -> FighterState:
 func step(p1_input: int, p2_input: int) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 	if state.winner != -1:
-		_phase_ko_stumble(events) # the result is final; only a delayed KO's fall plays out
+		_phase_after_fight(events) # the result is final; what was under way just plays out
 		return events
 	state.frame += 1
 
@@ -263,13 +263,8 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_moving_pm = 0
 	if MoveDB.is_punch(move_id):
 		f.move_moving_pm = _moving_pm(f)
-	var cost: int = int(m["stamina_cost"])
-	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * f.move_moving_pm / 1000
-	if f.move_surge != 0:
-		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
+	var cost: int = strike_cost(f, move_id, f.move_moving_pm, f.move_surge != 0)
 	if MoveDB.is_leg_kick(move_id):
-		# Leg-kick spam: each leg kick still "hot" from the last few seconds makes this one dearer.
-		cost += cost * Cfg.LEG_HEAT_COST_PERMILLE / 1000 * f.leg_heat / 1000
 		f.leg_heat += Cfg.LEG_HEAT_PER_KICK
 	_spend_stamina(f, cost)
 	if f.is_gassed() and not was_gassed:
@@ -280,6 +275,19 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.buffered_move2 = MoveDB.NONE
 	events.append({"type": "strike_start", "fighter": i, "move": move_id, "cancel": is_cancel,
 		"slow": was_gassed, "flow": f.move_flow, "chain": f.chain_len, "too_close": too_close})
+
+
+## What `move_id` costs this fighter to throw right now. The CPU asks this too, so it judges what
+## it can afford by the same rule it pays by.
+static func strike_cost(f: FighterState, move_id: int, moving_pm: int, surge: bool) -> int:
+	var cost: int = int(MoveDB.get_move(move_id)["stamina_cost"])
+	cost += cost * Cfg.MOVING_PUNCH_COST_PERMILLE / 1000 * moving_pm / 1000
+	if surge:
+		cost += cost * Cfg.MOMENTUM_TEEP_COST_PERMILLE / 1000
+	if MoveDB.is_leg_kick(move_id):
+		# Leg-kick spam: each leg kick still "hot" from the last few seconds makes this one dearer.
+		cost += cost * Cfg.LEG_HEAT_COST_PERMILLE / 1000 * f.leg_heat / 1000
+	return cost
 
 
 ## Two-deep queue: while a strike is out and one is already waiting, a third press goes to
@@ -1169,15 +1177,49 @@ func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 
 	events.append({"type": "clock_stopped", "fighter": d_idx})
 
 
-## After a knockout: a delayed KO's time on his feet counts down, then he falls (the result was
-## final the moment the shot landed; nothing else moves).
-func _phase_ko_stumble(events: Array[Dictionary]) -> void:
+## After the fight is decided: no controls, no hits, no damage, but what was under way plays out.
+## A delayed KO's time on his feet counts down, then he falls. Anyone not knocked out finishes his
+## strike and gets back up if the end caught him down (last bell, or a trade), so nobody is left
+## frozen mid-kick or on the canvas behind the fight summary.
+func _phase_after_fight(events: Array[Dictionary]) -> void:
 	for i: int in 2:
 		var f: FighterState = fighter(i)
 		if f.ko_stumble > 0:
 			f.ko_stumble -= 1
 			if f.ko_stumble == 0:
 				events.append({"type": "ko_fall", "fighter": i})
+	if state.hitstop > 0:
+		state.hitstop -= 1
+		return
+	for i: int in 2:
+		if fighter(i).is_ko == 0:
+			_settle_after_fight(fighter(i))
+
+
+func _settle_after_fight(f: FighterState) -> void:
+	f.blocking = 0
+	f.vel_fwd = 0
+	f.vel_side = 0
+	f.caught_leg = 0
+	f.buffered_move = MoveDB.NONE
+	f.buffered_move2 = MoveDB.NONE
+	f.buffer_frames = 0
+	if f.move_id != MoveDB.NONE:
+		f.move_frame += 1
+		if f.move_frame >= MoveDB.total_frames(f.move_id):
+			f.move_id = MoveDB.NONE
+			f.move_frame = 0
+	if f.evade_type != 0:
+		f.evade_frame += 1
+		if f.evade_frame >= Cfg.EVADE_TOTAL_FRAMES:
+			f.evade_type = 0
+			f.evade_frame = 0
+	f.hitstun = maxi(0, f.hitstun - 1)
+	f.blockstun = maxi(0, f.blockstun - 1)
+	f.stumble = maxi(0, f.stumble - 1)
+	f.slip_timer = maxi(0, f.slip_timer - 1)
+	f.kneel_timer = maxi(0, f.kneel_timer - 1)
+	f.kd_timer = maxi(0, f.kd_timer - 1)
 
 
 func _finish(loser: int, result: int, events: Array[Dictionary]) -> void:
@@ -1343,7 +1385,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 	if f.kd_protect > 0 and f.kd_timer == 0 and state.kd_reset == 0: # starts when the fight does
 		f.kd_protect -= 1
 	f.burst_head = maxi(0, f.burst_head - Cfg.BURST_DECAY)
-	f.burst_body = maxi(0, f.burst_body - Cfg.BURST_DECAY)
+	f.burst_body = maxi(0, f.burst_body - Cfg.BURST_DECAY_BODY)
 
 	if f.kd_timer > 0:
 		f.kd_timer -= 1

@@ -78,6 +78,11 @@ const POST_LEAD: Array = [{"s": 0.55, "p": Vector3(-0.14, 0.62, -0.5), "face": t
 	{"s": 2.6, "p": CHIN_LEAD, "mix": 0.8}]
 const SWING_REAR: Vector3 = Vector3(0.3, -0.02, 0.12)
 const SWING_ELBOW: Vector3 = Vector3(0.6, -0.1, 1)
+## Body and head kicks: which way the knee points once the leg is up ("..._knee_up" poles). The hips have
+## turned over, so the knee leads from the inside and the shin whips round from outside it. Never point
+## these along the kick (forward / up): the leg lies on that line, and the knee then flips under it.
+const KNEE_UP_REAR: Vector3 = Vector3(-1, 0.7, 0)
+const KNEE_UP_LEAD: Vector3 = Vector3(1, 0.7, 0)
 ## Lead-leg kicks: the rear hand stays home but opens a little against the turn.
 const COUNTER_REAR: Array = [{"s": 0.45, "p": CHIN_REAR, "mix": 0.8, "ease": "inout"},
 	{"s": 1.0, "p": Vector3(0.2, 0.6, -0.24)}, {"s": 2.0, "p": Vector3(0.2, 0.6, -0.24)}, {"s": 2.5, "p": CHIN_REAR, "mix": 0.8}]
@@ -294,7 +299,7 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.06, -0.05), "ease": "out"},
 			{"s": 1.0, "p": Vector3(-0.09, 0.0, -0.05), "ease": "out"}, {"s": 2.0, "p": Vector3(-0.09, 0.0, -0.05)},
 			{"s": 2.6, "p": Vector3(-0.05, -0.025, -0.03)}],
-		"poles": {"rear_knee": Vector3(0.1, 0.4, -1), "rear_elbow": SWING_ELBOW},
+		"poles": {"rear_knee": Vector3(0.1, 0.4, -1), "rear_knee_up": KNEE_UP_REAR, "rear_elbow": SWING_ELBOW},
 	},
 	MoveDB.HEAD_KICK: {
 		# Knee comes up in front of the hip first (shin folded under it, never out to the side). Keep
@@ -317,7 +322,7 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.06, -0.04), "ease": "out"},
 			{"s": 1.0, "p": Vector3(-0.12, 0.18, -0.06), "ease": "snap"}, {"s": 2.0, "p": Vector3(-0.12, 0.18, -0.06)},
 			{"s": 2.6, "p": Vector3(-0.06, 0.0, -0.03)}], # up on the toes, hips forward
-		"poles": {"rear_knee": Vector3(0.05, 0.5, -1), "rear_elbow": SWING_ELBOW},
+		"poles": {"rear_knee": Vector3(0.05, 0.5, -1), "rear_knee_up": KNEE_UP_REAR, "rear_elbow": SWING_ELBOW},
 	},
 	# ---- lead (left) leg kicks: thrown off the front foot, so there's no long turn to load. The back
 	# foot steps up under the hips instead (STEP_UP) and that is where the drive comes from.
@@ -354,7 +359,7 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05), "ease": "out"},
 			{"s": 1.0, "p": Vector3(0.09, 0.01, 0.0), "ease": "out"}, {"s": 2.0, "p": Vector3(0.09, 0.01, 0.0)},
 			{"s": 2.6, "p": Vector3(0.05, -0.02, 0.01)}],
-		"poles": {"lead_knee": Vector3(-0.1, 0.4, -1)},
+		"poles": {"lead_knee": Vector3(-0.1, 0.4, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
 	MoveDB.LEAD_HEAD_KICK: {
 		# Knee up in front first, then the shin whips round to the head.
@@ -373,7 +378,7 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(0.06, -0.06, 0.04), "ease": "out"},
 			{"s": 1.0, "p": Vector3(0.11, 0.18, -0.06), "ease": "snap"}, {"s": 2.0, "p": Vector3(0.11, 0.18, -0.06)},
 			{"s": 2.6, "p": Vector3(0.06, 0.0, -0.01)}], # up on the toes, hips forward
-		"poles": {"lead_knee": Vector3(0.2, 0.6, -1)},
+		"poles": {"lead_knee": Vector3(-0.05, 0.5, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
 	MoveDB.REAR_KNEE: {
 		# Hands reach out for the head and pull it down as the hips thrust forward and up past the

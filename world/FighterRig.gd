@@ -383,6 +383,7 @@ var _punch_planted: float = 0.0 # 1 = the sim counts this punch as planted (extr
 # when it started, so a strike cutting into another one carries on from there.
 var _strike_id: int = -1
 var _strike_ticks: int = 0
+var _knee_up: Dictionary = {}     # side -> where a round kick's knee points once the leg is up (see KNEE_UP_REAR)
 var _strike_n: int = 0
 var _key_rot: Vector3 = Vector3.ZERO
 var _key_off: Vector3 = Vector3.ZERO
@@ -538,6 +539,7 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_strike_id = -1
 	_strike_n = 0
 	_key_rot = Vector3.ZERO
+	_knee_up = {}
 	_key_off = Vector3.ZERO
 	_drive = {"d": Vector3.ZERO}
 	_drive_v = {"d": Vector3.ZERO}
@@ -1142,6 +1144,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		rear_elbow = StrikePoses.pole(id, "rear_elbow", rear_elbow)
 		lead_knee = StrikePoses.pole(id, "lead_knee", lead_knee)
 		rear_knee = StrikePoses.pole(id, "rear_knee", rear_knee)
+		for side_u: String in kick_foot:
+			_knee_up[side_u] = StrikePoses.pole(id, side_u + "_knee_up", Vector3.ZERO)
 	else:
 		_strike_id = -1
 		_key_rot = Vector3.ZERO
@@ -1480,6 +1484,12 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 					fm2.x -= TOE_UP * sin(PI * smoothstep(0.35, 1.0, a2)) * adv
 				else:
 					fm2.x += SWING_REAR_HEEL * sin(PI * pow(a2, 0.75)) * float(ft2.get("arc", STEP_LIFT)) / SWING_LIFT_MAX
+		var up_pole: Vector3 = _knee_up.get(side, Vector3.ZERO)
+		if up_pole != Vector3.ZERO and (kick_foot.has(side) or _kick.has(side)):
+			# Goes by where the leg is, not by the clock: the same on the way up, on the way back and
+			# when the kick is cut short, at any distance.
+			knee_pole = knee_pole.normalized().lerp(up_pole.normalized(),
+				smoothstep(-0.8, -0.4, (foot_local - hip).normalized().y))
 		_place_leg(side, hip, foot_local, knee_pole, true, fm2.x, fm2.y)
 
 
