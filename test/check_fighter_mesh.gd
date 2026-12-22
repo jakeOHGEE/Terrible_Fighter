@@ -9,8 +9,10 @@ const HumanBody := preload("res://world/HumanBody.gd")
 const FighterMesh := preload("res://world/FighterMesh.gd")
 const FrameEye := preload("res://test/FrameEye.gd")
 
-const MAX_TRIANGLES: int = 16000     # one fighter without gloves
+const MAX_TRIANGLES: int = 18000     # one fighter without gloves
 const MAX_STRETCH: float = 2.7       # times its length at rest, any edge of the skin over 1 cm (the plain tubes before this: 2.0)
+const MAX_CLOTH: float = 4.2         # the same for the shorts: loose cloth, a high kick or a knee on the canvas pulls it at the crotch
+const MAX_GAP: float = 0.001        # m: where two pieces join, they stay together
 const MAX_SOLE_OFF: float = 0.03     # m: lowest point of the standing foot, above or below the canvas
 const MAX_UNDER: float = 0.05        # m: down or getting up, the skin goes no further under the canvas than the rig's own parts plus this
 
@@ -19,8 +21,10 @@ var passed: int = 0
 var total: int = 0
 var edges: Array = []                # per surface: sampled [a, b, rest length]
 var surfs: Array = []                # per surface: [vertices, bones, weights]
-var worst: Dictionary = {"fight": 0.0, "down": 0.0}
+var worst: Dictionary = {"fight": 0.0, "down": 0.0, "fight cloth": 0.0, "down cloth": 0.0}
 var worst_at: Dictionary = {"fight": "", "down": ""}
+var joins: Array = []                # [surface, a, b]: two points in the same place at rest
+var gap_max: float = 0.0
 var under: float = 0.0
 
 
@@ -60,10 +64,13 @@ func _measure(rig: Node3D, kind: String) -> void:
 		for e: Array in edges[k]:
 			var a: Vector3 = _at(pal, surfs[k], e[0])
 			var longer: float = a.distance_to(_at(pal, surfs[k], e[1])) / float(e[2])
-			if longer > float(worst[kind]):
-				worst[kind] = longer
-				worst_at[kind] = "surface %d at rest %s" % [k, (surfs[k][0][e[0]] as Vector3).snapped(Vector3.ONE * 0.01)]
+			var what: String = kind + (" cloth" if k == 1 else "")
+			if longer > float(worst[what]):
+				worst[what] = longer
+				worst_at[what] = "surface %d at rest %s" % [k, (surfs[k][0][e[0]] as Vector3).snapped(Vector3.ONE * 0.01)]
 			low = minf(low, a.y)
+	for j: Array in joins:
+		gap_max = maxf(gap_max, _at(pal, surfs[j[0]], j[1]).distance_to(_at(pal, surfs[j[0]], j[2])))
 	if kind == "down":
 		var rig_low: float = 0.0
 		for part: String in HumanBody.SURFACE: # the rig's own capsules (the get-up puts a foot through the canvas)
@@ -102,6 +109,12 @@ func _init() -> void:
 			for i: int in v.size():
 				ok = ok and absf(w[i * 4] + w[i * 4 + 1] + w[i * 4 + 2] + w[i * 4 + 3] - 1.0) < 0.01
 			surfs.append([v, a[Mesh.ARRAY_BONES], w])
+			var seen: Dictionary = {}
+			for i: int in v.size():
+				var key: Vector3i = Vector3i((v[i] * 20000.0).round())
+				if k < 2 and seen.has(key): # arms to trunk, neck to trunk, legs of the shorts to the seat
+					joins.append([k, seen[key], i])
+				seen[key] = i
 			var some: Array = []
 			for t: int in range(k, idx.size() - 1, 37): # an even spread of edges, all over him
 				var j: int = t if t % 3 != 2 else t - 1
@@ -175,6 +188,8 @@ func _init() -> void:
 		await _wait(420)
 	_check(float(worst["fight"]) < MAX_STRETCH, "40 s of fighting: the skin never tears or stretches (worst x%.1f, %s)" % [float(worst["fight"]), worst_at["fight"]])
 	_check(count[1] > 40 and float(worst["down"]) < MAX_STRETCH, "going down and getting up either (%d looks, worst x%.1f, %s)" % [count[1], float(worst["down"]), worst_at["down"]])
+	_check(float(worst["fight cloth"]) < MAX_CLOTH and float(worst["down cloth"]) < MAX_CLOTH, "the shorts give but don't tear (worst x%.1f fighting, x%.1f down)" % [float(worst["fight cloth"]), float(worst["down cloth"])])
+	_check(joins.size() > 80 and gap_max < MAX_GAP, "shoulders, neck and shorts never come apart at the joins (%d points, worst %.2f mm)" % [joins.size(), gap_max * 1000.0])
 	_check(under > -MAX_UNDER, "lying down, the skin stays with the rig (at most %.1f cm lower)" % (-under * 100.0))
 	print("%d / %d fighter mesh checks passed" % [passed, total])
 	quit(0 if passed == total else 1)

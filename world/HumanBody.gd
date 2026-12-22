@@ -37,12 +37,23 @@ const PROFILE: Dictionary = {
 	"neck": [[0.0, 1.15], [0.5, 1.0], [1.0, 1.0]],
 }
 
+const SHOULDER_BONES: int = 5     # helper bones per shoulder: 3 round the bend, 2 down the upper arm
+const JOINT_OUT: float = 0.004    # m, how far the point of a bent elbow / knee moves out (twice this when folded)
+const CROOK: Dictionary = {"fore": 0.052, "shin": 0.073} # m, from the joint to the skin inside the elbow / behind the knee
+const CROOK_SOFT: Dictionary = {"fore": 0.003, "shin": 0.026} # m, flesh that fills in there from the first bend (twice this when folded)
+const CROOK_MAX: Dictionary = {"fore": 0.040, "shin": 0.060}    # m, furthest that skin moves out when the joint folds
+const JOINT_FULLER: float = 0.08  # ...and how much thicker it gets when folded
+
 var skeleton: Skeleton3D
 var mesh_instance: MeshInstance3D
 var head_instance: MeshInstance3D
 var _bones: Dictionary = {}  # part -> bone index
 var _joints: Dictionary = {} # child part -> helper bone index at the joint with its parent
+var _turns: Dictionary = {}  # upper arm -> its shoulder helper bones, chest to arm
+var _crooks: Dictionary = {} # forearm / shin -> helper bone for the inside of the elbow / back of the knee
 var _near: Dictionary = {}   # child part -> how far down its own Y axis that joint is (its own units)
+var _shoulder_home: Dictionary = {} # upper arm -> its joint at rest, in chest space
+var _rest_turn: Dictionary = {}  # part -> how it is turned at rest
 var _rest_scale: Dictionary = {}
 var _root: Node3D            # the rig's body node (the skeleton's space)
 var _parts: Dictionary       # part -> MeshInstance3D carrier
@@ -62,6 +73,7 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 		var xf: Transform3D = rest[part]
 		_bones[part] = skeleton.add_bone(part)
 		_rest_scale[part] = xf.basis.get_scale()
+		_rest_turn[part] = xf.basis.get_rotation_quaternion()
 		skeleton.set_bone_rest(_bones[part], xf)
 		skin.add_bind(_bones[part], xf.affine_inverse())
 	# Joint helper bones: one at each joint, turned halfway between the two parts. The skin around
@@ -72,19 +84,38 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 		var stretch: float = (_rest_scale[part] as Vector3).y
 		# Limbs: exactly the joint (FighterRig._seg_framed draws a part of length L at L / height + 0.15).
 		_near[part] = cm.height * 0.5 - cm.radius if part in ["chest", "neck"] else (stretch - 0.15) * cm.height * 0.5 / stretch
+		if part.ends_with("_upper"):
+			var row: Array = []
+			for i: int in SHOULDER_BONES:
+				var at: Transform3D = Transform3D(Basis.IDENTITY, (rest[part] as Transform3D).origin - (rest[part] as Transform3D).basis.y * float(_near[part]))
+				row.append(skeleton.add_bone("%s_turn%d" % [part, i]))
+				skeleton.set_bone_rest(row[i], at)
+				skin.add_bind(row[i], at.affine_inverse())
+				_shoulder_home[part] = (rest["chest"] as Transform3D).affine_inverse() * at.origin
+			_turns[part] = row
+			continue
 		_joints[part] = skeleton.add_bone(part + "_joint")
 		var jxf: Transform3D = _joint(rest[part], rest[PARENT[part]], part)
 		skeleton.set_bone_rest(_joints[part], jxf)
 		skin.add_bind(_joints[part], jxf.affine_inverse())
+		if part.ends_with("_fore") or part.ends_with("_shin"):
+			_crooks[part] = skeleton.add_bone(part + "_crook")
+			skeleton.set_bone_rest(_crooks[part], jxf)
+			skin.add_bind(_crooks[part], jxf.affine_inverse())
 
 	var look: int = int(root.get("index")) if root.get("index") != null else 0
 	var plain: StandardMaterial3D = StandardMaterial3D.new() # trim, hair, eyes: coloured in the mesh
 	plain.vertex_color_use_as_albedo = true
 	plain.vertex_color_is_srgb = true
 	plain.roughness = 0.8
+	var helpers: Dictionary = _joints.duplicate()
+	for part: String in _turns:
+		helpers[part.trim_suffix("_upper") + "_turn"] = _turns[part]
+	for part: String in _crooks:
+		helpers[part + "_crook"] = _crooks[part]
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "HumanMesh"
-	mesh_instance.mesh = FighterMesh.body(look, rest, _bones, _joints)
+	mesh_instance.mesh = FighterMesh.body(look, rest, _bones, helpers)
 	mesh_instance.skin = skin
 	skeleton.add_child(mesh_instance)
 	mesh_instance.skeleton = NodePath("..")
@@ -115,6 +146,35 @@ func sync(override: Dictionary = {}) -> void:
 	head_instance.transform = now["head"]
 	for part: String in _joints:
 		_place(_joints[part], _joint(now[part], now[PARENT[part]], part))
+	for part: String in _crooks:
+		_place(_crooks[part], _joint(now[part], now[PARENT[part]], part, true))
+	for part: String in _turns:
+		_shoulder(part, now[part], now["chest"])
+
+
+## A shoulder: the skin leaves the chest sideways and bends round to wherever the arm points, without wringing
+## (first three bones); the twist that leaves against the arm itself is spread down the upper arm (last two).
+func _shoulder(part: String, arm: Transform3D, chest: Transform3D) -> void:
+	var out: Vector3 = Vector3.LEFT if part.begins_with("lead") else Vector3.RIGHT
+	var qp: Quaternion = chest.basis.get_rotation_quaternion()
+	var qa: Quaternion = qp.inverse() * arm.basis.get_rotation_quaternion() * (_rest_turn[part] as Quaternion).inverse() # the arm's turn from rest
+	var hung: Vector3 = (_rest_turn[part] as Quaternion) * Vector3.UP # down the arm at rest
+	var to: Vector3 = (qa * hung).normalized()
+	var bend: Quaternion = Quaternion(out, to) if out.dot(to) > -0.999 else Quaternion(Vector3.UP, PI)
+	var down: Quaternion = Quaternion(out, hung)
+	var at: Vector3 = arm.origin - arm.basis.y * float(_near[part])
+	var home: Vector3 = chest * (_shoulder_home[part] as Vector3) # where the chest would hold the joint
+	var size: Basis = Basis.from_scale(arm.basis.get_scale() / (_rest_scale[part] as Vector3))
+	var full: Quaternion = bend * down.inverse()
+	if full.dot(qa) < 0.0:
+		full = -full
+	var row: Array = _turns[part]
+	for i: int in 3:
+		var u: float = float(i + 1) / 3.0
+		var q: Quaternion = Quaternion.IDENTITY.slerp(bend, u) * Quaternion.IDENTITY.slerp(down, u).inverse()
+		_place(row[i], Transform3D(Basis(qp * q) * size, home.lerp(at, u)))
+	for i: int in 2:
+		_place(row[3 + i], Transform3D(Basis(qp * full.slerp(qa, float(i + 1) / 3.0)) * size, at))
 
 
 func _place(bone: int, xf: Transform3D) -> void:
@@ -125,13 +185,23 @@ func _place(bone: int, xf: Transform3D) -> void:
 
 ## The helper bone between `part` (at `child`) and its parent: at the part's near end, turned halfway
 ## between the two, and as much bigger or smaller than at rest as the part is (weight classes).
-func _joint(child: Transform3D, parent: Transform3D, part: String) -> Transform3D:
-	var qc: Quaternion = child.basis.get_rotation_quaternion()
-	var qp: Quaternion = parent.basis.get_rotation_quaternion()
+func _joint(child: Transform3D, parent: Transform3D, part: String, crook: bool = false) -> Transform3D:
+	# Both as turns away from rest: halving the parts' own frames instead adds a false twist when a limb swings sideways.
+	var qc: Quaternion = child.basis.get_rotation_quaternion() * (_rest_turn[part] as Quaternion).inverse()
+	var qp: Quaternion = parent.basis.get_rotation_quaternion() * (_rest_turn[PARENT[part]] as Quaternion).inverse()
 	if qp.dot(qc) < 0.0:
 		qp = -qp
-	return Transform3D(Basis(qp.slerp(qc, 0.5)) * Basis.from_scale(child.basis.get_scale() / (_rest_scale[part] as Vector3)),
-		child.origin - child.basis.y * float(_near[part]))
+	var size: Vector3 = child.basis.get_scale() / (_rest_scale[part] as Vector3)
+	var at: Vector3 = child.origin - child.basis.y * float(_near[part])
+	if part.ends_with("_fore") or part.ends_with("_shin"): # a bent elbow / knee fills out and its point stands proud, as bone does
+		var out: Vector3 = parent.basis.y.normalized() - child.basis.y.normalized() # length 0 straight .. 2 folded
+		at += out * JOINT_OUT * size.x
+		size *= 1.0 + JOINT_FULLER * out.length_squared() * 0.25
+		if crook: # out to where the insides of the two limbs meet
+			var limb: String = part.get_slice("_", 1)
+			var open: float = sqrt(maxf(0.0, 1.0 - out.length_squared() * 0.25))
+			at -= out.normalized() * minf(float(CROOK_MAX[limb]), float(CROOK[limb]) * (1.0 / maxf(open, 0.1) - 1.0) + float(CROOK_SOFT[limb]) * out.length()) * size.x
+	return Transform3D(Basis(qp.slerp(qc, 0.5)) * Basis.from_scale(size), at)
 
 
 func set_visible(v: bool) -> void:
