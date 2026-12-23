@@ -168,6 +168,8 @@ const COVER_MIN: int = 12            # after the lock it keeps covering up this 
 const COVER_RAND: int = 16           # ...plus up to this
 const DECIDE_LEFT: int = 4           # this many frames before the lock ends it looks what he is doing, and answers that
 const RATTLED_PM: int = 350          # hurt this much (FighterState.hurt_pm) it is more careful, and so worth going after
+const OFF_PRESS_PM: int = 300         # he is this far off balance (FighterState.off_pm): go after him
+const OFF_COVER_PM: int = 450         # it is itself: hands up until its feet are back under it
 const EFF_PER_DAMAGE_X10: int = 46   # about how hard a strike hits (Reaction.grade_of), from its damage: jab ~200, hook ~480
 const HEAD_KICK_LOOK: int = 12       # how often it looks for a head kick...
 const HEAD_KICK_ROOM_MM: int = 30    # ...with this much more room than the leg needs to come round
@@ -484,7 +486,7 @@ func _spar(st: Object, me: int) -> int:
 	var tired: bool = _conserving
 	var hurt: bool = f.hp_head * 100 < Cfg.MAX_HP_HEAD * 35
 	var opp_weak: bool = (o.hp_head * 100 < Cfg.MAX_HP_HEAD * 40 or o.is_gassed()
-		or o.guard_broken > 0 or o.kd_timer > 0 or _opp_tired)
+		or o.guard_broken > 0 or o.kd_timer > 0 or _opp_tired or o.off_pm() > OFF_PRESS_PM)
 	_track_damage(f, o)
 	_my_habit = f.slip_habit
 	# Mood from how the exchanges are going (with a little hysteresis so it doesn't flicker).
@@ -893,6 +895,9 @@ func _fire_back_with(f: Object, d: int) -> Array[int]:
 ## hold. He isn't: fire back. Whatever it does is still done hurt (slower, softer, a leaky guard).
 func _decide(f: Object, o: Object, frame: int, d: int, careful: bool) -> int:
 	_gathering = false
+	if f.off_pm() > OFF_COVER_PM: # still fighting for balance: nothing to throw from, so cover up
+		_cover_up(f, frame, _guess_zone(f, frame))
+		return 0
 	var coming: bool = o.move_id != MoveDB.NONE and o.move_hit_done == 0 and o.move_ticks >= _lv("react") \
 		and MoveDB.is_committed(o.move_id, o.move_frame)
 	if coming:
@@ -1118,7 +1123,7 @@ func _pick_combo(f: Object, o: Object, d: int) -> void:
 	_plan_started = false
 	_fired_back = false
 	# Saving energy: only cheap combos, unless he's wide open (worth spending on) or it gets greedy.
-	var open: bool = o.is_gassed() or o.guard_broken > 0 or o.hitstun > 0
+	var open: bool = o.is_gassed() or o.guard_broken > 0 or o.hitstun > 0 or o.off_pm() > OFF_PRESS_PM
 	var cheap: bool = _conserving and not open and _roll(1000) < _lv("pacing")
 	var weights: Array[int] = []
 	var total: int = 0

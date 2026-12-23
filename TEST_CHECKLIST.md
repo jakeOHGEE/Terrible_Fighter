@@ -18,6 +18,8 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Watch CPU vs CPU until there's a KO (not a TKO). The overlay log says whether the delayed roll came up
       (about 1 in 8). If it did, he sways on his feet for 1.5-3 s, then falls.
 - [ ] The drift looks like a man who's out, not like sliding.
+- [ ] Caught in the middle of a kick, his leg comes down first: he stands on both feet, hands hanging, rocking,
+      before he falls. He doesn't hang there on one leg.
 
 ## 4. Leg sweeps
 - [ ] Kick the legs and watch "Sweep meter". It fills with clean leg kicks and drains when you stop.
@@ -126,3 +128,10 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] Step out of reach and throw everything: a miss goes out and comes home, it doesn't hang.
 - [ ] Knock him down, press Restart (Share or R), and throw a body punch at once: it goes to him, no jerk.
 - [ ] CPU vs CPU for a round: standing feet don't slide, nobody twists the wrong way.
+
+## 16. Guard wear, checks, light punches, hips
+- [ ] CPU vs you, hold RT and let him hit it: after three or four hard punches your hands sag and shake, then the guard is knocked open. You are open for a moment, still on your feet, and can move away. The hands come back up within two seconds.
+- [ ] The same with jabs: takes about twice as many. With head or body kicks: two or three.
+- [ ] Tap RT + LT just before his leg kick lands: "CHECKED", and he favours the leg. Tap a little earlier and it is worse for him ("THAT HURT HIS SHIN"). Do it four times in a fight: his legs suffer.
+- [ ] Jab him while he stands or walks in: the head snaps back a little, the hands stay up. A cross and a hook still move all of him.
+- [ ] Look at the hips in kicks, knees, blocks and ducks: no notch between the shorts and the belly, no skin through the shorts.

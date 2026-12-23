@@ -107,12 +107,19 @@ const GASSED_WINDUP_PERMILLE: int = 1500      # gassed strikes wind up 50% slowe
 const GASSED_DAMAGE_PERMILLE: int = 500       # ...and do half damage
 const GUARD_REGEN: int = 4                    # per frame: empty to full in ~4 s, like stamina
 const GUARD_REGEN_DELAY_FRAMES: int = 45      # 0.75 s after blocking a shot (health waits 2.5 s)
+# What a blocked strike takes off the guard: its guard_damage (MoveDB) x what is behind it (FightSim._strike_force)
+# x the state of the guard it lands on. About four solid punches in a row go through a guard held up all along.
+const GUARD_FORCE_MIN: int = 350              # the weakest there is still wears it a little (per mille of guard_damage)
+const GUARD_FORCE_MAX: int = 1400
+const GUARD_OPEN_DAMAGE_PERMILLE: int = 200   # on an arm the last shot has knocked off its spot: up to 20% more
+const GUARD_AFTER_BREAK: int = 250            # what he has when the hands come back up: one solid punch, two jabs
+const GUARD_SHAKY: int = 450                  # below this it shows: hands sag and shake (look only)
 const GUARD_BREAK_FRAMES: int = 60           # broken guard: 1 s with no guard and no recovery,
-                                              # then it rebuilds from empty (like stamina)
+                                              # then it rebuilds from GUARD_AFTER_BREAK (like stamina)
 const GUARD_BROKEN_POWER_PERMILLE: int = 600  # strikes thrown with a broken guard: 60% power
 const GUARD_BREAK_EXTRA_STUN: int = 20
 const GUARD_RECOVER_DIST_MM: int = 1600       # after the 1 s, a broken guard stays broken while the
-const GUARD_BREAK_MAX_FRAMES: int = 240       # opponent is this close, up to 4 s in total
+const GUARD_BREAK_MAX_FRAMES: int = 120       # opponent is this close, up to 2 s in total (was 4: guards break more often now)
 const BLOCK_CHIP_PERMILLE: int = 150
 const LOW_STAMINA_DAMAGE_FLOOR_PERMILLE: int = 600 # damage at 0 stamina
 const WHIFF_KICK_MAX_STAMINA_DRAIN: int = 150 # phase 4: was 60
@@ -217,8 +224,18 @@ const LANDED_PUNCH_KICK_WINDUP_PERMILLE: int = 850
 const CHECK_WINDOW_FRAMES: int = 10      # a low guard tapped this recently checks a leg kick
 const CHECK_COOLDOWN_FRAMES: int = 30
 const CHECK_STAMINA: int = 250
-const CHECK_KICKER_DAMAGE_PERMILLE: int = 550 # of the kick's damage, to the kicker's own legs
-const CHECK_KICKER_STUN: int = 16
+# What it costs the kicker's own leg: the kick's damage x what was behind it x how squarely the shin met it.
+const CHECK_KICKER_DAMAGE_PERMILLE: int = 1000 # a solid kick square on the shin: all of it comes back
+const CHECK_SQUARE_FROM: int = 3         # frames after the tap: the shin is all the way up...
+const CHECK_SQUARE_TO: int = 8           # ...and from here it is sinking again
+const CHECK_LATE_PERMILLE: int = 550     # met on its way up: a touch
+const CHECK_SINKING_PERMILLE: int = 800
+const CHECK_BAD_LEG_PERMILLE: int = 350  # chopped-up legs check up to this much softer
+const CHECK_SORE_PERMILLE: int = 500     # a kicking leg that is hurt already takes up to this much more
+const CHECK_SOLID_FROM: int = 70         # damage to the kicker: below this a touch, from here solid...
+const CHECK_HARD_FROM: int = 130         # ...and from here a bad one
+const CHECK_KICKER_STUN: Array[int] = [12, 18, 26] # touch, solid, bad
+const CHECK_HARD_STUMBLE: int = 14       # after a bad one he can't put weight on it for this long either
 const CHECK_CHIP_PERMILLE: int = 100     # the checker's shin takes a little too
 # Kick catch: a guard raised just before a body kick or teep lands may trap the leg.
 const CATCH_WINDOW_FRAMES: int = 6       # tapped at most this long before it lands...
@@ -299,7 +316,8 @@ const WEIGHT_POWER: Array[int] = [930, 1000, 1080]      # strike power per class
 # victim's balance: small = flinch (normal hit), medium = stagger (extra stun, pushed further),
 # big = knockdown even with health left. Recent hits build a stun meter that lowers balance.
 const BALANCE_POWER_DAMAGE: int = 220      # this much damage = power 1000
-const BALANCE_FLINCH: int = 250            # eff below this: just a flinch
+const BALANCE_FLINCH: int = 320            # eff below this: just a flinch. A jab is 204, one that catches him punching or
+                                           # walking in 255-276 (was 250: one landed jab in four staggered him), a cross 386.
 const BALANCE_SAVE: int = 820              # eff above this: a hand goes down to save it
 const BALANCE_FALL: int = 1050             # eff above this: knockdown
 const STUN_PER_POWER: int = 500            # stun added per 1000 power
@@ -344,6 +362,38 @@ const HOLD_TIRED_LOSS: int = 300           # up to 30% less on an empty tank...
 const HOLD_HURT_LOSS: int = 400            # ...and up to 40% less while hurt
 const HOLD_LEGS_PERMILLE: int = 600        # a shot to the legs stops hands this much less than its power says
 const ABSORB_POWER_LOSS: int = 300         # what he walked through comes off his own shot, up to this much
+# Off balance (sim/Balance.gd): what a shot, a shove or the fence does to him, on the same scale as a hit's eff, puts him off
+# balance from OFF_FROM up (jab ~200, cross ~390, hooks 480-520 on a fresh man: those only stagger him, as before).
+const OFF_FROM: int = 600
+const OFF_FULL: int = 1250                 # as bad as it gets
+const OFF_MIN_SEV: int = 40                # less than this isn't worth a step
+const OFF_STRUGGLE_SEV: int = 550          # from here he was nearly down: the message says he fights to stay up
+const OFF_FRAMES_MIN: int = 28             # how long until he has it back: a check step...
+const OFF_FRAMES_MAX: int = 84             # ...a real struggle...
+const OFF_SLOWER: int = 400                # ...and up to 40% longer with nothing left in him
+const OFF_CARRY_MM: int = 13               # how fast it carries him at its worst (mm per frame), easing to nothing
+const OFF_SHOVE_CARRY: int = 300           # ...a teep or push-off already slides him: only this much (per mille) on top
+const OFF_STEER_LOSS: int = 750            # walking against it: up to 75% slower
+const OFF_NO_PUNCH: int = 600              # he can't punch for this share of it at its worst (a light one: hardly at all)...
+const OFF_NO_KICK: int = 250               # ...nor kick for this much more
+# What adds to it, and what takes away from it
+const OFF_PER_PUSH: int = 600              # the strike's own push counts: this per 1000 mm (a momentum teep: ~500)
+const OFF_PER_SHOVE: int = 1200            # ...a push-off is all push
+const OFF_PER_FENCE: int = 1200            # ...and so is what is left of one when his back meets the fence
+const OFF_LOAD_TIRED: int = 200            # +20% on an empty tank
+const OFF_LOAD_PER_MM: int = 6             # already going that way: this per mm a frame (walking pace ~ +130)
+const OFF_LOAD_PLANTED_PERMILLE: int = 920 # feet set under him
+const OFF_LOAD_GUARD_PERMILLE: int = 800   # sat down behind his guard (a push-off)
+const OFF_WAY_PER_MM: int = 14             # how much his own movement turns the way he goes
+# Knocked down, or does he save it? Fresh, he stays up from shots this much over BALANCE_FALL, and fights for it.
+const OFF_SAVE_BAND: int = 260
+# What eats that up (per mille of it, each at its worst)
+const OFF_HOLD_TIRED: int = 500
+const OFF_HOLD_LEGS: int = 500
+const OFF_HOLD_HEAD: int = 500
+const OFF_HOLD_AGAIN: int = 700            # already off balance
+const OFF_HOLD_ONE_LEG: int = 400
+const OFF_FALL_DROP: int = 500             # and hit clean while he is off balance, he falls to this much less than BALANCE_FALL
 const CAGE_RESTITUTION: int = 400          # bounce off the fence (per-mille of the push kept)
 const CAGE_STUN: int = 120                 # slamming into the fence rattles you
 
@@ -364,14 +414,15 @@ const BURST_FLASH_BODY: int = 260      # this much recent body damage = folds to
 const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count than a full one
 # Neutral corner: during the count the standing fighter walks away to the far side.
 const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
-const CORNER_WALK_MM: int = 20           # per frame at most (1.2 m/s: a man walking, not a man fighting)
-const CORNER_WALK_TURN_FRAMES: int = 28  # he turns round first...
-const CORNER_WALK_BRAKE_MM: int = 420    # ...and slows down over the last bit
+const CORNER_WALK_MM: int = 30           # per frame at most (1.8 m/s: a brisk walk, he has somewhere to be)
+const CORNER_WALK_TURN_FRAMES: int = 18  # he turns round first (this long for a full about-turn)...
+const CORNER_WALK_BRAKE_MM: int = 560    # ...and slows down over the last bit
 const CORNER_WALK_SLOW_MM: int = 7       # to this
 const CORNER_PASS_MM: int = 1500         # two men walking at each other go round each other from here
+const CORNER_PASS_EASE_MM: int = 600     # ...and straighten out again over the last bit before they are level
 const REST_MM: int = 2500                # between rounds: his corner, this far from the centre
 const REST_WALK_MAX_FRAMES: int = 320    # safety: the break's clock starts by then
-const REST_WALK_OUT_FRAMES: int = 145    # he sets off for the next round this long before it starts
+const REST_WALK_OUT_FRAMES: int = 110    # he sets off for the next round this long before it starts
 # After a knockdown the clock stops; once the downed fighter is up both walk back to their own
 # corners (no strikes), stand there a moment, and the round goes on from there.
 # Leg-kick sweeps (reaction phase 4). A leg kick can take a fighter's legs, but only once it has
@@ -413,7 +464,7 @@ const SWEEP_STUMBLE_FRAMES: int = 40        # stumble outcome: can't move or str
 # Full fall (ragdoll outcome): down briefly, then straight back up. No count, no clock stop.
 const SLIP_FRAMES: int = 150                # on the canvas + getting up (2.5 s)
 # Damaged legs (priority 12). "Leg damage" below = share of the legs' health gone, 0..1000.
-const BLOCKED_LEG_KICK_KICKER_PERMILLE: int = 250 # a leg kick into a low guard: the kicker's shin takes this share
+const BLOCKED_LEG_KICK_KICKER_PERMILLE: int = 350 # a leg kick into a held low guard: the kicker's shin takes this share
 const LEG_PLANT_EXTRA_FRAMES: int = 14      # planting takes up to this many frames longer...
 const LEG_PLANT_BONUS_LOSS_PERMILLE: int = 600 # ...and the planted bonus shrinks by up to 60%
 const LEG_COMBO_POWER_LOSS_PERMILLE: int = 150 # combo strikes (2nd onward) up to 15% weaker

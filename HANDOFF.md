@@ -118,6 +118,11 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
 - Strikes as one movement (done, uncommitted on `main`, look only, owner's brief "Fundamental Kickboxing & Striking Animation Overhaul"): punches and
   kicks go through the target at speed, carry on into the next strike, and misses no longer hang. Not yet seen by the owner. References:
   `STRIKE_REFERENCES.md`. See AGENT_NOTES "Strikes as one movement".
+- Guard wear, checks, light punches, hip gap (done, uncommitted on `main`, 23 Dec 2026, owner's brief): about four solid blocked punches (two or
+  three hard kicks) break a guard, checks cost the kicker by power and timing, light punches no longer throw him about, no gap between shorts and
+  thigh. Not yet played by the owner. See AGENT_NOTES "Guard wear, checks, light punches, the hip fold".
+- Delayed KO on both feet (done, uncommitted on `main`, 23 Dec 2026): caught mid-kick he no longer hangs on one leg; he stands loose, rocks, then falls.
+  Not yet played by the owner. See AGENT_NOTES "Delayed KO, standing on both feet".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
@@ -158,7 +163,7 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (226 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (242 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
@@ -173,6 +178,7 @@ Also `check_brawling.gd` (`--fixed-fps 60`, 21 checks).
 Also `check_momentum_teep.gd` (`--fixed-fps 60`; env `SURGE_PART` = 1 Middle | 2 Light and Heavy | 3 moving, guarding, leaning man) and
 `check_close_range.gd` (`--fixed-fps 60`; env `CLOSE_PART` = heads | knees | holds | teeps | push | l3 | fights0 | fights1 | fights2 | fps).
 Also `check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks).
+Also `check_guard_break.gd` (`--fixed-fps 60`, 20 checks).
 Also `check_guard.gd` (`--fixed-fps 60`, 61 checks; parts: env `GUARD_PART` = blocks | idle | shape | fight).
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
@@ -190,6 +196,8 @@ Not yet seen by the owner on a real pad; not checked in an exported exe.
 - Ask before adding sound/asset files or anything that grows the exe a lot.
 - Ask before publishing, sending anything, or changing the update/signing setup.
 - Plain language: he isn't a programmer, give click-by-click steps for anything he must do.
+- Every session that changes the game also updates the owner's board, "Terrible Fighter fixlist", when it starts and before its
+  final report. How: `CLAUDE.md`.
 - Saving tokens (agreed Dec 2026):
   - Keep `AGENT_NOTES.md` and this file current at the end of every phase, so a new session can
     pick up from them alone.

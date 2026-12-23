@@ -20,6 +20,8 @@
 ##                 knockdown, and wide open: he can be hit, and a hard shot puts him down
 ##   STAGGERED     in hit-stun after a clean hit (incl. the extra stun of a stagger)
 ##   STUMBLING     legs gave way / overran a missed momentum teep (stumble)
+##   OFF_BALANCE   fighting to stay up (off_bal, sim/Balance.gd): carried along, steers badly, can guard,
+##                 can't throw until his weight is back under him (Balance.holds_back)
 ##   HURT          the lock has worn off but the shot hasn't (hurt): he can do everything, badly
 ##   RECOVERING    just got up: the grace period (kd_protect)
 ##   NORMAL
@@ -29,14 +31,14 @@ extends RefCounted
 const Cfg := preload("res://sim/FightConfig.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 
-enum State { NORMAL, RECOVERING, HURT, STUMBLING, STAGGERED, KNEELING, KNEE_DOWN, RAGDOLLED, KO_STUMBLING, KO_DOWN }
+enum State { NORMAL, RECOVERING, HURT, OFF_BALANCE, STUMBLING, STAGGERED, KNEELING, KNEE_DOWN, RAGDOLLED, KO_STUMBLING, KO_DOWN }
 
 ## How bad a clean hit is, from its power against his balance (FightSim._shot_eff).
 enum Grade { MINOR, MODERATE, HEAVY, SEVERE }
 const GRADE_NAMES: Array[String] = ["minor", "moderate", "heavy", "severe"]
 
 ## Names for logs, HUD and debug output (same order as State).
-const NAMES: Array[String] = ["NORMAL", "RECOVERING", "HURT", "STUMBLING", "STAGGERED", "KNEELING",
+const NAMES: Array[String] = ["NORMAL", "RECOVERING", "HURT", "OFF_BALANCE", "STUMBLING", "STAGGERED", "KNEELING",
 	"KNEE_DOWN", "RAGDOLLED", "KO_STUMBLING", "KO_DOWN"]
 
 ## What each state allows. "hittable": a strike can land on him at all. "damage": per mille of a
@@ -50,6 +52,8 @@ const RULES: Dictionary = {
 	State.RECOVERING:   {"move": true,  "attack": true,  "block": true,  "hittable": true,
 		"damage": Cfg.REACTION_DAMAGE_RECOVERING_PERMILLE},
 	State.HURT:         {"move": true,  "attack": true,  "block": true,  "hittable": true,
+		"damage": Cfg.REACTION_DAMAGE_NORMAL_PERMILLE},
+	State.OFF_BALANCE:  {"move": true,  "attack": false, "block": true,  "hittable": true,
 		"damage": Cfg.REACTION_DAMAGE_NORMAL_PERMILLE},
 	State.STUMBLING:    {"move": false, "attack": false, "block": true,  "hittable": true,
 		"damage": Cfg.REACTION_DAMAGE_STUMBLING_PERMILLE},
@@ -78,6 +82,8 @@ static func of(f: Object) -> int:
 		return State.STAGGERED
 	if f.stumble > 0:
 		return State.STUMBLING
+	if f.off_bal > 0:
+		return State.OFF_BALANCE
 	if f.hurt > 0:
 		return State.HURT
 	if f.kd_protect > 0:

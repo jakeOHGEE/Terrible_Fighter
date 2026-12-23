@@ -7,6 +7,9 @@
 ## range_mm is centre-to-centre distance between the two fighters.
 ## lunge_mm: how far the fighter steps in toward the opponent during the windup
 ## (hooks and knees step in, so their reach at contact is range_mm + lunge_mm).
+## guard_damage: what a solid one takes off the guard of the man who blocks it (FightConfig.MAX_GUARD; what is
+##   behind it and the state of his guard change that: FightSim._guard_cost). Its own thing, not health damage.
+## block_knock: how hard it shoves the arm and trunk that stop it (GuardCover.knock, GuardPoses.weight_of).
 ## punishes: head-movement types this strike "catches". Rock-paper-scissors:
 ##   slip left  -> eaten by the left (lead) hook      slip right -> eaten by the right (rear) hook
 ##   duck       -> eaten by uppercuts (a knee has to find the head: HeadMove.knee_finds_head)
@@ -92,6 +95,27 @@ static func is_catchable(id: int) -> bool:
 static func is_teep(id: int) -> bool:
 	return id == TEEP or id == REAR_TEEP
 
+## Which way it drives the man it lands on: per mille across, + = to the thrower's right (the rest goes straight back). His left hand
+## and leg swing to his right, the right ones to his left; straights and teeps go through the middle.
+static func drives_side(id: int) -> int:
+	var side: int = 0
+	match id:
+		JAB, CROSS, BODY_JAB, BODY_CROSS, REAR_KNEE, LEAD_KNEE:
+			side = 150
+		LEAD_UPPERCUT, REAR_UPPERCUT:
+			side = 250
+		LEAD_HOOK, REAR_HOOK:
+			side = 800
+		HEAD_KICK, LEAD_HEAD_KICK:
+			side = 850
+		BODY_KICK, LEAD_BODY_KICK:
+			side = 750
+		REAR_LEG_KICK, LEAD_LEG_KICK:
+			side = 500
+	var limb: int = MOVES[id]["limb"]
+	return side if limb == LIMB_LEAD_HAND or limb == LIMB_LEAD_LEG else -side
+
+
 const ZONE_HEAD: int = 0
 const ZONE_BODY: int = 1
 const ZONE_LEGS: int = 2
@@ -118,82 +142,82 @@ const MOVES: Array[Dictionary] = [
 	{ # JAB
 		"limb": LIMB_LEAD_HAND, "name": "Jab", "windup": 8, "active": 3, "recovery": 11,
 		"damage": 45, "stamina_cost": 300, "range_mm": 950, "zone": ZONE_HEAD,
-		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 40,
+		"guard_damage": 110, "block_knock": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 40,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 	{ # CROSS
 		"limb": LIMB_REAR_HAND, "name": "Cross", "windup": 12, "active": 3, "recovery": 16,
 		"damage": 85, "stamina_cost": 520, "range_mm": 1000, "zone": ZONE_HEAD,
-		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 70,
+		"guard_damage": 240, "block_knock": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 70,
 		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 	{ # LEAD_HOOK
 		"limb": LIMB_LEAD_HAND, "name": "Lead Hook", "windup": 14, "active": 3, "recovery": 18,
 		"damage": 105, "stamina_cost": 620, "range_mm": 750, "zone": ZONE_HEAD,
-		"guard_damage": 140, "hit_stun": 26, "block_stun": 12, "push_mm": 40,
+		"guard_damage": 250, "block_knock": 140, "hit_stun": 26, "block_stun": 12, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [EVADE_SLIP_LEFT],
 	},
 	{ # BODY_JAB
 		"limb": LIMB_LEAD_HAND, "name": "Body Jab", "windup": 9, "active": 3, "recovery": 13,
 		"damage": 40, "stamina_cost": 330, "range_mm": 1000, "zone": ZONE_BODY,
-		"guard_damage": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 30,
+		"guard_damage": 100, "block_knock": 60, "hit_stun": 20, "block_stun": 8, "push_mm": 30,
 		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": false, "punishes": [],
 	},
 	{ # BODY_CROSS
 		"limb": LIMB_REAR_HAND, "name": "Body Cross", "windup": 13, "active": 3, "recovery": 18,
 		"damage": 80, "stamina_cost": 560, "range_mm": 1050, "zone": ZONE_BODY,
-		"guard_damage": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 50,
+		"guard_damage": 225, "block_knock": 110, "hit_stun": 24, "block_stun": 11, "push_mm": 50,
 		"lunge_mm": 60, "stamina_drain": 600, "max_stamina_drain": 140, "kick": false, "punishes": [],
 	},
 	{ # TEEP
 		"limb": LIMB_LEAD_LEG, "name": "Teep", "windup": 14, "active": 4, "recovery": 20,
 		"damage": 60, "stamina_cost": 620, "range_mm": 1150, "zone": ZONE_BODY,
-		"guard_damage": 120, "hit_stun": 22, "block_stun": 12, "push_mm": 450,
+		"guard_damage": 200, "block_knock": 120, "hit_stun": 22, "block_stun": 12, "push_mm": 450,
 		"lunge_mm": 0, "stamina_drain": 250, "max_stamina_drain": 50, "kick": true, "punishes": [],
 	},
 	{ # REAR_LEG_KICK
 		"limb": LIMB_REAR_LEG, "name": "Rear Leg Kick", "windup": 17, "active": 4, "recovery": 22,
 		"damage": 110, "stamina_cost": 850, "range_mm": 1300, "zone": ZONE_LEGS,
-		"guard_damage": 120, "hit_stun": 22, "block_stun": 10, "push_mm": 20,
+		"guard_damage": 200, "block_knock": 120, "hit_stun": 22, "block_stun": 10, "push_mm": 20,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # REAR_KNEE
 		"limb": LIMB_REAR_LEG, "name": "Rear Knee", "windup": 14, "active": 4, "recovery": 20,
 		"damage": 110, "stamina_cost": 740, "range_mm": 790, "zone": ZONE_BODY,
-		"guard_damage": 180, "hit_stun": 28, "block_stun": 14, "push_mm": 60,
+		"guard_damage": 320, "block_knock": 180, "hit_stun": 28, "block_stun": 14, "push_mm": 60,
 		"lunge_mm": 170, "stamina_drain": 700, "max_stamina_drain": 180, "kick": true, "punishes": [],
 	},
 	{ # REAR_HOOK
 		"limb": LIMB_REAR_HAND, "name": "Rear Hook", "windup": 15, "active": 3, "recovery": 19,
 		"damage": 115, "stamina_cost": 680, "range_mm": 725, "zone": ZONE_HEAD,
-		"guard_damage": 150, "hit_stun": 27, "block_stun": 13, "push_mm": 40,
+		"guard_damage": 265, "block_knock": 150, "hit_stun": 27, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 160, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_SLIP_RIGHT],
 	},
 	{ # LEAD_UPPERCUT
 		"limb": LIMB_LEAD_HAND, "name": "Lead Uppercut", "windup": 11, "active": 3, "recovery": 16,
 		"damage": 80, "stamina_cost": 480, "range_mm": 800, "zone": ZONE_HEAD,
-		"guard_damage": 130, "hit_stun": 26, "block_stun": 11, "push_mm": 30,
+		"guard_damage": 230, "block_knock": 130, "hit_stun": 26, "block_stun": 11, "push_mm": 30,
 		"lunge_mm": 220, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
 	},
 	{ # REAR_UPPERCUT
 		"limb": LIMB_REAR_HAND, "name": "Rear Uppercut", "windup": 14, "active": 3, "recovery": 19,
 		"damage": 110, "stamina_cost": 620, "range_mm": 800, "zone": ZONE_HEAD,
-		"guard_damage": 160, "hit_stun": 28, "block_stun": 13, "push_mm": 40,
+		"guard_damage": 285, "block_knock": 160, "hit_stun": 28, "block_stun": 13, "push_mm": 40,
 		"lunge_mm": 240, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false,
 		"punishes": [EVADE_DUCK],
 	},
 	{ # HEAD_KICK - slow, expensive and easy to read, but it ends fights
 		"limb": LIMB_REAR_LEG, "name": "Head Kick", "windup": 22, "active": 4, "recovery": 26,
 		"damage": 150, "stamina_cost": 1150, "range_mm": 1200, "zone": ZONE_HEAD,
-		"guard_damage": 260, "hit_stun": 32, "block_stun": 14, "push_mm": 120,
+		"guard_damage": 430, "block_knock": 260, "hit_stun": 32, "block_stun": 14, "push_mm": 120,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # BODY_KICK - roundhouse to the ribs: drains the tank
 		"limb": LIMB_REAR_LEG, "name": "Body Kick", "windup": 18, "active": 4, "recovery": 22,
 		"damage": 125, "stamina_cost": 950, "range_mm": 1250, "zone": ZONE_BODY,
-		"guard_damage": 200, "hit_stun": 26, "block_stun": 12, "push_mm": 150,
+		"guard_damage": 350, "block_knock": 200, "hit_stun": 26, "block_stun": 12, "push_mm": 150,
 		"lunge_mm": 0, "stamina_drain": 450, "max_stamina_drain": 90, "kick": true, "punishes": [],
 	},
 	# Lead-leg (left) kicks: quicker and cheaper than the rear-leg versions, but lighter - the
@@ -201,33 +225,33 @@ const MOVES: Array[Dictionary] = [
 	{ # LEAD_LEG_KICK - quick chop to the lead thigh
 		"limb": LIMB_LEAD_LEG, "name": "Lead Leg Kick", "windup": 14, "active": 4, "recovery": 19,
 		"damage": 80, "stamina_cost": 680, "range_mm": 1325, "zone": ZONE_LEGS,
-		"guard_damage": 100, "hit_stun": 20, "block_stun": 9, "push_mm": 20,
+		"guard_damage": 150, "block_knock": 100, "hit_stun": 20, "block_stun": 9, "push_mm": 20,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # LEAD_BODY_KICK - lead round kick to the ribs
 		"limb": LIMB_LEAD_LEG, "name": "Lead Body Kick", "windup": 15, "active": 4, "recovery": 20,
 		"damage": 95, "stamina_cost": 780, "range_mm": 1225, "zone": ZONE_BODY,
-		"guard_damage": 160, "hit_stun": 24, "block_stun": 11, "push_mm": 120,
+		"guard_damage": 300, "block_knock": 160, "hit_stun": 24, "block_stun": 11, "push_mm": 120,
 		"lunge_mm": 0, "stamina_drain": 350, "max_stamina_drain": 70, "kick": true, "punishes": [],
 	},
 	{ # LEAD_HEAD_KICK - faster than the rear head kick, hits lighter
 		"limb": LIMB_LEAD_LEG, "name": "Lead Head Kick", "windup": 19, "active": 4, "recovery": 24,
 		"damage": 120, "stamina_cost": 980, "range_mm": 1150, "zone": ZONE_HEAD,
-		"guard_damage": 210, "hit_stun": 30, "block_stun": 13, "push_mm": 100,
+		"guard_damage": 350, "block_knock": 210, "hit_stun": 30, "block_stun": 13, "push_mm": 100,
 		"lunge_mm": 0, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # REAR_TEEP - push kick off the back leg: slower and easier to see than the lead teep,
 		# but the whole hip drives it, so it shoves harder.
 		"limb": LIMB_REAR_LEG, "name": "Rear Teep", "windup": 17, "active": 4, "recovery": 22,
 		"damage": 70, "stamina_cost": 720, "range_mm": 1150, "zone": ZONE_BODY,
-		"guard_damage": 140, "hit_stun": 24, "block_stun": 13, "push_mm": 550,
+		"guard_damage": 240, "block_knock": 140, "hit_stun": 24, "block_stun": 13, "push_mm": 550,
 		"lunge_mm": 0, "stamina_drain": 300, "max_stamina_drain": 60, "kick": true, "punishes": [],
 	},
 	{ # LEAD_KNEE - the front knee, off a quick step-up of the back foot: sooner and cheaper than the
 		# rear knee, but lighter (the same trade as the lead-leg kicks), with a shorter step in.
 		"limb": LIMB_LEAD_LEG, "name": "Lead Knee", "windup": 12, "active": 4, "recovery": 18,
 		"damage": 85, "stamina_cost": 600, "range_mm": 780, "zone": ZONE_BODY,
-		"guard_damage": 145, "hit_stun": 26, "block_stun": 12, "push_mm": 50,
+		"guard_damage": 250, "block_knock": 145, "hit_stun": 26, "block_stun": 12, "push_mm": 50,
 		"lunge_mm": 180, "stamina_drain": 540, "max_stamina_drain": 140, "kick": true, "punishes": [],
 	},
 	# High teeps: the sole to the face. Longer than any punch and quicker than a head kick, but far lighter,
@@ -235,20 +259,20 @@ const MOVES: Array[Dictionary] = [
 	{ # LEAD_HIGH_TEEP
 		"limb": LIMB_LEAD_LEG, "name": "Lead High Teep", "windup": 17, "active": 4, "recovery": 24,
 		"damage": 75, "stamina_cost": 800, "range_mm": 1050, "zone": ZONE_HEAD,
-		"guard_damage": 130, "hit_stun": 24, "block_stun": 11, "push_mm": 260,
+		"guard_damage": 210, "block_knock": 130, "hit_stun": 24, "block_stun": 11, "push_mm": 260,
 		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # REAR_HIGH_TEEP - the whole hip behind it: slower, harder
 		"limb": LIMB_REAR_LEG, "name": "Rear High Teep", "windup": 20, "active": 4, "recovery": 26,
 		"damage": 95, "stamina_cost": 920, "range_mm": 1080, "zone": ZONE_HEAD,
-		"guard_damage": 160, "hit_stun": 26, "block_stun": 13, "push_mm": 340,
+		"guard_damage": 265, "block_knock": 160, "hit_stun": 26, "block_stun": 13, "push_mm": 340,
 		"lunge_mm": 60, "stamina_drain": 0, "max_stamina_drain": 0, "kick": true, "punishes": [],
 	},
 	{ # PUSH_OFF - both palms on the chest (FightSim._apply_push_off). hit_stun is shorter than its own
 		# recovery: it buys room, never a free hit.
 		"limb": LIMB_LEAD_HAND, "name": "Push-Off", "windup": 11, "active": 4, "recovery": 24,
 		"damage": 0, "stamina_cost": 480, "range_mm": 790, "zone": ZONE_BODY,
-		"guard_damage": 0, "hit_stun": 14, "block_stun": 12, "push_mm": 620,
+		"guard_damage": 0, "block_knock": 0, "hit_stun": 14, "block_stun": 12, "push_mm": 620,
 		"lunge_mm": 120, "stamina_drain": 0, "max_stamina_drain": 0, "kick": false, "punishes": [],
 	},
 ]

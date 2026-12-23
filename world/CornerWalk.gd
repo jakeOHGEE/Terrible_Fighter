@@ -10,43 +10,54 @@ extends RefCounted
 ##
 ## FighterRig asks it for the way he faces (face), hands it the feet while he strolls (feet) and adds the rest in _pose.
 
-const PACE: float = 1.2               # m/s he settles at (Cfg.CORNER_WALK_MM)
-const STEP_S: float = 0.53            # s a step takes at that pace (about 113 a minute)...
+const PACE: float = 1.8               # m/s he settles at (Cfg.CORNER_WALK_MM)
+const STEP_S: float = 0.39            # s a step takes at that pace (about 154 a minute: he hurries his feet, not his stride)...
 const STEP_SLOWER: float = 0.35       # ...and longer when he slows down (power of the pace)
-const SWING: float = 0.8              # share of a step the foot is off the canvas: the rest both carry him
+const SWING: float = 0.84             # share of a step the foot is off the canvas: the rest both carry him
 const LAND: float = 0.84              # FighterRig.STEP_LAND: where in its step a foot comes down
-const AHEAD: float = 0.6              # share of a step the foot lands in front of him, and is left behind before it lifts
-const REACH_FROM: float = 0.5         # from this share of the swing on he eases down to the height the landing needs
+const AHEAD: float = 0.58             # share of a step the foot lands in front of him, and is left behind before it lifts
+const REACH_FROM: float = 0.42        # from this share of the swing on he eases down to the height the landing needs
 const PUSH_OFF: float = 0.25          # the foot lands this much nearer than half a step, and is left that much further behind
-const HALF_STEP: float = 0.38         # m, that at full pace
+const HALF_STEP: float = 0.407        # m, that at full pace
 const WIDE: float = 0.085             # m each foot is off the line he walks on
 const MOVING: float = 0.12            # m/s: slower than this he is standing
 const REST_WIDE: float = 0.14         # standing: feet under the shoulders, one a little back
 const REST_BACK: float = 0.06
-const TURN_STEP_S: float = 0.4        # stepping round on the spot
+const TURN_STEP_S: float = 0.32       # stepping round on the spot
 const HURRY_FROM: float = 0.5         # the standing foot this share of its way behind him, and the one in the air speeds up
 const HURRY: float = 0.12
+const SOON_S: float = 0.25            # setting off his feet already go at the pace he will have this much later
+const GAIN_MAX: float = 4.5           # m/s2: how hard he sets off or stops, for where a foot has to come down
+const UNDER_HIM: float = 0.16         # m: his front foot is this little ahead of him: time for the next step, however far the last one is behind
+const EARLY_GAIN: float = 2.5         # m/s2: speeding up this much he picks the foot up without leaving it behind first
+const AIM_SPEED: float = 3.0          # m/s: how quickly a foot in the air changes its mind about where it lands
 const STAND_OFF: float = 0.075        # m a foot may be off its spot before he shifts it
 const LIFT: float = 0.018             # m the foot clears the canvas by...
 const LIFT_PER_M: float = 0.03
 const HEEL_FROM: float = 0.14         # a foot further behind him than this rolls up onto its toes...
 const HEEL_RATE: float = 0.42
 const HEEL_MAX: float = 0.125
+const HEEL_SPEED: float = 1.1         # m/s it does so at most
 const TOES_UP: float = 0.045          # ...and the other one comes down on its heel
 const FLAT_S: float = 0.1             # s until that foot is flat
 const TOE_OUT: float = 0.13           # rad
-const TURN_OMEGA: float = 8.5         # how quickly he comes round...
-const TURN_FAST: float = 5.2          # ...rad/s at most
+const TURN_OMEGA: float = 11.0        # how quickly he comes round...
+const TURN_FAST: float = 7.0          # ...rad/s at most
+const GOES_FROM: float = 0.5          # m/s: from here on he looks the way he goes...
+const GOES_FULL: float = 1.1          # ...and from here on not at his corner
+const GOES_LOOK: float = 0.7           # ...or nearly so
+const GOES_RATE: float = 14.0
 const TURN_READY: float = 16.0        # (the fight is on: at once)
-const LEGS_PER_S: float = 3.2         # stance to stroll and back
-const ARMS_DOWN_PER_S: float = 2.2
+const LEGS_PER_S: float = 4.5         # stance to stroll and back
+const ARMS_DOWN_PER_S: float = 3.0
 const ARMS_UP_PER_S: float = 2.8
 const GUARD_AT_M: float = 0.55        # this close to his mark after a count the hands come up again
 
 # What the trunk and arms do at full stride.
 const HIP_TURN: float = 0.15          # rad
 const SHOULDER_TURN: float = 0.09
-const ARM_SWING: float = 0.15         # m
+const ARM_SWING: float = 0.18         # m
+const ARM_LEAD_S: float = 0.05        # s
 const ARM_BEND: float = 0.05          # m the hand comes up as it swings forward
 const HAND: Vector3 = Vector3(0.265, -0.065, -0.05) # hanging, elbow a little bent (hip space, his right)
 const HAND_TIRED: Vector3 = Vector3(0.0, -0.02, -0.03)
@@ -55,7 +66,7 @@ const HAND_BACK: Vector3 = Vector3(1.0, 0.0, -0.35)
 const TALL: float = 0.065             # m he stands taller than in his stance: nobody strolls on bent knees...
 const STRAIGHT: float = 0.992         # ...and his legs may straighten this far (share of their length)
 const HEEL_GONE: float = 0.75         # share of the swing by which the pushed-off heel has come down level
-const LEAN: float = -0.035            # rad forward as he walks
+const LEAN: float = -0.055            # rad forward as he walks
 const SLUMP: float = -0.05            # standing in his corner
 const BREATH: float = 0.022           # rad his chest heaves there
 const BREATH_RATE: float = 2.6        # rad/s
@@ -65,6 +76,7 @@ var ready_soon: bool = false          # ...but it is about to start again: hands
 var legs: float = 0.0                 # 0 = his stance, 1 = strolling
 var arms: float = 0.0                 # 0 = guard, 1 = hanging
 var stride: float = 0.0               # -1..1: how far his left foot is in front of his right one, against a full step
+var swing: float = 0.0                # the same for his arms, a touch ahead: the hands follow their mark a little late
 var over: float = 0.0                 # 0..1: on one leg, the other passing it
 var heel: Dictionary = {"lead": 0.0, "rear": 0.0} # + heel up, - toes up (m)
 var on: bool = false                  # the feet are his (feet() moves them)
@@ -73,23 +85,34 @@ var _yaw_v: float = 0.0
 var _turned: bool = false             # facing somewhere else than the other man
 var _last: String = "rear"
 var _was_moving: bool = false
+var _speed_was: float = 0.0
+var _gain: float = 0.0                # m/s2 he is speeding up (+) or slowing down (-) by, smoothed
 var _t: float = 0.0
+var _at_was: Vector3 = Vector3.ZERO
+var _going: Vector3 = Vector3.ZERO    # m/s, smoothed
 
 
 func reset() -> void:
 	legs = 0.0
 	arms = 0.0
 	stride = 0.0
+	swing = 0.0
 	over = 0.0
 	on = false
 	_turned = false
 	_yaw_v = 0.0
 	_was_moving = false
+	_speed_was = 0.0
+	_gain = 0.0
 
 
 ## The weights, and the way he faces (yaw, -Z forward). at / opp: where the two are; free: he is up on his feet.
 func face(f: Object, at: Vector3, opp: Vector3, was: float, free: bool, delta: float) -> float:
 	_t += delta
+	if delta > 0.0:
+		var v: Vector3 = Vector3(at.x - _at_was.x, 0.0, at.z - _at_was.z) / delta
+		_going = _going.lerp(v if v.length() < 4.0 else Vector3.ZERO, 1.0 - exp(-GOES_RATE * delta))
+		_at_was = at
 	var to: Vector3 = opp - at
 	var at_him: float = atan2(-to.x, -to.z) if Vector2(to.x, to.z).length() > 0.01 else was
 	if not free:
@@ -107,6 +130,7 @@ func face(f: Object, at: Vector3, opp: Vector3, was: float, free: bool, delta: f
 	arms = move_toward(arms, 1.0 if hang else 0.0, (ARMS_DOWN_PER_S if hang else ARMS_UP_PER_S) * delta)
 	if not on:
 		stride = move_toward(stride, 0.0, 4.0 * delta)
+		swing = move_toward(swing, 0.0, 4.0 * delta)
 		over = move_toward(over, 0.0, 4.0 * delta)
 	if walking and not _turned:
 		_turned = true
@@ -117,6 +141,8 @@ func face(f: Object, at: Vector3, opp: Vector3, was: float, free: bool, delta: f
 	var want: float = at_him
 	if walking and goal.length() > 0.12:
 		want = atan2(-goal.x, -goal.z)
+		if _going.length() > GOES_FROM: # (round the other man he looks where he is going, not at his corner)
+			want = lerp_angle(want, atan2(-_going.x, -_going.z), GOES_LOOK * smoothstep(GOES_FROM, GOES_FULL, _going.length()))
 	elif walking:
 		want = _yaw # (the last hand's breadth: he doesn't spin round on it)
 	var off: float = wrapf(want - _yaw, -PI, PI)
@@ -142,7 +168,11 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 	var speed: float = vel.length()
 	var moving: bool = speed > MOVING
 	var dir: Vector3 = vel / speed if moving else -body.basis.z.normalized()
-	var step_s: float = STEP_S * pow(PACE / clampf(speed, 0.35, PACE), STEP_SLOWER) if moving else TURN_STEP_S
+	if delta > 0.0:
+		_gain = clampf(lerpf(_gain, clampf((speed - _speed_was) / delta, -30.0, 30.0), 1.0 - exp(-14.0 * delta)), -GAIN_MAX, GAIN_MAX)
+	_speed_was = speed
+	var pace: float = clampf(speed + maxf(0.0, _gain) * SOON_S, 0.35, PACE)
+	var step_s: float = STEP_S * pow(PACE / pace, STEP_SLOWER) if moving else TURN_STEP_S
 	var half: float = speed * step_s * AHEAD
 	var at: Vector3 = body.origin
 	var in_air: bool = false
@@ -159,7 +189,7 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 			if float(q["t"]) < LAND:
 				# It keeps aiming at where he will be when it comes down.
 				var aim: Vector3 = _spot(side, body, at, vel, dir, half, turn, (LAND - float(q["t"])) * float(q["dur"]), moving)
-				q["to"] = (q["to"] as Vector3).move_toward(aim, 2.0 * delta)
+				q["to"] = (q["to"] as Vector3).move_toward(aim, AIM_SPEED * delta)
 			if float(q["t"]) >= 1.0:
 				q["t"] = -1.0
 				q["planted"] = q["to"]
@@ -168,6 +198,7 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 				q["down"] = true
 				q["yaw"] = yaw
 				q["flat"] = 0.0
+				q["peel"] = 0.0
 		if float(q["t"]) >= 0.0:
 			in_air = true
 		var p: Vector3 = q["to"] if float(q["t"]) >= LAND else q["planted"]
@@ -180,7 +211,10 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 			var back: String = "lead" if float(lag["lead"]) > float(lag["rear"]) else "rear"
 			if absf(float(lag["lead"]) - float(lag["rear"])) < (0.05 if _was_moving else 0.26): # (setting off: not with the foot he just turned round on)
 				back = "rear" if _last == "lead" else "lead"
-			if float(lag[back]) >= half * (0.97 + PUSH_OFF) or not _was_moving:
+			# (Speeding up he steps early: the leg he pushes off with isn't left behind him.)
+			# (On a bend he may be over his front foot already: then the other one has to come, however far behind it is.)
+			var over_front: bool = float(lag["rear" if back == "lead" else "lead"]) > -UNDER_HIM and float(lag[back]) > half * 0.6
+			if float(lag[back]) >= half * (0.97 + PUSH_OFF * (1.0 - clampf(_gain / EARLY_GAIN, 0.0, 1.0))) or over_front or not _was_moving:
 				go = back
 				_was_moving = true
 		else:
@@ -208,7 +242,8 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 		var t: float = q["t"]
 		q["flat"] = float(q.get("flat", 1.0)) + delta / FLAT_S
 		if t < 0.0 or t >= LAND:
-			q["peel"] = clampf((float(lag[side]) - HEEL_FROM) * HEEL_RATE, 0.0, HEEL_MAX) if moving else move_toward(float(q["peel"]), 0.0, 0.5 * delta)
+			var up: float = clampf((float(lag[side]) - HEEL_FROM) * HEEL_RATE, 0.0, HEEL_MAX) if moving else 0.0
+			q["peel"] = move_toward(float(q["peel"]), up, (HEEL_SPEED if moving else 0.5) * delta)
 			heel[side] = float(q["peel"]) - TOES_UP * (1.0 - smoothstep(0.0, 1.0, float(q["flat"]))) * clampf(half / HALF_STEP, 0.0, 1.0)
 			along[side] = -float(lag[side])
 		else:
@@ -217,7 +252,10 @@ func feet(delta: float, body: Transform3D, vel: Vector3, turn: float, ft: Dictio
 			var e: float = ease_in_out(a)
 			along[side] = ((q["from"] as Vector3).lerp(q["to"], e) - at).dot(dir)
 	var want: float = clampf((float(along["lead"]) - float(along["rear"])) * 0.5 / HALF_STEP, -1.0, 1.0) if moving else 0.0
+	var before: float = stride
 	stride = lerpf(stride, want, 1.0 - exp(-45.0 * delta))
+	if delta > 0.0:
+		swing = lerpf(swing, clampf(stride + (stride - before) / delta * ARM_LEAD_S, -1.1, 1.1), 1.0 - exp(-40.0 * delta))
 	over = lerpf(over, (1.0 - absf(want)) * clampf(speed / PACE, 0.0, 1.0) if moving else 0.0, 1.0 - exp(-18.0 * delta))
 
 
@@ -226,7 +264,7 @@ func _spot(side: String, body: Transform3D, at: Vector3, vel: Vector3, dir: Vect
 	var s: float = -1.0 if side == "lead" else 1.0
 	var p: Vector3
 	if moving:
-		p = at + vel * left + dir * half * (1.0 - PUSH_OFF) + dir.cross(Vector3.UP) * s * WIDE
+		p = at + vel * left + dir * (maxf(_gain * left, -vel.length()) * left * 0.5 + half * (1.0 - PUSH_OFF)) + dir.cross(Vector3.UP) * s * WIDE
 	else:
 		p = at + Basis(Vector3.UP, clampf(turn * left, -0.9, 0.9)) * (body.basis * Vector3(s * REST_WIDE, 0.0, s * REST_BACK))
 	p.y = 0.07
@@ -241,7 +279,7 @@ static func ease_in_out(a: float) -> float:
 ## A hanging hand (hip space): it swings against the leg on its own side.
 func hand(side: String, tired: float) -> Vector3:
 	var s: float = -1.0 if side == "lead" else 1.0
-	var fwd: float = stride * s # his left arm goes forward with his right foot
+	var fwd: float = swing * s # his left arm goes forward with his right foot
 	return (HAND + HAND_TIRED * tired) * Vector3(s, 1, 1) + Vector3(-s * 0.03 * maxf(0.0, fwd), ARM_BEND * maxf(0.0, fwd), -ARM_SWING * fwd)
 
 

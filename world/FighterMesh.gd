@@ -93,11 +93,13 @@ const SEAT: Array = [
 	[0.93, 0.174, 0.115, 0.130], [0.895, 0.186, 0.117, 0.143], [0.865, 0.192, 0.116, 0.146]]
 const SHORT_LEG: Array = [[0.15, 0.108, 0.101, 0.116, 0.114], [0.19, 0.113, 0.103, 0.118, 0.112], [0.235, 0.117, 0.105, 0.120, 0.113]]
 const LEG_FROM: float = 0.15     # the legs of the shorts split from the seat at its last ring and are round from here
+const CREASE_AT: Array = [-0.09, -0.015, 0.03, 0.125] # how far below the hip joint its fold begins, is full, ends
 const CROTCH_Y: float = 0.758
 const SEAT_SEGS: int = 32
 const CROTCH: int = 5            # points under the crotch, shared by both legs
 const CROOK_REACH: Dictionary = {"fore": 0.085, "shin": 0.125} # how far up and down the limb the crook of an elbow / knee fills out
 const HEM: float = 0.235
+const SKIN_IN: float = 0.014     # under the shorts the thigh is this much thinner: it came through the cloth above the hem
 const BAND_FROM: float = 0.972   # waistband, down to here
 ## Foot, along the sole toward the toes (the ankle support covers the heel): [distance, half width, height, lift off the sole].
 const FOOT_FORM: Array = [
@@ -250,7 +252,9 @@ static func _build_body(rest: Dictionary, bones: Dictionary, joints: Dictionary)
 		var rings: Array[Ring] = []
 		for i: int in 33:
 			var t: float = lerpf(0.16, 0.81, float(i) / 32.0)
-			rings.append(_limb_ring(LEG, t, hip, m, _leg_weights(side, t, bones, joints)))
+			var ring: Ring = _limb_ring(LEG, t, hip, m, _leg_weights(side, t, bones, joints))
+			_grow(ring, -SKIN_IN * (1.0 - smoothstep(HEM - 0.04, HEM - 0.004, t)))
+			rings.append(ring)
 		_crook(legs, _loft(legs, rings, 22, 0.0, LEG_FORMS, Color.WHITE, m), hip + Vector3.DOWN * THIGH, Vector3.DOWN, Vector3.BACK,
 			joints[side + "_shin"], joints[side + "_shin_crook"], CROOK_REACH["shin"])
 		_foot(legs, side, m, rest, bones)
@@ -441,6 +445,37 @@ static func _shorts(buf: Buf, trim: Buf, bones: Dictionary, joints: Dictionary) 
 			weights.append(_cloth_row(side, rows[rows.size() - 1], bones, joints))
 		_rows(trim, rows, weights, Vector3(s[1], 1, 1), TRIM)
 	_weld(buf)
+	_crease(buf, bones, joints)
+
+
+## The fold between belly and thigh, front and outer side: the cloth there hangs on a helper that moves out as the leg
+## comes up (HumanBody._crease). Goes by the place only, so points that share a spot still move together.
+static func _crease(buf: Buf, bones: Dictionary, joints: Dictionary) -> void:
+	for i: int in buf.v.size():
+		var p: Vector3 = buf.v[i]
+		var t: float = HIP_Y - p.y
+		var side: String = "lead" if p.x < 0.0 else "rear"
+		var a: float = atan2(absf(p.x) - HIP.x, -p.z) # round the hip joint: 0 = front, + = outer side
+		var share: float = smoothstep(CREASE_AT[0], CREASE_AT[1], t) * (1.0 - smoothstep(CREASE_AT[2], CREASE_AT[3], t)) \
+			* smoothstep(-1.2, -0.4, a) * (1.0 - smoothstep(1.6, 2.5, a)) * smoothstep(0.005, 0.085, absf(p.x))
+		if share <= 0.001:
+			continue
+		var sum: Dictionary = {}
+		for k: int in 4:
+			if buf.weights[i * 4 + k] > 0.0:
+				sum[buf.bones[i * 4 + k]] = buf.weights[i * 4 + k] * (1.0 - share)
+		if sum.size() == 4: # no room: the other leg's own bone goes in with its joint
+			var other: String = "rear" if side == "lead" else "lead"
+			sum[joints[other + "_thigh"]] = float(sum.get(joints[other + "_thigh"], 0.0)) + float(sum[bones[other + "_thigh"]])
+			sum.erase(bones[other + "_thigh"])
+		sum[joints[side + "_thigh_crease"]] = share
+		var pairs: Array = []
+		for bone: int in sum:
+			pairs.append([bone, sum[bone]])
+		var w: Array = _weights(pairs)
+		for k: int in 4:
+			buf.bones[i * 4 + k] = w[0][k]
+			buf.weights[i * 4 + k] = w[1][k]
 
 
 ## How the shorts hang between the legs: halfway between both in the middle and under the crotch, with their own leg

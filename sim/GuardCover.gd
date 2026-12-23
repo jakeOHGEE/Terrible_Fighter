@@ -46,7 +46,7 @@ static func step(f: Object) -> void:
 ## A strike landed on his guard: the arm that stopped it gives.
 static func knock(d: Object, move_id: int) -> void:
 	var s: int = near_arm(move_id)
-	d.arm_off[s] = mini(Cfg.ARM_OFF_MAX, d.arm_off[s] + int(MoveDB.get_move(move_id)["guard_damage"]) * Cfg.ARM_OFF_PER_GUARD)
+	d.arm_off[s] = mini(Cfg.ARM_OFF_MAX, d.arm_off[s] + int(MoveDB.get_move(move_id)["block_knock"]) * Cfg.ARM_OFF_PER_GUARD)
 
 
 ## How far that arm is off his ribs (0 = elbow on them, 1000 = wide open): knocked aside, or he leans away from that side.

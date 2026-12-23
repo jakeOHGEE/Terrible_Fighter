@@ -140,6 +140,8 @@ static func _state_frames(f: FighterState, st: int) -> int:
 			return f.kd_protect
 		Reaction.State.HURT:
 			return f.hurt
+		Reaction.State.OFF_BALANCE:
+			return f.off_bal
 		Reaction.State.STUMBLING:
 			return f.stumble
 		Reaction.State.STAGGERED:

@@ -239,39 +239,39 @@ const MOVES: Dictionary = {
 	},
 	MoveDB.TEEP: {
 		# Knee up in front, then push the sole straight out: the hips go forward under a chest that
-		# leans back, the lead arm drops along the leg to balance it.
+		# leans back, the lead arm drops along the leg to balance it (STRIKE_REFERENCES.md: the owner's sheet has the lean slight).
 		"lead_foot": [
-			{"s": 0.45, "p": Vector3(-0.12, 0.65, -0.35)},
+			{"s": 0.48, "p": Vector3(-0.12, 0.7, -0.33)},
 			{"s": 1.0, "p": Vector3(-0.08, 0.95, 0.05), "z": 1.0, "drive": 1.3},
 			{"s": 2.0, "p": Vector3(-0.08, 0.95, 0.05), "z": 1.0},
 			{"s": 2.45, "p": Vector3(-0.12, 0.6, -0.36)}], # knee back in before the foot goes down
 		"lead_hand": [{"s": 1.0, "p": Vector3(-0.3, 0.34, -0.22), "mix": 0.8},
 			{"s": 2.0, "p": Vector3(-0.3, 0.34, -0.22), "mix": 0.8}],
 		"rear_hand": COVER_REAR,
-		"rot": [{"s": 0.45, "p": Vector3(0.14, -0.08, 0)}, {"s": 1.0, "p": Vector3(0.34, -0.2, 0)},
-			{"s": 2.0, "p": Vector3(0.35, -0.22, 0)}, {"s": 2.6, "p": Vector3(0.05, 0.0, 0)}],
-		"off": [{"s": 0.4, "p": Vector3(0.03, -0.03, 0.03)},
-			{"s": 1.0, "p": Vector3(0.02, 0.04, -0.12)}, {"s": 2.0, "p": Vector3(0.02, 0.04, -0.12)},
-			{"s": 2.6, "p": Vector3(0.01, -0.02, -0.02)}], # drive the hips through it
+		"rot": [{"s": 0.45, "p": Vector3(0.1, -0.1, 0)}, {"s": 1.0, "p": Vector3(0.38, -0.28, -0.03)},
+			{"s": 2.0, "p": Vector3(0.4, -0.32, -0.03)}, {"s": 2.6, "p": Vector3(0.06, -0.04, 0)}],
+		"off": [{"s": 0.4, "p": Vector3(0.03, -0.045, 0.045)},
+			{"s": 1.0, "p": Vector3(0.02, 0.045, -0.13)}, {"s": 2.0, "p": Vector3(0.02, 0.045, -0.17)},
+			{"s": 2.6, "p": Vector3(0.01, -0.025, -0.02)}], # drive the hips through it
 		"poles": {"lead_knee": Vector3(0, 1, -0.6)},
 	},
 	MoveDB.REAR_TEEP: {
 		# Back knee comes up through the middle, the hips square up to the opponent and the sole
 		# drives straight out along the centre line. The rear hand drops back to counterbalance.
 		"rear_foot": [
-			{"s": 0.45, "p": Vector3(0.08, 0.65, -0.3)},
+			{"s": 0.48, "p": Vector3(0.08, 0.7, -0.3)},
 			{"s": 1.0, "p": Vector3(0.02, 0.95, 0.05), "z": 1.0, "drive": 1.3},
 			{"s": 2.0, "p": Vector3(0.02, 0.95, 0.05), "z": 1.0},
 			{"s": 2.45, "p": Vector3(0.08, 0.6, -0.3)}],
 		"rear_hand": [{"s": 1.0, "p": Vector3(0.38, 0.16, 0.1), "mix": 0.85},
 			{"s": 2.0, "p": Vector3(0.38, 0.16, 0.1), "mix": 0.85}],
 		"lead_hand": COVER_LEAD,
-		"rot": [{"s": 0.45, "p": Vector3(0.12, 0.25, 0)}, {"s": 1.0, "p": Vector3(0.34, 0.52, 0.04)},
-			{"s": 2.0, "p": Vector3(0.35, 0.56, 0.05)}, {"s": 2.6, "p": Vector3(0.06, 0.2, 0)}],
-		"off": [{"s": 0.4, "p": Vector3(-0.04, -0.03, -0.02)},
-			{"s": 1.0, "p": Vector3(-0.03, 0.04, -0.16)}, {"s": 2.0, "p": Vector3(-0.03, 0.04, -0.16)},
-			{"s": 2.6, "p": Vector3(-0.02, -0.02, -0.03)}], # whole hip behind it
-		"poles": {"rear_knee": Vector3(0, 1, -0.6)},
+		"rot": [{"s": 0.45, "p": Vector3(0.08, 0.22, 0)}, {"s": 1.0, "p": Vector3(0.39, 0.58, 0.05)},
+			{"s": 2.0, "p": Vector3(0.41, 0.63, 0.06)}, {"s": 2.6, "p": Vector3(0.07, 0.2, 0)}],
+		"off": [{"s": 0.4, "p": Vector3(-0.045, -0.05, -0.03)},
+			{"s": 1.0, "p": Vector3(-0.04, 0.045, -0.12)}, {"s": 2.0, "p": Vector3(-0.04, 0.045, -0.15)},
+			{"s": 2.6, "p": Vector3(-0.02, -0.025, -0.03)}], # whole hip behind it
+		"poles": {"rear_knee": Vector3(0, 1, -0.6), "rear_elbow": Vector3(0.7, -0.7, 0.8)},
 	},
 	MoveDB.LEAD_HIGH_TEEP: {
 		# The front knee comes right up to the chest first, then the shin opens and the sole goes straight at
@@ -349,9 +349,9 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.0, 1.05, 0.16)},
 			{"s": 1.8, "p": Vector3(0.0, 1.28, 0.18)}, {"s": 2.6, "p": Vector3(-0.02, 0.18, 0.03)}],
 		# Weight goes onto the front leg first: it bends, then the hips turn over on top of it.
-		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.07, -0.07)},
-			{"s": 1.0, "p": Vector3(-0.1, -0.07, -0.11)}, {"s": 1.9, "p": Vector3(-0.1, -0.06, -0.11)},
-			{"s": 2.6, "p": Vector3(-0.05, -0.03, -0.03)}],
+		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.08, -0.07)},
+			{"s": 1.0, "p": Vector3(-0.1, -0.03, -0.12)}, {"s": 1.9, "p": Vector3(-0.1, -0.02, -0.12)},
+			{"s": 2.65, "p": Vector3(-0.05, -0.04, -0.03)}],
 		"poles": {"rear_knee": Vector3(1, 0.5, -0.5), "rear_knee_up": Vector3(-1, 0.35, 0), "rear_elbow": SWING_ELBOW},
 	},
 	MoveDB.BODY_KICK: {
@@ -366,9 +366,9 @@ const MOVES: Dictionary = {
 		"rot": [{"s": 0.32, "p": Vector3(-0.04, -0.16, -0.04)},
 			{"s": 1.0, "p": Vector3(0.02, 1.14, 0.3)},
 			{"s": 1.8, "p": Vector3(0.02, 1.36, 0.32)}, {"s": 2.6, "p": Vector3(0.0, 0.2, 0.05)}],
-		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.06, -0.07)},
-			{"s": 1.0, "p": Vector3(-0.11, 0.03, -0.18)}, {"s": 1.9, "p": Vector3(-0.11, 0.03, -0.18)},
-			{"s": 2.6, "p": Vector3(-0.05, -0.025, -0.03)}],
+		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.075, -0.07)},
+			{"s": 1.0, "p": Vector3(-0.11, 0.065, -0.18)}, {"s": 1.9, "p": Vector3(-0.11, 0.065, -0.18)},
+			{"s": 2.65, "p": Vector3(-0.05, -0.035, -0.03)}],
 		"poles": {"rear_knee": Vector3(0.1, 0.4, -1), "rear_knee_up": KNEE_UP_REAR, "rear_elbow": SWING_ELBOW},
 	},
 	MoveDB.HEAD_KICK: {
@@ -389,8 +389,8 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.1, 1.15, 0.86)},
 			{"s": 1.8, "p": Vector3(0.1, 1.34, 0.92)}, {"s": 2.6, "p": Vector3(0.02, 0.26, 0.14)}],
 		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.06, -0.06)},
-			{"s": 1.0, "p": Vector3(-0.13, 0.11, -0.13)}, {"s": 1.9, "p": Vector3(-0.13, 0.11, -0.13)},
-			{"s": 2.6, "p": Vector3(-0.06, 0.0, -0.04)}], # up on the toes, hips forward
+			{"s": 1.0, "p": Vector3(-0.13, 0.135, -0.13)}, {"s": 1.9, "p": Vector3(-0.13, 0.135, -0.13)},
+			{"s": 2.65, "p": Vector3(-0.06, -0.025, -0.04)}], # up on the toes, hips forward
 		"poles": {"rear_knee": Vector3(0.05, 0.5, -1), "rear_knee_up": KNEE_UP_REAR},
 	},
 	# ---- lead (left) leg kicks: thrown off the front foot, so there's no long turn to load. The back
@@ -407,8 +407,8 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.02, -0.88, -0.16)},
 			{"s": 1.8, "p": Vector3(0.02, -1.06, -0.18)}, {"s": 2.55, "p": Vector3(0.0, -0.26, -0.04)}],
 		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
-			{"s": 1.0, "p": Vector3(0.08, -0.05, 0.0)}, {"s": 2.0, "p": Vector3(0.08, -0.05, 0.0)},
-			{"s": 2.6, "p": Vector3(0.04, -0.03, 0.01)}],
+			{"s": 1.0, "p": Vector3(0.08, -0.02, -0.01)}, {"s": 2.0, "p": Vector3(0.08, -0.02, -0.01)},
+			{"s": 2.6, "p": Vector3(0.04, -0.035, 0.01)}],
 		"poles": {"lead_knee": Vector3(-0.8, 0.5, -0.6), "lead_knee_up": Vector3(1, 0.35, 0)},
 	},
 	MoveDB.LEAD_BODY_KICK: {
@@ -424,8 +424,8 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.04, -0.98, -0.28)},
 			{"s": 1.8, "p": Vector3(0.04, -1.16, -0.3)}, {"s": 2.55, "p": Vector3(0.01, -0.34, -0.08)}],
 		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
-			{"s": 1.0, "p": Vector3(0.09, 0.02, -0.13)}, {"s": 2.0, "p": Vector3(0.09, 0.02, -0.13)},
-			{"s": 2.6, "p": Vector3(0.05, -0.02, 0.01)}],
+			{"s": 1.0, "p": Vector3(0.09, 0.085, -0.13)}, {"s": 2.0, "p": Vector3(0.09, 0.085, -0.13)},
+			{"s": 2.6, "p": Vector3(0.05, -0.03, 0.01)}],
 		"poles": {"lead_knee": Vector3(-0.1, 0.4, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
 	MoveDB.LEAD_HEAD_KICK: {
@@ -444,8 +444,8 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.12, -1.06, -0.8)},
 			{"s": 1.8, "p": Vector3(0.12, -1.22, -0.85)}, {"s": 2.55, "p": Vector3(0.04, -0.4, -0.2)}],
 		"off": [{"s": 0.35, "p": Vector3(0.06, -0.06, 0.04)},
-			{"s": 1.0, "p": Vector3(0.11, 0.11, -0.08)}, {"s": 2.0, "p": Vector3(0.11, 0.11, -0.08)},
-			{"s": 2.6, "p": Vector3(0.06, 0.0, -0.01)}], # up on the toes, hips forward
+			{"s": 1.0, "p": Vector3(0.11, 0.155, -0.08)}, {"s": 2.0, "p": Vector3(0.11, 0.155, -0.08)},
+			{"s": 2.6, "p": Vector3(0.06, -0.015, -0.01)}], # up on the toes, hips forward
 		"poles": {"lead_knee": Vector3(-0.05, 0.5, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
 	MoveDB.REAR_KNEE: {
@@ -522,19 +522,19 @@ const PIVOTS: Dictionary = {
 	MoveDB.REAR_UPPERCUT: {"rear": Vector2(0.11, 0.9)},
 	MoveDB.LEAD_HOOK: {"lead": Vector2(0.05, -0.8), "rear": Vector2(0.0, -0.1)},
 	MoveDB.LEAD_UPPERCUT: {"lead": Vector2(0.045, -0.5)},
-	MoveDB.TEEP: {"rear": Vector2(0.03, 0.0)},
-	MoveDB.REAR_TEEP: {"lead": Vector2(0.04, 0.35)},
+	MoveDB.TEEP: {"rear": Vector2(0.03, -0.25)},
+	MoveDB.REAR_TEEP: {"lead": Vector2(0.04, 0.6)},
 	MoveDB.LEAD_HIGH_TEEP: {"rear": Vector2(0.08, -0.55)},
 	MoveDB.REAR_HIGH_TEEP: {"lead": Vector2(0.08, 0.7)},
 	MoveDB.PUSH_OFF: {"rear": Vector2(0.1, 0.35)},
 	MoveDB.REAR_KNEE: {"lead": Vector2(0.06, 0.5)},
 	MoveDB.LEAD_KNEE: {"rear": Vector2(0.07, -0.35)},
-	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.02, 1.0)},
-	MoveDB.BODY_KICK: {"lead": Vector2(0.03, 1.1)},
-	MoveDB.HEAD_KICK: {"lead": Vector2(0.09, 1.2)},
-	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.02, -0.8)},
-	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.03, -0.9)},
-	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.09, -1.0)},
+	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.03, 1.4)},
+	MoveDB.BODY_KICK: {"lead": Vector2(0.045, 1.6)},
+	MoveDB.HEAD_KICK: {"lead": Vector2(0.09, 1.75)},
+	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.03, -0.9)},
+	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.045, -1.05)},
+	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.09, -1.2)},
 }
 ## Lead-leg kicks: the back foot steps up under the hips this far (m, look only) as the leg goes, so
 ## he kicks standing over his support leg instead of leaning off a foot half a metre behind him.
@@ -591,6 +591,12 @@ static func fist_weight(move_id: int, s: float) -> float:
 ## 0 -> 1 by the impact, held through the active frames, back to 0 by s = 3.
 static func envelope(s: float) -> float:
 	return smoothstep(0.0, 1.0, s) * (1.0 - smoothstep(2.0, 3.0, s))
+
+
+## The same for the standing foot of a kick: it turns as the knee comes up, before the leg opens (turning late, the
+## hips would have to go over a foot that still points at the opponent).
+static func stand_envelope(s: float) -> float:
+	return smoothstep(0.0, 0.78, s) * (1.0 - smoothstep(2.05, 3.0, s))
 
 
 ## Strike clock from the move's fractional frame (0 = press .. 3 = back in guard).

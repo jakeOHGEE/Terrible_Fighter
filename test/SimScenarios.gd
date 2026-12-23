@@ -18,6 +18,7 @@ const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
 const GuardCover := preload("res://sim/GuardCover.gd")
 const FaceBlood := preload("res://sim/FaceBlood.gd")
+const Balance := preload("res://sim/Balance.gd")
 
 
 static func all_tests() -> Array[String]:
@@ -2769,10 +2770,12 @@ static func test_dead_legs_crawl() -> String:
 static func _hook_on(victim_class: int) -> Dictionary:
 	var sim: FightSim = make_sim(850)
 	sim.fighter(1).weight_class = victim_class
+	var x0: int = sim.fighter(1).pos_x
 	var y0: int = sim.fighter(1).pos_y
 	var ev: Array[Dictionary] = run(sim, 60, {1: FightInput.REAR | FightInput.MOD_HOOK}, {})
 	var st: Dictionary = find(ev, "stagger")
-	return {"moved": absi(sim.fighter(1).pos_y - y0), "eff": int(st.get("eff", 0))}
+	# (All the way he went: a hook hard enough to put him off balance drives him sideways as well as back.)
+	return {"moved": int(Vector2(sim.fighter(1).pos_x - x0, sim.fighter(1).pos_y - y0).length()), "eff": int(st.get("eff", 0))}
 
 
 static func test_heavies_absorb_lights_fly() -> String:
@@ -3235,6 +3238,8 @@ static func test_reaction_state_follows_the_timers() -> String:
 		[{}, Reaction.State.NORMAL],
 		[{"kd_protect": 30}, Reaction.State.RECOVERING],
 		[{"hurt": 5, "kd_protect": 30}, Reaction.State.HURT],
+		[{"off_bal": 5, "hurt": 5}, Reaction.State.OFF_BALANCE],
+		[{"stumble": 5, "off_bal": 5}, Reaction.State.STUMBLING],
 		[{"stumble": 5, "hurt": 5}, Reaction.State.STUMBLING],
 		[{"stumble": 5, "kd_protect": 30}, Reaction.State.STUMBLING],
 		[{"hitstun": 5, "stumble": 5}, Reaction.State.STAGGERED],
@@ -5073,7 +5078,7 @@ static func test_face_blood_in_a_fight_and_in_the_corner() -> String:
 # --------------------------------------------------------------------------- walking to the corner and back
 
 static func test_walks_between_rounds_without_a_jump() -> String:
-	for at: Array in [[0, 425, 0, -425], [600, -1500, -500, 1500], [0, -2900, 0, 2900], [2500, 300, 2400, -500], [-3000, -900, 1000, 2600]]:
+	for at: Array in [[0, 425, 0, -425], [0, -425, 0, 425], [300, -900, -200, 900], [600, -1500, -500, 1500], [0, -2900, 0, 2900], [2500, 300, 2400, -500], [-3000, -900, 1000, 2600]]:
 		var sim: FightSim = make_sim(850)
 		for i: int in 2:
 			sim.fighter(i).pos_x = at[i * 2]
@@ -5082,6 +5087,7 @@ static func test_walks_between_rounds_without_a_jump() -> String:
 		sim.step(0, 0)
 		var prev: Array[int] = [0, 0, 0, 0]
 		var last: Array[int] = [0, 0]
+		var went: Array[int] = [0, 0, 0, 0]
 		var rested: int = 0
 		var frames: int = 0
 		var near: int = 99999
@@ -5100,6 +5106,13 @@ static func test_walks_between_rounds_without_a_jump() -> String:
 					return "%s: fighter %d moved %d mm in one frame (frame %d)" % [at, i, step_mm, frames]
 				if step_mm > maxi(Cfg.CORNER_ARRIVE_MM, last[i] + 4):
 					return "%s: fighter %d set off with a jerk (%d -> %d mm)" % [at, i, last[i], step_mm]
+				# (Round the other man and straight on again: no kink in his way.)
+				var kink_x: int = f.pos_x - prev[i * 2] - went[i * 2]
+				var kink_y: int = f.pos_y - prev[i * 2 + 1] - went[i * 2 + 1]
+				if last[i] > Cfg.CORNER_ARRIVE_MM and step_mm > Cfg.CORNER_ARRIVE_MM and CombatMath.isqrt(kink_x * kink_x + kink_y * kink_y) > 6:
+					return "%s: fighter %d changed his way by %d, %d mm from one frame to the next (frame %d)" % [at, i, kink_x, kink_y, frames]
+				went[i * 2] += kink_x
+				went[i * 2 + 1] += kink_y
 				if step_mm > 0:
 					still = false
 				last[i] = step_mm
@@ -5138,4 +5151,366 @@ static func test_new_fight_state_is_copied_and_hashed() -> String:
 	st.break_walk = 4
 	if st.checksum() == base or (st.duplicate_state() as FightState).checksum() != st.checksum():
 		return "break_walk is not part of the fight"
+	return ""
+
+# --------------------------------------------------------------------------- what a guard takes, what a check costs
+
+## P1 throws these strikes in turn at P2, who holds `guard` all along (put back on their spots each time). Returns how
+## many he blocked before it broke (99 = it never did). `prep` gets the sim first.
+static func _blocks_to_break(strikes: Array, guard: int, dist: int, prep: Callable = Callable()) -> int:
+	var sim: FightSim = make_sim(dist)
+	if prep.is_valid():
+		prep.call(sim)
+	run(sim, 30, {}, {}, 0, guard)
+	var blocked: int = 0
+	for k: int in 25:
+		sim.fighter(0).pos_x = 0; sim.fighter(0).pos_y = dist / 2
+		sim.fighter(1).pos_x = 0; sim.fighter(1).pos_y = -(dist - dist / 2)
+		var ev: Array[Dictionary] = sim.step(int(strikes[k % strikes.size()]), guard)
+		for i: int in 80:
+			ev.append_array(sim.step(0, guard))
+			if sim.fighter(0).move_id == MoveDB.NONE and sim.fighter(0).hitstun == 0:
+				break
+		blocked += count(ev, "blocked")
+		if not find(ev, "guard_break").is_empty():
+			return blocked
+	return 99
+
+
+static func test_about_four_solid_punches_break_a_guard() -> String:
+	var hi: int = FightInput.BLOCK
+	var lo: int = FightInput.BLOCK | FightInput.MOD_BODY
+	for c: Array in [
+			["crosses", [FightInput.REAR], hi, 850, 4, 5],
+			["hooks", [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR | FightInput.MOD_HOOK], hi, 800, 3, 5],
+			["uppercuts", [FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.REAR | FightInput.MOD_CLOSE], hi, 800, 3, 5],
+			["body crosses", [FightInput.REAR | FightInput.MOD_BODY], lo, 850, 4, 5],
+			["jabs", [FightInput.LEAD], hi, 850, 7, 11],
+			["head kicks", [FightInput.KICK_REAR | FightInput.MOD_HOOK], hi, 1100, 2, 3],
+			["body kicks", [FightInput.KICK_REAR | FightInput.MOD_BODY], lo, 1100, 2, 3],
+			["teeps", [FightInput.TEEP_CHORD], lo, 1100, 4, 6]]:
+		var n: int = _blocks_to_break(c[1], c[2], c[3])
+		if n < int(c[4]) or n > int(c[5]):
+			return "%s should break a held guard in %d to %d, took %d" % [c[0], c[4], c[5], n]
+	return ""
+
+
+static func test_tired_arms_and_weak_punches_change_the_guard() -> String:
+	var cross: Array = [FightInput.REAR]
+	var fresh: int = _blocks_to_break(cross, FightInput.BLOCK, 850)
+	var tired: int = _blocks_to_break(cross, FightInput.BLOCK, 850, func(sim: FightSim) -> void:
+		sim.fighter(1).stamina = 0
+		sim.fighter(1).stamina_delay = 9999)
+	var weak: int = _blocks_to_break(cross, FightInput.BLOCK, 850, func(sim: FightSim) -> void:
+		sim.fighter(0).guard = 100
+		sim.fighter(0).guard_delay = 9999)
+	if tired >= fresh:
+		return "a tired man's guard should break sooner (%d, fresh %d)" % [tired, fresh]
+	if weak <= fresh:
+		return "worn arms should need more punches to break a guard (%d, fresh %d)" % [weak, fresh]
+	return ""
+
+
+static func test_guard_break_is_an_opening_not_a_knockdown() -> String:
+	var sim: FightSim = make_sim(850)
+	run(sim, 20, {}, {}, 0, FightInput.BLOCK)
+	sim.fighter(1).guard = 60
+	var legs: int = sim.fighter(1).hp_legs
+	var ev: Array[Dictionary] = run(sim, 52, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+	var b: Dictionary = find(ev, "guard_break")
+	if b.is_empty() or int(b["attacker"]) != 0 or int(b["move"]) != MoveDB.CROSS:
+		return "a cross on a nearly gone guard should break it: %s" % str(b)
+	var f: FighterState = sim.fighter(1)
+	if not find(ev, "knockdown").is_empty() or f.stun > 0 or f.hp_legs != legs or f.hp_head < Cfg.MAX_HP_HEAD - 30:
+		return "it costs him his guard, not his health or his feet"
+	if f.blockstun > 0 or f.hitstun > 0:
+		return "two thirds of a second later he should be able to act again"
+	# He can't guard now: the follow-up lands clean.
+	ev = run(sim, 30, {1: FightInput.LEAD}, {}, 0, FightInput.BLOCK)
+	if find(ev, "hit").is_empty():
+		return "the follow-up should get through"
+	# Left alone it is back within two seconds, but only partly, and climbs from there.
+	run(sim, Cfg.GUARD_BREAK_MAX_FRAMES, {}, {})
+	if f.guard_broken != 0 or f.guard < Cfg.GUARD_AFTER_BREAK or f.guard > Cfg.MAX_GUARD * 3 / 4:
+		return "it should be partly back by now (%d, broken %d)" % [f.guard, f.guard_broken]
+	var had: int = f.guard
+	run(sim, 60, {}, {})
+	if f.guard <= had and had < Cfg.MAX_GUARD:
+		return "and go on climbing"
+	return ""
+
+
+## P1 kicks low, P2 taps the low guard `before` frames before it lands. [the checked event, sim]
+static func _check(kick: int, before: int, prep: Callable = Callable()) -> Array:
+	var sim: FightSim = make_sim(1100)
+	if prep.is_valid():
+		prep.call(sim)
+	var id: int = MoveDB.REAR_LEG_KICK if kick == FightInput.KICK_REAR else MoveDB.LEAD_LEG_KICK
+	var from: int = int(MoveDB.get_move(id)["windup"]) - before
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, 40):
+		ev.append_array(sim.step(kick if k == 1 else 0, FightInput.BLOCK | FightInput.MOD_BODY if k >= from else 0))
+	return [find(ev, "checked"), sim]
+
+
+static func test_checks_hurt_by_kick_timing_and_leg() -> String:
+	var good: Array = _check(FightInput.KICK_REAR, 5)
+	var late: Array = _check(FightInput.KICK_REAR, -1)
+	var light: Array = _check(FightInput.KICK_LEAD, 5)
+	var bad_leg: Array = _check(FightInput.KICK_REAR, 5, func(sim: FightSim) -> void: sim.fighter(1).hp_legs = 300)
+	var tired: Array = _check(FightInput.KICK_REAR, 5, func(sim: FightSim) -> void: sim.fighter(0).stamina = 1500)
+	for c: Array in [good, late, light, bad_leg, tired]:
+		if (c[0] as Dictionary).is_empty():
+			return "setup: every one of these should be a check"
+	var d: int = good[0]["damage"]
+	for c: Array in [["a late one", late], ["a lead leg kick", light], ["one with a bad leg", bad_leg], ["a tired kick", tired]]:
+		if int(c[1][0]["damage"]) >= d:
+			return "%s should hurt the kicker less than a square check (%d vs %d)" % [c[0], int(c[1][0]["damage"]), d]
+	var sim2: FightSim = good[1]
+	if Cfg.MAX_HP_LEGS - sim2.fighter(0).hp_legs < d * 9 / 10:
+		return "the kicker's own leg should pay for it"
+	if Cfg.MAX_HP_LEGS - sim2.fighter(1).hp_legs > 15:
+		return "the man who checked it shouldn't (%d)" % (Cfg.MAX_HP_LEGS - sim2.fighter(1).hp_legs)
+	if int(good[0]["bad"]) <= int(late[0]["bad"]):
+		return "a square check should be a worse one than a late one"
+	return ""
+
+
+static func test_repeated_checks_add_up() -> String:
+	var sim: FightSim = make_sim(1100)
+	var windup: int = int(MoveDB.get_move(MoveDB.REAR_LEG_KICK)["windup"])
+	var took: Array[int] = []
+	var worst: int = 0
+	for n: int in 4:
+		sim.fighter(0).pos_x = 0; sim.fighter(0).pos_y = 550
+		sim.fighter(1).pos_x = 0; sim.fighter(1).pos_y = -550
+		var ev: Array[Dictionary] = []
+		for k: int in range(1, 100):
+			ev.append_array(sim.step(FightInput.KICK_REAR if k == 1 else 0,
+				FightInput.BLOCK | FightInput.MOD_BODY if k >= windup - 5 and k < windup + 6 else 0))
+		var c: Dictionary = find(ev, "checked")
+		if c.is_empty():
+			return "setup: check %d" % (n + 1)
+		took.append(int(c["damage"]))
+		worst = maxi(worst, int(c["bad"]))
+	if took[3] <= took[0]:
+		return "a shin that has been checked should hurt more each time: %s" % str(took)
+	if sim.fighter(0).hp_legs > Cfg.MAX_HP_LEGS * 7 / 10 or sim.fighter(0).hp_legs < Cfg.MAX_HP_LEGS * 3 / 10:
+		return "four checks should have cost him a good part of his legs, not all (%d left)" % sim.fighter(0).hp_legs
+	return ""
+
+
+static func test_a_jab_does_not_stagger_a_walking_man() -> String:
+	# It used to, one time in four: walking onto it was enough. A cross still does.
+	var jab: FightSim = make_sim(1150)
+	var ev: Array[Dictionary] = run(jab, 40, {8: FightInput.LEAD}, {}, 0, FightInput.MOVE_FWD)
+	if find(ev, "hit").is_empty():
+		return "setup: the jab should land"
+	if not find(ev, "stagger").is_empty():
+		return "a jab he walks onto should snap his head, not stagger him"
+	if int(find(ev, "hit").get("eff", -1)) <= 0:
+		return "the hit should say how hard it was for him"
+	var cross: FightSim = make_sim(1150)
+	ev = run(cross, 45, {1: FightInput.REAR}, {}, 0, FightInput.MOVE_FWD) # (earlier: it is slower, and too close smothers it)
+	if find(ev, "stagger").is_empty():
+		return "a cross he walks onto should"
+	return ""
+
+
+static func test_guard_and_checks_replay_the_same() -> String:
+	# A copy taken in the middle of a break / after a check goes on exactly like the original.
+	var a: FightSim = make_sim(850)
+	run(a, 20, {}, {}, 0, FightInput.BLOCK)
+	a.fighter(1).guard = 60
+	run(a, 30, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+	if a.fighter(1).guard_broken == 0:
+		return "setup: broken guard"
+	var b: FightSim = FightSim.new(1)
+	b.state.copy_from(a.state)
+	for k: int in 240:
+		var p1: int = FightInput.KICK_REAR if k % 60 == 5 else FightInput.REAR if k % 60 == 40 else 0
+		var p2: int = FightInput.BLOCK | FightInput.MOD_BODY if k % 60 >= 16 and k % 60 < 30 else FightInput.BLOCK if k % 60 >= 30 else 0
+		a.step(p1, p2)
+		b.step(p1, p2)
+		if a.state.checksum() != b.state.checksum():
+			return "the copy went its own way on frame %d" % k
+	return ""
+
+
+# --------------------------------------------------------------------------- off balance (sim/Balance.gd)
+
+## One strike on a man in the state `set_`, followed until he has his feet back (or 200 frames). `swap`: P2 throws it at P1.
+static func _unbalance(strike: int, set_: Dictionary, distance: int = 750, swap: bool = false, x: int = 0) -> Dictionary:
+	var sim: FightSim = make_sim(distance)
+	var hitter: int = 1 if swap else 0
+	for i: int in 2:
+		sim.fighter(i).pos_x = x
+	var d: FighterState = sim.fighter(1 - hitter)
+	for key: String in set_:
+		d.set(key, set_[key])
+	var ev: Array[Dictionary] = []
+	for k: int in 200:
+		var b: int = strike if k == 1 else 0
+		ev.append_array(sim.step(0 if swap else b, b if swap else 0))
+	return {"off": find(ev, "off_balance"), "back": find(ev, "balance_back"), "down": find(ev, "knockdown"), "hit": find(ev, "hit"),
+		"x": d.pos_x - x, "sum": d.off_bal, "ev": ev, "d": d}
+
+
+const WORN: Dictionary = {"stun": 600}
+const R_HOOK: int = FightInput.REAR | FightInput.MOD_HOOK
+
+
+static func test_off_balance_goes_the_way_of_the_shot() -> String:
+	# P2 looks toward +y: a left hook swings across and drives him to +x, a right one to -x.
+	var left: Dictionary = _unbalance(HOOK, WORN)
+	var right: Dictionary = _unbalance(R_HOOK, WORN)
+	var upper: Dictionary = _unbalance(FightInput.REAR | FightInput.MOD_CLOSE, WORN)
+	var shove: Dictionary = _unbalance(FightInput.PUSH_OFF_CHORD, {})
+	for r: Dictionary in [left, right, upper, shove]:
+		if (r["off"] as Dictionary).is_empty():
+			return "a hard shot on a rattled man, or a push-off, should put him off balance (%s)" % str(r["hit"])
+		if int(r["off"]["way_y"]) >= 0:
+			return "all of them drive him back, away from the other man"
+	if int(left["off"]["way_x"]) < 500 or int(right["off"]["way_x"]) > -500:
+		return "hooks should drive him across, each its own way (%d, %d)" % [int(left["off"]["way_x"]), int(right["off"]["way_x"])]
+	if int(left["x"]) < 20 or int(right["x"]) > -20:
+		return "...and he should go that way (%d, %d mm)" % [int(left["x"]), int(right["x"])]
+	if absi(int(upper["off"]["way_x"])) > 400 or int(shove["off"]["way_x"]) != 0:
+		return "an uppercut goes mostly back, a push-off straight back"
+	return ""
+
+
+static func test_off_balance_is_only_for_hard_shots() -> String:
+	for strike: int in [FightInput.LEAD, FightInput.REAR, HOOK, R_HOOK, FightInput.TEEP_CHORD]:
+		var r: Dictionary = _unbalance(strike, {}, 850)
+		if (r["hit"] as Dictionary).is_empty():
+			return "setup: it should land"
+		if not (r["off"] as Dictionary).is_empty():
+			return "one punch or a standing teep on a fresh, set man should not put him off balance (%s)" % str(r["off"])
+	return ""
+
+
+static func test_off_balance_recovers() -> String:
+	var r: Dictionary = _unbalance(R_HOOK, WORN)
+	if (r["back"] as Dictionary).is_empty() or not (r["down"] as Dictionary).is_empty():
+		return "left alone he should get his balance back, on his feet"
+	var d: FighterState = r["d"]
+	if d.off_bal != 0 or d.off_sev != 0 or Reaction.of(d) == Reaction.State.OFF_BALANCE:
+		return "and be done with it"
+	# Until then he can guard but not throw; after it he can.
+	var sim: FightSim = make_sim(2500)
+	var f: FighterState = sim.fighter(0)
+	if not Balance.enter(f, 1000, [0, 1000]):
+		return "setup: off balance"
+	sim.step(FightInput.BLOCK, 0)
+	if f.blocking == 0:
+		return "he should be able to guard while he is off balance"
+	sim.step(0, 0)
+	sim.step(FightInput.KICK_REAR, 0)
+	if f.move_id != MoveDB.NONE:
+		return "he should not be able to kick with no feet under him"
+	run(sim, f.off_bal + 2, {}, {})
+	if f.off_bal > 0:
+		return "setup: it should be over"
+	f.buffer_frames = 0
+	f.buffered_move = MoveDB.NONE
+	sim.step(0, 0)
+	sim.step(FightInput.KICK_REAR, 0)
+	sim.step(0, 0)
+	if f.move_id == MoveDB.NONE:
+		return "with his balance back he should kick again"
+	return ""
+
+
+static func test_a_clean_hit_drops_a_man_off_balance() -> String:
+	var set_: Dictionary = {"stun": 750}
+	var steady: Dictionary = _unbalance(R_HOOK, set_)
+	if not (steady["down"] as Dictionary).is_empty():
+		return "setup: with his feet under him he should stay up"
+	set_["off_bal"] = 80; set_["off_total"] = 80; set_["off_sev"] = 900 # (held in place, so the hook still reaches)
+	if (_unbalance(R_HOOK, set_)["down"] as Dictionary).is_empty():
+		return "the same hook while he is off balance should put him down"
+	return ""
+
+
+static func test_he_struggles_where_he_used_to_drop() -> String:
+	# Just over BALANCE_FALL: a man with something left fights to stay up, one with bad legs and no wind goes down.
+	var fresh: Dictionary = _unbalance(R_HOOK, {"stun": 1000, "hp_legs": 900})
+	var eff: int = int(fresh["hit"].get("eff", 0))
+	if eff < Cfg.BALANCE_FALL or eff > Cfg.BALANCE_FALL + Cfg.OFF_SAVE_BAND:
+		return "setup: that hook should be just over the line (%d)" % eff
+	if not (fresh["down"] as Dictionary).is_empty() or (fresh["off"] as Dictionary).is_empty() or not bool(fresh["off"]["struggle"]):
+		return "a man with his legs and his wind should fight to stay up"
+	var spent: Dictionary = _unbalance(R_HOOK, {"stun": 1000, "stamina": 500, "hp_legs": 700, "hp_head": 500})
+	if (spent["down"] as Dictionary).is_empty():
+		return "a spent one should go down"
+	# And past the band everybody goes, there and then.
+	var sim: FightSim = make_sim(850)
+	var ev: Array[Dictionary] = []
+	var dmg: int = (Cfg.BALANCE_FALL + Cfg.OFF_SAVE_BAND + 20) * Cfg.BALANCE_POWER_DAMAGE / 1000
+	if not sim._balance_check(0, 1, dmg, ev) or not find(ev, "off_balance").is_empty():
+		return "a severe shot should drop a fresh man at once"
+	return ""
+
+
+static func test_tired_and_hurt_struggle_longer() -> String:
+	var fresh: Dictionary = _unbalance(FightInput.PUSH_OFF_CHORD, {})
+	var tired: Dictionary = _unbalance(FightInput.PUSH_OFF_CHORD, {"stamina": 500})
+	var legs: Dictionary = _unbalance(FightInput.PUSH_OFF_CHORD, {"hp_legs": 400})
+	for r: Dictionary in [tired, legs]:
+		if int(r["off"].get("frames", 0)) <= int(fresh["off"].get("frames", 0)) or int(r["off"]["sev"]) <= int(fresh["off"]["sev"]):
+			return "the same shove should cost a tired or hurt man more (%s, fresh %s)" % [str(r["off"]), str(fresh["off"])]
+	var guard: FighterState = FighterState.new()
+	var walking: FighterState = FighterState.new()
+	guard.blocking = 1
+	Balance.enter(guard, 900, [0, 1000])
+	Balance.enter(walking, 900, [0, 1000], 20)
+	if guard.off_sev >= walking.off_sev:
+		return "behind his guard he should be steadier than going the way he is hit"
+	return ""
+
+
+static func test_off_the_fence_off_balance() -> String:
+	var met: bool = false
+	for back: int in [2500, 2700, 2900]: # (a momentum teep with the wall behind him, whatever shape the cage has)
+		var sim: FightSim = make_sim(1450)
+		for i: int in 2:
+			sim.fighter(i).pos_y -= back
+		run(sim, 14, {}, {}, FightInput.MOVE_FWD)
+		for e: Dictionary in run(sim, 60, {1: FightInput.TEEP_CHORD}, {}):
+			met = met or e["type"] == "cage"
+			if e["type"] == "off_balance" and e["from"] == "fence":
+				return "" if int(e["way_y"]) > 500 else "he should come off it inwards"
+	return "kicked into the fence, he should come off it off balance" if met else "setup: he should hit the fence"
+
+static func test_off_balance_is_the_same_for_both() -> String:
+	for strike: int in [HOOK, R_HOOK, FightInput.PUSH_OFF_CHORD, FightInput.KICK_REAR | FightInput.MOD_HOOK]:
+		var one: Dictionary = _unbalance(strike, WORN)
+		var two: Dictionary = _unbalance(strike, WORN, 750, true)
+		if (one["off"] as Dictionary).is_empty() != (two["off"] as Dictionary).is_empty() or int(one["x"]) != -int(two["x"]):
+			return "player 1 and 2 should lose their balance alike"
+		if not (one["off"] as Dictionary).is_empty() and (int(one["off"]["sev"]) != int(two["off"]["sev"]) or int(one["off"]["frames"]) != int(two["off"]["frames"])):
+			return "player 1 and 2 should lose their balance alike (%s, %s)" % [str(one["off"]), str(two["off"])]
+	return ""
+
+
+static func test_off_balance_is_copied_and_hashed() -> String:
+	var a: FightSim = make_sim(750)
+	a.fighter(1).stun = 400
+	run(a, 25, {1: R_HOOK}, {})
+	if a.fighter(1).off_bal == 0:
+		return "setup: off balance"
+	for key: String in ["off_bal", "off_total", "off_sev", "off_x", "off_y"]:
+		var c: FightState = a.state.duplicate_state()
+		c.fighters[1].set(key, int(c.fighters[1].get(key)) + 1)
+		if c.checksum() == a.state.checksum():
+			return "the checksum should see %s" % key
+	var b: FightSim = FightSim.new(1)
+	b.state.copy_from(a.state)
+	for k: int in 150:
+		var p1: int = R_HOOK if k == 20 else 0
+		a.step(p1, 0)
+		b.step(p1, 0)
+		if a.state.checksum() != b.state.checksum():
+			return "the copy went its own way on frame %d" % k
 	return ""

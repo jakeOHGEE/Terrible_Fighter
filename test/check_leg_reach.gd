@@ -51,7 +51,7 @@ func _init() -> void:
 				var hip: Vector3 = d[0]; var foot_ik: Vector3 = d[2]
 				# (Up on the ball of the foot the ankle is that much higher: where the leg is really sent.)
 				var lift: Vector3 = rig._foot_mod[side]
-				var want: Vector3 = rig._body.to_local(rig._foot_world(side)) + Vector3(0, lift.x, -lift.z)
+				var want: Vector3 = rig._body.to_local(rig._foot_world(side)) + Vector3(0, lift.x, -lift.z) + rig._on_ball(side)
 				var s: Array = st[side]
 				s[0] += 1
 				if (want - hip).length() > 0.889:
@@ -101,7 +101,7 @@ func _init() -> void:
 				var on: String = "rear" if int(MoveDB.get_move(id)["limb"]) == MoveDB.LIMB_LEAD_LEG else "lead"
 				if rig._kick.has(on) or not rig.ik_debug.has(on + "_leg"): continue
 				var up: Vector3 = rig._foot_mod[on]
-				gap = maxf(gap, (rig._body.to_local(rig._foot_world(on)) + Vector3(0, up.x, -up.z) - (rig.ik_debug[on + "_leg"][2] as Vector3)).length())
+				gap = maxf(gap, (rig._body.to_local(rig._foot_world(on)) + Vector3(0, up.x, -up.z) + rig._on_ball(on) - (rig.ik_debug[on + "_leg"][2] as Vector3)).length()) # (it turns on its ball: the ankle goes round the toes)
 		checks += 1
 		var good: bool = thrown and gap <= STAND_GAP
 		if not good: fails += 1

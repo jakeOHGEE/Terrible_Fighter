@@ -661,9 +661,9 @@ func _on_event(e: Dictionary) -> void:
 		_audio.on_event(e, e.has("move") and int(e["move"]) >= 0 and MoveDB.is_kick(int(e["move"])))
 	match String(e["type"]):
 		"checked":
-			_rigs[int(e["attacker"])].on_hit(MoveDB.ZONE_LEGS, int(e.get("damage", 0)) * 6, int(e["move"]), false, false)
-			_kick_camera(int(e["attacker"]), 0.4)
-			_message("CHECKED", Color(1, 0.85, 0.3), 45)
+			_rigs[int(e["attacker"])].on_checked(int(e["move"]), int(e["bad"]))
+			_kick_camera(int(e["attacker"]), 0.3 + 0.25 * float(e["bad"]))
+			_message(["CHECKED", "CHECKED  -  THAT HURT HIS SHIN", "CHECKED HARD  -  HIS LEG GIVES"][int(e["bad"])], Color(1, 0.85, 0.3), 45)
 		"caught":
 			_message("CAUGHT THE KICK", Color(1, 0.7, 0.2), 50)
 		"pushed":
@@ -700,7 +700,7 @@ func _on_event(e: Dictionary) -> void:
 			_flash[d] = HIT_FLASH_FRAMES
 			_last_hit[d] = e
 			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false,
-				bool(e.get("absorbed", false)), int(e.get("way", 0)))
+				bool(e.get("absorbed", false)), int(e.get("way", 0)), int(e.get("eff", -1)))
 			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
 				int(e.get("momentum", 0)))
 			# Light shots nudge the camera a little; power shots and counters punch it in.
@@ -749,9 +749,12 @@ func _on_event(e: Dictionary) -> void:
 				_damage_popup(int(e["defender"]), int(e["damage"]), 0, true, false)
 		"stagger":
 			var sd: int = e["fighter"]
-			_rigs[sd].on_stagger(int(e["eff"]), bool(e["save"]))
+			_rigs[sd].on_stagger(int(e["eff"]), bool(e["save"]), Vector3(float(e["way_x"]), 0.0, float(e["way_y"])) * 0.001)
 			if bool(e["save"]) and not bool(e["fall"]):
 				_message("STAGGERED", Color(1, 0.7, 0.3))
+		"off_balance":
+			if bool(e["struggle"]):
+				_message("FIGHTS TO STAY UP", Color(1, 0.6, 0.25), 60)
 		"cage":
 			var cd: int = e["fighter"]
 			_rigs[cd].on_cage()
@@ -764,6 +767,8 @@ func _on_event(e: Dictionary) -> void:
 			_message("%s%s" % ["TIMED " if bool(e["timed"]) else "", "LEAN BACK" if bool(e["pulled"]) else "SLIP"],
 				Color(0.6, 0.9, 1.0) if not bool(e["timed"]) else Color(0.5, 1.0, 0.85))
 		"guard_break":
+			_rigs[int(e["fighter"])].on_guard_break()
+			_kick_camera(int(e["fighter"]), 0.6)
 			_message("GUARD BROKEN - GET OUT OF RANGE", Color(1, 0.5, 0.2))
 		"knockdown":
 			var knee: bool = int(e.get("kind", 0)) == 1
@@ -1862,6 +1867,8 @@ func _state_text(f: FighterState) -> String:
 		return "SLIPPED"
 	if f.hitstun > 0:
 		return "HURT"
+	if f.off_pm() >= 200:
+		return "OFF BALANCE"
 	if f.kd_protect > 0:
 		return "REGAINING FOOTING"
 	if f.guard_broken > 0:

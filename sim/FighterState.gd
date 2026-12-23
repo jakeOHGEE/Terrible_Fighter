@@ -100,6 +100,12 @@ var caught_leg: int = 0        # frames left with the kicking leg held by the op
 var caught_age: int = 0        # frames since this kick was caught (0 = it wasn't): his hands drop, then he can guard again
 var landed_last: int = 0       # 1 if his current / last strike landed clean (punch -> kick flow)
 var stumble: int = 0           # frames left of a stumble on damaged legs
+# Off balance (sim/Balance.gd): he is fighting to stay up, not down.
+var off_bal: int = 0            # frames until he has it back
+var off_total: int = 0          # ...of this many
+var off_sev: int = 0            # how badly, 0..1000 (off_pm() is what counts right now)
+var off_x: int = 0              # which way it takes him (per mille, in the cage)
+var off_y: int = 0
 var feint_lock: int = 0        # frames after a feint before he can strike again
 var since_feint: int = 999     # frames since the last feint
 var ko_stumble: int = 0        # knocked out but still on his feet: frames until he falls (phase 3)
@@ -162,6 +168,7 @@ func copy_from(o: Object) -> void:
 	kneel_sweep = o.kneel_sweep; sweep_build = o.sweep_build; sweep_immune = o.sweep_immune; leg_heat = o.leg_heat
 	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
 	landed_last = o.landed_last
+	off_bal = o.off_bal; off_total = o.off_total; off_sev = o.off_sev; off_x = o.off_x; off_y = o.off_y
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	move_moving_pm = o.move_moving_pm; move_surge = o.move_surge
 	hitstun = o.hitstun; blockstun = o.blockstun
@@ -191,6 +198,7 @@ func to_ints() -> PackedInt64Array:
 		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
 		arms_low, move_way, walk_t, walk_x, walk_y,
+		off_bal, off_total, off_sev, off_x, off_y,
 	])
 	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed]:
 		for v: int in cuts:
@@ -236,6 +244,20 @@ func clear_hurt() -> void:
 	hurt_sev = 0
 	guard_lag = 0
 	combo_taken = 0
+	clear_balance()
+
+
+## How far off balance he is right now, 0..1000: it eases off as he gets under himself.
+func off_pm() -> int:
+	return off_sev * off_bal / maxi(1, off_total)
+
+
+func clear_balance() -> void:
+	off_bal = 0
+	off_total = 0
+	off_sev = 0
+	off_x = 0
+	off_y = 0
 
 
 ## His head is off the line right now (which strikes that beats: HeadMove.outcome).

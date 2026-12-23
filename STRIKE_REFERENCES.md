@@ -29,11 +29,18 @@ it is a picture he sent in chat, so its content is written out below.
   knee up in front, hips turn over, trunk leans well away in line with a nearly straight leg, standing leg tall on the ball of the foot.
 - **Lead head kick (owner's sheet, second row):** knee up in front first, already leaning back, then the leg opens. Both hands stay high.
 - **Front kick / teep (owner's sheet, third row):** knee first, then the leg straightens flat behind the sole. Slight lean back, both hands up.
+  It is a push, not a snap: the knee comes high in front, the sole touches with the knee still a little bent, the leg opens against him, and the
+  hips travel through before the knee folds back ([Evolve teep guide][teep], photos). Those photos lean back more than the owner's sheet and
+  swing the arm behind: the sheet wins, so the game stays close to it.
 - **Rear body kick:** the same turn, but the trunk stays much more upright: "do not lean back" ([Samart][samart]). Lead hand measures, rear arm swings down.
 - **Lead body kick:** the back foot steps up under the hips and gives the drive; both gloves home.
 - **Low kicks:** step out to the side, long leg, shin across the side of the thigh ([Tiger Muay Thai][tiger]). Hips sit lower and there is hardly any lean.
   Up close the shin lands higher up its length; just out of range the leg folds a little and passes in front.
-- **Standing foot on every round kick:** turns out on the ball of the foot as the hips come over ([Evolve][evolve], [Breaking Muscle][bm]; study: [PLoS ONE][plos], abstract only).
+- **Standing foot on every round kick:** turns out on the ball of the foot as the hips come over ([Evolve][evolve], [Breaking Muscle][bm]; study: [PLoS ONE][plos]).
+  The turn is made BEFORE the leg opens (`stand_envelope`), about 75 degrees for a low kick, 85 for the body and 95 for the head; the heel goes round
+  while the toes stay put (`FighterRig._on_ball`). In the drawings on Wikimedia Commons (Circulaire9, Circulaire10, Semi1) that foot is fully sideways.
+- **Standing knee:** bends to load as the kicking leg leaves the floor, then nearly straightens under the hips at impact (the study: the body's centre
+  rises and moves toward the target), and gives a little again as the foot comes home. In `off`: the dip at 0.35, up at 1.0, the settle at 2.6.
 - **Knees:** from the owner's earlier reference clip, see AGENT_NOTES "Knee strikes".
 
 [lincoln]: https://sas.blogs.lincoln.ac.uk/?p=1295
@@ -45,6 +52,7 @@ it is a picture he sent in chat, so its content is written out below.
 [evolve]: https://evolve-mma.com/blog/muay-thai-101-the-roundhouse-kick/
 [bm]: https://breakingmuscle.com/swinging-the-bat-how-to-do-the-muay-thai-roundhouse-kick/
 [plos]: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5571909/
+[teep]: https://evolve-mma.com/blog/the-complete-guide-to-the-muay-thai-push-kick/
 [nate]: https://www.youtube.com/watch?v=PluXoB4QI_E
 [samart]: https://www.youtube.com/watch?v=Y6KQl6WQKQw
 [tiger]: https://www.youtube.com/watch?v=D-6nyJRor28

@@ -27,6 +27,8 @@ func _init() -> void:
 	await _knockdown("near the fence", Vector2i(900, 420), Vector2i(1500, -420))
 	await _round(Vector2i(0, 700), Vector2i(0, -700), "from the middle")
 	await _round(Vector2i(300, -900), Vector2i(-200, 900), "from the wrong sides")
+	# The lightest and the heaviest build, right in front of each other on the wrong sides: they have to go round each other.
+	await _round(Vector2i(0, -425), Vector2i(0, 425), "face to face on the wrong sides, light and heavy", [0, 2])
 	print("%d / %d corner walk checks passed" % [passed, total])
 	quit(0 if passed == total else 1)
 
@@ -72,14 +74,20 @@ func sim_down() -> bool:
 	return scene.sim.fighter(1).kd_timer > 0
 
 
-func _round(a: Vector2i, b: Vector2i, how: String) -> void:
+func _round(a: Vector2i, b: Vector2i, how: String, builds: Array = [1, 1]) -> void:
+	for i: int in 2:
+		scene._rigs[i].set_weight_class(builds[i])
 	await _fresh(a, b)
+	var far: float = maxf(absf(a.y - Cfg.REST_MM), absf(b.y + Cfg.REST_MM)) * 0.001
 	scene.sim.state.round_frames_left = 2
 	await _wait(4)
 	var w: Array = [_new(), _new()]
+	var took: int = 0
 	while scene.sim.state.break_walk > 0:
 		await process_frame
+		took += 1
 		_watch(w)
+	_check(float(took) / 60.0 < 1.1 + far / 1.8, "end of a round %s: both in their corners %.1f s after the bell (%.1f m)" % [how, took / 60.0, far])
 	_verdict(w[0], "end of a round %s, red" % how)
 	_verdict(w[1], "end of a round %s, blue" % how)
 	await _wait(70)
@@ -208,15 +216,15 @@ func _verdict(a: Dictionary, what: String) -> void:
 	var secs: float = float(a["n"]) / 60.0
 	var rate: float = float(a["steps"]) / secs
 	var face: float = float(a["face"]) / float(a["n"])
-	_check(face < 15.0 and float(a["top"]) < 1.7, "%s: faces the way he walks (%.0f deg off), %.1f m at up to %.1f m/s" % [what, face, a["dist"], a["top"]])
+	_check(face < 15.0 and float(a["top"]) < 2.0 and (float(a["dist"]) < 1.5 or float(a["top"]) > 1.6), "%s: faces the way he walks (%.0f deg off), %.1f m at up to %.1f m/s" % [what, face, a["dist"], a["top"]])
 	_check(float(a["slide"]) < 0.004 and int(a["air2"]) == 0 and int(a["same"]) <= 1 and float(a["far"]) < 0.58,
 		"%s: feet take turns and don't slide (worst %.1f mm, both up %d frames, same foot twice %d, furthest %.2f m)"
 		% [what, float(a["slide"]) * 1000.0, a["air2"], a["same"], a["far"]])
 	_check(rate > 1.3 and rate < 3.4 and float(a["hip_hi"]) - float(a["hip_lo"]) < 0.09 and float(a["hip_hi"]) > 0.92,
 		"%s: %.1f steps a second, standing up (hips %.2f to %.2f m)" % [what, rate, a["hip_lo"], a["hip_hi"]])
-	if int(a["pace_n"]) > 60:
+	if int(a["pace_n"]) > 40:
 		_check(float(a["bob"]) < 0.6 and float(a["hi"]) - float(a["lo"]) < 0.06 and float(a["swing"]) > 45.0 and float(a["swing"]) < 72.0 and float(a["load"]) < 32.0,
-			"%s: walks like a man out for a stroll (hips up and down %.1f cm, %.2f m/s at most, the swinging knee bends %.0f deg, the one he lands on %.0f)"
+			"%s: a brisk walk, no bobbing or marching (hips up and down %.1f cm, %.2f m/s at most, the swinging knee bends %.0f deg, the one he lands on %.0f)"
 			% [what, (float(a["hi"]) - float(a["lo"])) * 100.0, a["bob"], a["swing"], a["load"]])
 	if int(a["arm_n"]) > 10:
 		_check(float(a["arms"]) / float(a["arm_n"]) > 0.8, "%s: arms swing against the legs (%.0f%% of the time)" % [what, 100.0 * float(a["arms"]) / float(a["arm_n"])])

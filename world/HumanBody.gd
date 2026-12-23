@@ -42,6 +42,9 @@ const JOINT_OUT: float = 0.004    # m, how far the point of a bent elbow / knee 
 const CROOK: Dictionary = {"fore": 0.052, "shin": 0.073} # m, from the joint to the skin inside the elbow / behind the knee
 const CROOK_SOFT: Dictionary = {"fore": 0.003, "shin": 0.026} # m, flesh that fills in there from the first bend (twice this when folded)
 const CROOK_MAX: Dictionary = {"fore": 0.040, "shin": 0.060}    # m, furthest that skin moves out when the joint folds
+const CREASE: float = 0.09        # m, hip joint to the cloth in front of it: how far the fold of the hip fills out goes by this...
+const CREASE_SOFT: float = 0.006  # ...and this, per unit of bend (1.4 = thigh level)
+const CREASE_MAX: float = 0.06
 const JOINT_FULLER: float = 0.08  # ...and how much thicker it gets when folded
 
 var skeleton: Skeleton3D
@@ -51,6 +54,7 @@ var _bones: Dictionary = {}  # part -> bone index
 var _joints: Dictionary = {} # child part -> helper bone index at the joint with its parent
 var _turns: Dictionary = {}  # upper arm -> its shoulder helper bones, chest to arm
 var _crooks: Dictionary = {} # forearm / shin -> helper bone for the inside of the elbow / back of the knee
+var _creases: Dictionary = {} # thigh -> helper bone for the fold between it and the belly
 var _near: Dictionary = {}   # child part -> how far down its own Y axis that joint is (its own units)
 var _shoulder_home: Dictionary = {} # upper arm -> its joint at rest, in chest space
 var _rest_turn: Dictionary = {}  # part -> how it is turned at rest
@@ -102,6 +106,10 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 			_crooks[part] = skeleton.add_bone(part + "_crook")
 			skeleton.set_bone_rest(_crooks[part], jxf)
 			skin.add_bind(_crooks[part], jxf.affine_inverse())
+		elif part.ends_with("_thigh"):
+			_creases[part] = skeleton.add_bone(part + "_crease")
+			skeleton.set_bone_rest(_creases[part], jxf)
+			skin.add_bind(_creases[part], jxf.affine_inverse())
 
 	var look: int = int(root.get("index")) if root.get("index") != null else 0
 	var plain: StandardMaterial3D = StandardMaterial3D.new() # trim, hair, eyes: coloured in the mesh
@@ -113,6 +121,8 @@ func build(root: Node3D, parts: Dictionary, mats: Array) -> void:
 		helpers[part.trim_suffix("_upper") + "_turn"] = _turns[part]
 	for part: String in _crooks:
 		helpers[part + "_crook"] = _crooks[part]
+	for part: String in _creases:
+		helpers[part + "_crease"] = _creases[part]
 	mesh_instance = MeshInstance3D.new()
 	mesh_instance.name = "HumanMesh"
 	mesh_instance.mesh = FighterMesh.body(look, rest, _bones, helpers)
@@ -148,6 +158,8 @@ func sync(override: Dictionary = {}) -> void:
 		_place(_joints[part], _joint(now[part], now[PARENT[part]], part))
 	for part: String in _crooks:
 		_place(_crooks[part], _joint(now[part], now[PARENT[part]], part, true))
+	for part: String in _creases:
+		_place(_creases[part], _crease(now[part], now["pelvis"], part))
 	for part: String in _turns:
 		_shoulder(part, now[part], now["chest"])
 
@@ -202,6 +214,23 @@ func _joint(child: Transform3D, parent: Transform3D, part: String, crook: bool =
 			var open: float = sqrt(maxf(0.0, 1.0 - out.length_squared() * 0.25))
 			at -= out.normalized() * minf(float(CROOK_MAX[limb]), float(CROOK[limb]) * (1.0 / maxf(open, 0.1) - 1.0) + float(CROOK_SOFT[limb]) * out.length()) * size.x
 	return Transform3D(Basis(qp.slerp(qc, 0.5)) * Basis.from_scale(size), at)
+
+
+## The fold of the hip. Turned halfway like the joint there, and moved out between belly and thigh as the leg comes up:
+## halfway alone cuts the corner, and you saw through the notch between the waistband and the top of the thigh.
+func _crease(thigh: Transform3D, pelvis: Transform3D, part: String) -> Transform3D:
+	var xf: Transform3D = _joint(thigh, pelvis, part)
+	var out: Vector3 = pelvis.basis.y.normalized() + thigh.basis.y.normalized() # (a thigh's Y runs down it) 0 hanging .. 1.4 level
+	var ahead: Vector3 = -pelvis.basis.z.normalized()
+	var side: Vector3 = pelvis.basis.x.normalized() * (-1.0 if part.begins_with("lead") else 1.0)
+	var flat: Vector3 = out - pelvis.basis.y.normalized() * out.dot(pelvis.basis.y.normalized())
+	if flat.length() > 0.001: # not when the leg goes back or across: there is no fold on this side then
+		out *= smoothstep(-0.2, 0.5, maxf(flat.normalized().dot(ahead), flat.normalized().dot(side)))
+	out *= 1.0 - 0.6 * smoothstep(1.55, 1.95, out.length()) # knee to his chest (on the canvas): they touch, nothing to fill
+	var open: float = sqrt(maxf(0.0, 1.0 - out.length_squared() * 0.25)) # out to the corner where belly and thigh meet, no further
+	xf.origin += out.normalized() * minf(CREASE_MAX, CREASE * (1.0 / maxf(open, 0.1) - 1.0) + CREASE_SOFT * out.length()) \
+		* thigh.basis.get_scale().x / (_rest_scale[part] as Vector3).x
+	return xf
 
 
 func set_visible(v: bool) -> void:

@@ -226,6 +226,6 @@ static func pose(kind: int, near: String, apart: float = 1.0) -> Dictionary:
 		"give_off": (p.get("give_off", Vector3.ZERO) as Vector3) * across}
 
 
-## How hard a strike lands on a guard, for the look (1 = a hook), from what the sim says it costs the guard.
+## How hard a strike lands on a guard, for the look (1 = a hook), from what the sim says it shoves the arm.
 static func weight_of(move_id: int) -> float:
-	return clampf(float(MoveDB.get_move(move_id)["guard_damage"]) / 140.0, 0.4, 1.8)
+	return clampf(float(MoveDB.get_move(move_id)["block_knock"]) / 140.0, 0.4, 1.8)
