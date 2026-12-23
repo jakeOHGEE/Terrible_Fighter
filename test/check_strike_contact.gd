@@ -209,10 +209,13 @@ func _init() -> void:
 	if not _part(4):
 		_done()
 		return
+	await _elbows_home()
+	await _straight_limbs()
 	print("Distance:")
 	var close: Dictionary = await _shape(FI.LEAD, 720)
 	var long: Dictionary = await _shape(FI.LEAD, 945)
-	_check(float(close["elbow"]) < 130.0 and float(long["elbow"]) > 150.0,
+	# (Straight up close as well, the owner's wish: the chest waits for the arm, FighterRig._chest_waits.)
+	_check(float(close["elbow"]) > 150.0 and float(long["elbow"]) > 150.0,
 		"jab elbow at impact: %.0f deg close in, %.0f deg at the end of its range" % [close["elbow"], long["elbow"]])
 	_check(float(long["hips_fwd"]) - float(close["hips_fwd"]) > 0.05,
 		"jab hips further forward at range (%.2f m vs %.2f m)" % [long["hips_fwd"], close["hips_fwd"]])
@@ -232,6 +235,71 @@ func _done() -> void:
 	print("%d / %d strike contact checks passed" % [checks - fails, checks])
 	quit(1 if fails > 0 else 0)
 
+
+## Jab, cross and every teep finish with a straight arm or leg, on every build (a big man has the same range and
+## longer limbs), and the punches in the air as well.
+func _straight_limbs() -> void:
+	for build: int in 3:
+		for t: Array in [["jab", FI.LEAD, "lead_arm", [760, 850, 1200]], ["cross", FI.REAR, "rear_arm", [820, 960, 1310]],
+				["left teep", FI.TEEP_CHORD, "lead_leg", [960, 1050]], ["right teep", FI.REAR_TEEP_CHORD, "rear_leg", [830, 950, 1050]],
+				["left high teep", FI.HIGH_TEEP_CHORD, "lead_leg", [1010]], ["right high teep", FI.REAR_HIGH_TEEP_CHORD, "rear_leg", [1040]]]:
+			var id: int = FI.strike_from(int(t[1]), int(t[1]))
+			var least: float = 180.0
+			for d: int in t[3]:
+				for i: int in 2:
+					scene._set_weight(i, build)
+				scene._restart()
+				scene.ai_mode = 0
+				scene.p1_cpu = false
+				scene.p1_override = 0
+				scene.p2_override = 0
+				for i: int in 2:
+					scene.sim.fighter(i).pos_x = 0
+					scene.sim.fighter(i).pos_y = d / 2 if i == 0 else -d / 2
+				scene._snap_fighters()
+				for i: int in 20:
+					await process_frame
+				var open: float = 0.0
+				for k: int in 40:
+					scene.p1_override = int(t[1]) if k == 2 else 0
+					await physics_frame
+					await process_frame
+					var f: Object = scene.sim.fighter(0)
+					var l: Array = scene._rigs[0].ik_debug[t[2]]
+					if f.move_id == id and f.move_frame > int(MoveDB.get_move(id)["windup"]) and f.move_frame <= int(MoveDB.get_move(id)["windup"]) + int(MoveDB.get_move(id)["active"]):
+						open = maxf(open, 180.0 - rad_to_deg(((l[1] as Vector3) - l[0]).angle_to((l[2] as Vector3) - l[1])))
+				least = minf(least, open)
+			_check(least > 148.0, "%-6s %-15s finishes straight (%.0f deg at worst)" % [["light", "middle", "heavy"][build], t[0], least])
+	for i: int in 2:
+		scene._set_weight(i, 1)
+
+## After a kick, a knee or a hook the elbow comes back to the guard low, not up over the shoulder.
+func _elbows_home() -> void:
+	for t: Array in [["leg kick", FI.KICK_REAR, "rear"], ["body kick", FI.KICK_REAR | FI.MOD_BODY, "rear"], ["right knee", FI.REAR_KNEE_CHORD, "rear"],
+			["left knee", FI.LEAD_KNEE_CHORD, "lead"], ["right hook", FI.REAR | FI.MOD_HOOK, "rear"], ["left hook", FI.LEAD | FI.MOD_HOOK, "lead"]]:
+		var m: Dictionary = MoveDB.get_move(FI.strike_from(int(t[1]), int(t[1])))
+		var d: int = int(m["range_mm"]) + int(m["lunge_mm"]) - 110
+		scene._restart()
+		scene.ai_mode = 0
+		scene.p1_cpu = false
+		scene.p1_override = 0
+		scene.p2_override = 0
+		for i: int in 2:
+			scene.sim.fighter(i).pos_x = 0
+			scene.sim.fighter(i).pos_y = d / 2 if i == 0 else -d / 2
+		scene._snap_fighters()
+		for i: int in 30:
+			await process_frame
+		var up: float = -1.0
+		var back: int = int(m["windup"]) + int(m["active"]) + 8
+		for k: int in back + int(m["recovery"]) + 24:
+			scene.p1_override = int(t[1]) if k == 4 else 0
+			await physics_frame
+			await process_frame
+			var arm: Array = scene._rigs[0].ik_debug[String(t[2]) + "_arm"]
+			if k > back:
+				up = maxf(up, (arm[1] as Vector3).y - (arm[0] as Vector3).y)
+		_check(up < 0.08, "%-11s elbow comes home low (%.0f cm over the shoulder at most)" % [t[0], up * 100.0])
 
 ## Shape of a strike on its first active frame: elbow angle (deg, punching arm), how far the hips
 ## moved toward the target, how far the front foot stepped, rear/lead heel lift and foot turn.

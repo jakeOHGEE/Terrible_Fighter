@@ -141,13 +141,18 @@ static func focus_from(pressed: int) -> int:
 	return -1
 
 
+## He tells the corner which cut to see to.
+static func ask_for(f: Object, pressed: int) -> void:
+	var want: int = focus_from(pressed)
+	if want >= 0 and treatable(f, want):
+		f.cut_focus = want
+
+
 ## One frame of corner work between rounds. One pair of hands: only one cut at a time, and he stays
 ## on it until it's done (or he's sent to another), so a badly cut fighter goes back out with some
 ## of them still open. Never touches health or bruising.
 static func treat(f: Object, idx: int, pressed: int) -> Dictionary:
-	var want: int = focus_from(pressed)
-	if want >= 0 and treatable(f, want):
-		f.cut_focus = want
+	ask_for(f, pressed)
 	var s: int = target(f)
 	f.cut_focus = s
 	if s < 0:

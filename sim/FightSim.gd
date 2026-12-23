@@ -19,6 +19,8 @@ const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
 const HeadMove := preload("res://sim/HeadMove.gd")
+const GuardCover := preload("res://sim/GuardCover.gd")
+const FaceBlood := preload("res://sim/FaceBlood.gd")
 
 var state: FightState = FightState.new()
 
@@ -314,6 +316,7 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.move_hit_done = 0
 	f.move_connected = 0
 	f.move_missed = 0
+	f.move_way = GuardCover.STOPPED
 	f.caught_age = 0
 	# Thrown from wherever the head is (sim/HeadMove.gd): a slip loads one hand, a kick has to gather
 	# his feet first, and the answer to a punch he timed his slip on comes sooner.
@@ -579,17 +582,17 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 		var f: FighterState = fighter(i)
 		var o: FighterState = fighter(1 - i)
 		if o.kd_timer > 0 and f.kd_timer == 0 and f.is_ko == 0:
-			var t: Array[int] = _neutral_spot(o)
-			var tx: int = t[0] - sx[i]
-			var ty: int = t[1] - sy[i]
-			var td: int = CombatMath.isqrt(tx * tx + ty * ty)
-			var stepd: int = mini(td, Cfg.NEUTRAL_WALK_MM)
-			nx[i] = sx[i] + (tx * stepd / td if td > 0 else 0)
-			ny[i] = sy[i] + (ty * stepd / td if td > 0 else 0)
+			f.pos_x = sx[i]
+			f.pos_y = sy[i]
+			_walk_to(i, _neutral_spot(o), Cfg.CORNER_WALK_MM)
+			nx[i] = f.pos_x
+			ny[i] = f.pos_y
 			f.vel_fwd = 0
 			f.vel_side = 0
 			f.push_x = 0
 			f.push_y = 0
+		else:
+			f.walk_t = 0
 
 	for i: int in 2:
 		fighter(i).pos_x = nx[i]
@@ -606,6 +609,49 @@ func _neutral_spot(downed: FighterState) -> Array[int]:
 	if d < 100:
 		return [0, -r if downed.pos_y >= 0 else r]
 	return [dx * r / d, dy * r / d]
+
+
+## One frame of a man walking to `spot` with nothing left to fight about: he turns round, gets going, walks at up to
+## `mm` a frame and slows down as he gets there; two of them on the same line go round each other. True once he is there.
+func _walk_to(i: int, spot: Array[int], mm: int) -> bool:
+	var f: FighterState = fighter(i)
+	var o: FighterState = fighter(1 - i)
+	var dx: int = spot[0] - f.pos_x
+	var dy: int = spot[1] - f.pos_y
+	var d: int = CombatMath.isqrt(dx * dx + dy * dy)
+	if d <= Cfg.CORNER_ARRIVE_MM:
+		f.pos_x = spot[0]
+		f.pos_y = spot[1]
+		f.walk_t = 0
+		return true
+	if f.walk_t == 0 and dx * (o.pos_x - f.pos_x) + dy * (o.pos_y - f.pos_y) > 0:
+		f.walk_t = Cfg.CORNER_WALK_TURN_FRAMES - 8 # it is in front of him: no turning round first
+	f.walk_x = spot[0]
+	f.walk_y = spot[1]
+	f.walk_t = mini(999, f.walk_t + 1)
+	var pace: int = clampi(f.walk_t - Cfg.CORNER_WALK_TURN_FRAMES, 0, mm)
+	if d < Cfg.CORNER_WALK_BRAKE_MM:
+		pace = mini(pace, Cfg.CORNER_WALK_SLOW_MM + (mm - Cfg.CORNER_WALK_SLOW_MM) * d / Cfg.CORNER_WALK_BRAKE_MM)
+	pace = mini(pace, d)
+	var gx: int = dx * 1000 / d
+	var gy: int = dy * 1000 / d
+	var ox: int = o.pos_x - f.pos_x
+	var oy: int = o.pos_y - f.pos_y
+	var od: int = CombatMath.isqrt(ox * ox + oy * oy)
+	if od < Cfg.CORNER_PASS_MM and od < d and ox * gx + oy * gy > 0:
+		# (To the side the other one isn't on; dead ahead, to his own right. Seen from either of them it is the same way round.)
+		var aside: int = 1400 * (Cfg.CORNER_PASS_MM - od) / Cfg.CORNER_PASS_MM
+		var side: int = 1 if gx * oy - gy * ox <= 0 else -1
+		var rx: int = -gy * side
+		var ry: int = gx * side
+		gx += rx * aside / 1000
+		gy += ry * aside / 1000
+		var g: int = maxi(1, CombatMath.isqrt(gx * gx + gy * gy))
+		gx = gx * 1000 / g
+		gy = gy * 1000 / g
+	f.pos_x += gx * pace / 1000
+	f.pos_y += gy * pace / 1000
+	return false
 
 
 ## Moves velocity v toward target: `accel` when speeding up in the same direction,
@@ -722,19 +768,21 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 	if MoveDB.is_leg_kick(a.move_id) and d.blocking == 2 and d.guard_broken == 0 \
 			and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES and d.check_cd == 0 and d.caught_leg == 0:
 		return {"kind": "checked", "move": a.move_id, "zone": zone}
-	# Kick catch: a guard raised just before a body kick / teep lands may trap the leg.
-	if MoveDB.is_catchable(a.move_id) and d.blocking != 0 and d.guard_broken == 0 \
-			and d.guard_age <= Cfg.CATCH_WINDOW_FRAMES and d.caught_leg == 0 and d.move_id == MoveDB.NONE \
-			and state.roll_permille() < Cfg.CATCH_CHANCE_PERMILLE:
+	# Kick catch: a guard raised just before a body kick / teep lands traps the leg as the arm comes down round it.
+	# It is all in the timing: earlier and it is a block, later and the hand isn't there yet.
+	if MoveDB.is_catchable(a.move_id) and d.blocking != 0 and d.guard_broken == 0 and d.guard_age >= Cfg.CATCH_FROM_FRAMES \
+			and d.guard_age <= Cfg.CATCH_WINDOW_FRAMES and d.caught_leg == 0 and d.move_id == MoveDB.NONE:
 		return {"kind": "caught", "move": a.move_id, "zone": zone}
 
 	# High guard covers the head, low guard the body and legs. The wrong guard is a clean hit.
 	var guard_up: bool = d.blocking != 0 and d.guard_broken == 0
-	var blocked: bool = guard_up and ((zone == MoveDB.ZONE_HEAD) == (d.blocking == 1))
+	# (And a round kick to the ribs has to find his forearm there: sim/GuardCover.gd.)
+	var way: int = GuardCover.way(d, a.move_id, zone) if guard_up else GuardCover.STOPPED
+	var blocked: bool = guard_up and way == GuardCover.STOPPED
 	var around_guard: bool = guard_up and not blocked
 	var caught: bool = d.move_id != MoveDB.NONE and MoveDB.is_committed(d.move_id, d.move_frame)
 	var one_leg: bool = (caught and MoveDB.is_kick(d.move_id)) or d.caught_leg > 0 \
-		or (d.blocking == 2 and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES) # shin up for a check
+		or (d.blocking == 2 and d.guard_age <= Cfg.CHECK_WINDOW_FRAMES and not MoveDB.is_body_round(a.move_id)) # shin up for a check
 	var stopped: bool = MoveDB.is_teep(a.move_id) and d.vel_fwd >= Cfg.PRESSURE_VEL
 	var counter_kind: String = ""
 	var mult: int = 1000
@@ -790,6 +838,8 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 			dmg = dmg * (1000 - a.leg_damage_pm() * Cfg.LEG_COMBO_POWER_LOSS_PERMILLE / 1000) / 1000
 		# Per reaction state (sim/Reaction.gd), incl. the grace period after getting up.
 		dmg = dmg * Reaction.damage_taken_pm(d) / 1000
+		if way == GuardCover.PARTIAL:
+			dmg = dmg * Cfg.PARTIAL_DAMAGE_PERMILLE / 1000
 	if a.guard_broken > 0:
 		dmg = dmg * Cfg.GUARD_BROKEN_POWER_PERMILLE / 1000 # arms are gone
 	else:
@@ -811,7 +861,7 @@ func _check_hit(a_idx: int, d_idx: int) -> Dictionary:
 		"range_pm": range_pm, "real_counter": real_counter, "hold": Reaction.strike_hold(d),
 		"move": a.move_id, "punish": punish, "evade": _into_which(a, d) if punish else 0, "out_of_position": out_of_position and not blocked,
 		"momentum": momentum_pm if not blocked else 0, "planted": planted and not blocked,
-		"one_leg": one_leg and not blocked, "stopped": stopped, "counter_kind": counter_kind}
+		"one_leg": one_leg and not blocked, "stopped": stopped, "counter_kind": counter_kind, "way": way if not punish else GuardCover.STOPPED}
 
 
 func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]) -> void:
@@ -926,6 +976,7 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		d.guard -= int(m["guard_damage"]) * (1000 + tired_pm * Cfg.FATIGUE_GUARD_DAMAGE_PERMILLE / 1000) / 1000
 		d.guard_delay = Cfg.GUARD_REGEN_DELAY_FRAMES
 		d.blockstun = int(m["block_stun"])
+		GuardCover.knock(d, move_id)
 		var kicker_dmg: int = 0
 		if MoveDB.is_leg_kick(move_id):
 			# Shin into a raised knee / low guard: the kicker's leg pays for it.
@@ -944,6 +995,11 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 			events.append({"type": "guard_break", "fighter": d_idx})
 		return
 
+	a.move_way = int(r["way"])
+	if a.move_way == GuardCover.PARTIAL:
+		# His arm took its share of it (it can't break the guard: the rest went into his ribs).
+		d.guard = maxi(1, d.guard - int(m["guard_damage"]) * Cfg.PARTIAL_GUARD_PERMILLE / 1000)
+		d.guard_delay = Cfg.GUARD_REGEN_DELAY_FRAMES
 	# Clean hit: part of it is permanent (lowers the recovery cap), and it resets the heal delay.
 	_damage_zone(d, zone, dmg)
 	_lower_cap(d, zone, dmg * Cfg.PERMANENT_DAMAGE_PERMILLE / 1000)
@@ -986,12 +1042,13 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		"chain_hits": a.chain_hits, "planted": bool(r.get("planted", false)), "surge": a.move_surge != 0,
 		"counter_kind": String(r.get("counter_kind", "")), "grade": grade, "absorbed": absorbed,
 		"punish": bool(r.get("punish", false)), "evade": int(r.get("evade", 0)),
-		"momentum": int(r.get("momentum", 0)), "range_pm": int(r.get("range_pm", 1000))})
+		"momentum": int(r.get("momentum", 0)), "range_pm": int(r.get("range_pm", 1000)), "way": a.move_way})
 	if zone == MoveDB.ZONE_HEAD:
 		# Clean shots to the face bruise the spot they land on and now and then split it open.
 		var cut: Dictionary = Cuts.on_head_hit(state, d_idx, move_id, dmg)
 		if not cut.is_empty():
 			events.append(cut)
+		events.append_array(FaceBlood.on_head_hit(d, d_idx, move_id, dmg))
 
 	# Balance: flinch, stagger, or knocked off his feet (even with health left).
 	var balance_drop: bool = _balance_check(a_idx, d_idx, dmg, events, bool(r.get("one_leg", false)), absorbed)
@@ -1512,6 +1569,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 
 	if f.guard_age < 999:
 		f.guard_age += 1
+	GuardCover.step(f)
 	if f.move_id == MoveDB.NONE:
 		f.caught_age = 0
 	elif f.caught_age > 0:
@@ -1795,6 +1853,9 @@ func _end_round(events: Array[Dictionary]) -> void:
 		f.push_x = 0
 		f.push_y = 0
 		f.blocking = 0
+		f.arms_low = 0
+		f.arm_off = [0, 0]
+		f.walk_t = 0
 		f.guard = Cfg.MAX_GUARD
 		f.guard_broken = 0
 		f.guard_delay = 0
@@ -1812,6 +1873,7 @@ func _end_round(events: Array[Dictionary]) -> void:
 		f.burst_head = 0
 		f.burst_body = 0
 	state.break_frames_left = Cfg.ROUND_BREAK_FRAMES
+	state.break_walk = 1
 	state.hitstop = 0
 
 
@@ -1840,20 +1902,14 @@ func _phase_corner_reset(inputs: Array[int], events: Array[Dictionary]) -> void:
 		f.vel_side = 0
 		f.push_x = 0
 		f.push_y = 0
-		var t: Array[int] = FightState.corner_mark(i)
-		var tx: int = t[0] - f.pos_x
-		var ty: int = t[1] - f.pos_y
-		var td: int = CombatMath.isqrt(tx * tx + ty * ty)
-		if td <= Cfg.CORNER_ARRIVE_MM:
+		if state.kd_reset > Cfg.CORNER_WAIT_FRAMES and _walk_to(i, FightState.corner_mark(i), Cfg.CORNER_WALK_MM):
 			arrived += 1
-		else:
-			var stepd: int = mini(td, Cfg.NEUTRAL_WALK_MM)
-			f.pos_x += tx * stepd / td
-			f.pos_y += ty * stepd / td
 		_phase_timers(i, events) # stamina and health keep recovering
 	if arrived == 2:
 		state.kd_reset_ready += 1
 	if state.kd_reset_ready >= Cfg.CORNER_READY_FRAMES or state.kd_reset >= Cfg.CORNER_RESET_MAX_FRAMES:
+		fighter(0).walk_t = 0
+		fighter(1).walk_t = 0
 		state.kd_reset = 0
 		state.kd_reset_ready = 0
 		events.append({"type": "fight_resumed"})
@@ -1861,13 +1917,35 @@ func _phase_corner_reset(inputs: Array[int], events: Array[Dictionary]) -> void:
 
 ## Between rounds: no fighting; health keeps recovering; inputs are only tracked so a
 ## button held through the bell doesn't fire a strike at the start of the next round.
+## They walk to their corners, then the break itself starts (the corner gets to work), and near the end of it they
+## walk out to their marks.
 func _phase_break(inputs: Array[int], events: Array[Dictionary]) -> void:
+	if state.break_walk > 0:
+		state.break_walk += 1
+		var there: int = 0
+		for i: int in 2:
+			var w: FighterState = fighter(i)
+			Cuts.ask_for(w, inputs[i] & ~w.prev_buttons) # (he can tell his corner on the way)
+			w.prev_buttons = inputs[i]
+			var to: Array[int] = FightState.rest_mark(i)
+			var far: int = CombatMath.isqrt((to[0] - w.pos_x) * (to[0] - w.pos_x) + (to[1] - w.pos_y) * (to[1] - w.pos_y))
+			if _walk_to(i, to, maxi(Cfg.CORNER_WALK_MM, far / maxi(60, Cfg.REST_WALK_MAX_FRAMES - 60 - state.break_walk))):
+				there += 1
+		if there == 2 or state.break_walk > Cfg.REST_WALK_MAX_FRAMES:
+			state.break_walk = 0
+			fighter(0).walk_t = 0
+			fighter(1).walk_t = 0
+		return
+	if state.break_frames_left <= Cfg.REST_WALK_OUT_FRAMES:
+		for i: int in 2:
+			_walk_to(i, FightState.start_mark(i), Cfg.CORNER_WALK_MM)
 	for i: int in 2:
 		var f: FighterState = fighter(i)
 		var picked: Dictionary = Cuts.treat(f, i, inputs[i] & ~f.prev_buttons)
 		if not picked.is_empty():
 			events.append(picked)
 		f.prev_buttons = inputs[i]
+		FaceBlood.treat(f)
 		if state.frame % Cfg.HP_REGEN_EVERY_FRAMES == 0:
 			f.hp_head = mini(f.cap_head, f.hp_head + 1)
 			f.hp_body = mini(f.cap_body, f.hp_body + 1)

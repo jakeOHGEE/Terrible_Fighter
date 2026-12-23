@@ -187,7 +187,10 @@ func _part_bell() -> void:
 	await _fresh(1200)
 	_do("slip")
 	s.state.round_frames_left = 30
-	await _frames(30 + Cfg.ROUND_BREAK_FRAMES + 10)
+	await _frames(35)
+	while s.state.break_frames_left > 0:
+		await _frames(1)
+	await _frames(10)
 	_check(s.state.round == 2 and _standing() and Reaction.of(s.fighter(1)) == Reaction.State.NORMAL, "the next round starts with him standing")
 
 

@@ -78,6 +78,11 @@ static func is_leg_kick(id: int) -> bool:
 	return id == REAR_LEG_KICK or id == LEAD_LEG_KICK
 
 
+## Round kicks to the ribs: his forearm has to be there to stop one (sim/GuardCover.gd).
+static func is_body_round(id: int) -> bool:
+	return id == BODY_KICK or id == LEAD_BODY_KICK
+
+
 ## Kicks to the body that can be caught.
 static func is_catchable(id: int) -> bool:
 	return id == BODY_KICK or id == LEAD_BODY_KICK or is_teep(id)

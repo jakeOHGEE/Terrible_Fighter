@@ -23,7 +23,7 @@ const PARTS: Array[String] = ["head", "neck", "chest"]
 const STAMP_SECONDS: float = 3.0     # drying clock resolution (one byte per texel)
 const UPLOAD_EVERY: float = 0.05     # the mask goes to the GPU at most 20 times a second
 
-const MAX_TRICKLES: int = 12
+const MAX_TRICKLES: int = 16
 const TRICKLES_PER_CUT: int = 3
 const SPEED_MIN: float = 0.018       # m/s down a vertical face, nearly dry...
 const SPEED_MAX: float = 0.085       # ...and at its fullest
@@ -164,8 +164,8 @@ func outside(part: String, w: Vector3) -> float:
 	var q: Vector3 = (_inv[part] as Transform3D) * w
 	var r: float = _geo[part][0]
 	var core: float = _geo[part][1]
-	if absf(q.y) >= core + r:
-		return 1.0
+	if absf(q.y) >= core + r: # past the tip, or right on it
+		return Vector3(q.x, absf(q.y) - core - r, q.z).length()
 	var over: float = q.y - clampf(q.y, -core, core)
 	return Vector2(q.x, q.z).length() - sqrt(maxf(0.0, r * r - over * over)) * _profile(part, q.y)
 

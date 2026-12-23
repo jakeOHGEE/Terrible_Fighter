@@ -108,3 +108,21 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] CPU on Ranked or Champion: hold the low guard (LT + RT) at kicking distance. Now and then he kicks at your head. Hold the high guard: hardly ever.
 - [ ] CPU on Contender or better: keep going to the body. After a few he has the low guard there about half the time, and then his head is open. Mix them up: he guards both.
 - [ ] A few fights on each level: every level feels a step harder than the last, and Amateur no harder than before.
+
+## 14. Guard coverage, nosebleeds, the walk to the corner
+- [ ] Hold the low guard (LT + RT) well before a body kick: the forearm catches it. Press it as the kick lands: it goes in under the arm, or the arm gets only a piece of it. Just before that (a twentieth of a second or so) you catch the leg, every time.
+- [ ] Block a few kicks on the same side in a row: the arm gets knocked off the ribs, and the next one can come in around it. Wait a moment and it is back.
+- [ ] Lean away from the side the kick comes from with the low guard up: your ribs on that side are open.
+- [ ] When a kick gets past the guard, it looks like it: leg under or behind the arm, not through it.
+- [ ] Both guards: elbows close to the body, moving and standing.
+- [ ] Keep landing hard straights: the nose starts to bleed. Hooks and uppercuts: the mouth. Light jabs on their own do nothing for a long while.
+- [ ] End of a round, and after a knockdown: they turn round and walk to the right corner like people, stand easy there, and have their hands up before the fight goes on.
+
+## 15. Strikes as one movement
+- [ ] CPU on "You vs CPU", idle dummy. Throw each kick (A / B, with LT for the body, with LB for the head): knee first, the hips turn over, the shin whips through him. No stop on contact.
+- [ ] Head kicks against the picture you sent: right leg with the left arm long and the right glove at the chin; left leg already leaning back as the knee comes up.
+- [ ] Jab, cross, hook, uppercut without a pause: each turn loads the next one, nothing snaps back to the guard in between.
+- [ ] Leg kick then cross, hook then body kick: the leg comes down into the punch, the punch turns into the kick.
+- [ ] Step out of reach and throw everything: a miss goes out and comes home, it doesn't hang.
+- [ ] Knock him down, press Restart (Share or R), and throw a body punch at once: it goes to him, no jerk.
+- [ ] CPU vs CPU for a round: standing feet don't slide, nobody twists the wrong way.

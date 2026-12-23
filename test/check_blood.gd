@@ -5,6 +5,7 @@ extends SceneTree
 ## Run: godot --headless --fixed-fps 60 --path . -s res://test/check_blood.gd
 const FI := preload("res://sim/FightInput.gd")
 const Cuts := preload("res://sim/Cuts.gd")
+const FaceBlood := preload("res://sim/FaceBlood.gd")
 const Blood := preload("res://world/Blood.gd")
 const SkinBlood := preload("res://world/SkinBlood.gd")
 
@@ -39,6 +40,79 @@ func _cut(i: int, sev: Array) -> void:
 	for s: int in 4:
 		f.cut_sev[s] = int(sev[s])
 		f.cut_peak[s] = maxi(int(f.cut_peak[s]), int(sev[s]))
+
+
+## Texels of blood on the front of the face between two heights (m, on the head).
+func _painted(skin: SkinBlood, lo: float, hi: float) -> int:
+	var n: int = 0
+	for y: int in range(int(skin.texel("head", skin.head_point(0.0, lo)).y), int(skin.texel("head", skin.head_point(0.0, hi)).y)):
+		for x: int in range(SkinBlood.MAP_W * 3 / 8, SkinBlood.MAP_W * 5 / 8):
+			if skin._data[(y * SkinBlood.MAP_W + x) * 2] > 100:
+				n += 1
+	return n
+
+
+## The face map on the HUD shows the nose and mouth too, without a cut as well, and what the corner does about them.
+func _on_the_hud() -> void:
+	for i: int in 2:
+		await _fresh()
+		await _wait(2)
+		var map: Control = scene._bars[i]["cuts"]
+		var f: Object = scene.sim.fighter(i)
+		var ok: bool = not map.visible
+		f.face_wear[0] = 300
+		f.face_bleed[0] = 420
+		await _wait(2)
+		var said: Array[String] = [map._head_label.text, map._face_labels[0].text, map._face_labels[1].text]
+		ok = ok and map.visible and said == (["BLEEDING: nose", "Nose 42%", "Mouth ok"] as Array[String])
+		f.face_wear[1] = 200
+		f.face_bleed[1] = 90
+		map.update(f, true, true)
+		said.append(map._head_label.text)
+		ok = ok and said[3] == "CORNER: stopping the nose and mouth"
+		f.face_bleed[0] = 0
+		f.face_bleed[1] = 0
+		await _wait(2)
+		said.append_array([map._head_label.text, map._face_labels[0].text])
+		ok = ok and said[4] == "BLEEDING: stopped" and said[5] == "Nose stopped"
+		await _fresh()
+		await _wait(2)
+		_check(ok and not map.visible, "P%d: the face map shows the nose and mouth, and is gone in a new fight %s" % [i + 1, said])
+
+
+## Nose and mouth: from their own places, by how bad they are, from the shots that really landed.
+func _nose_and_mouth(blood: Blood) -> void:
+	for i: int in 2:
+		for w: int in FaceBlood.COUNT:
+			var got: Array[int] = []
+			var above: int = 0
+			for sev: int in [160, 500, 950]:
+				await _fresh()
+				scene.sim.fighter(i).face_bleed[w] = sev
+				scene.sim.fighter(i).face_wear[w] = sev
+				await _wait(60 * 14)
+				var skin: SkinBlood = blood._skin[i]
+				above += _painted(skin, -0.018, 0.09) if w == 0 else _painted(skin, -0.044, 0.09)
+				got.append(_painted(skin, -0.09, -0.02))
+			var at: Vector3 = (blood._skin[i] as SkinBlood).to_world("head", Vector3.ZERO).direction_to(blood.cut_position(i, Blood.FACE_AT + w))
+			_check(above == 0 and got[0] > 0 and got[0] < got[1] and got[1] < got[2] and at.dot(-scene._rigs[i].global_transform.basis.z) > 0.7,
+				"P%d %s: runs down from there and nowhere above it, more when it is worse %s" % [i + 1, FaceBlood.NAMES[w], got])
+	# Soft shots don't do it; hard clean ones do, and it stays.
+	await _fresh()
+	for t: Array in [[FI.LEAD, false], [FI.REAR, true]]:
+		var f: Object = scene.sim.fighter(1)
+		for k: int in 4:
+			scene.sim.fighter(0).pos_y = 430
+			f.pos_y = -430
+			f.hp_head = 1000
+			scene.p1_override = t[0]
+			await _wait(3)
+			scene.p1_override = 0
+			await _wait(70)
+		var bled: bool = f.face_bleed[0] > 0
+		_check(bled == t[1], "four clean %s to the face: nose %s (%d)" % ["crosses" if t[1] else "jabs", "bleeds" if bled else "is fine", f.face_bleed[0]])
+	await _wait(240)
+	_check(scene._rigs[1]._head_mat.next_pass != null and _painted(blood._skin[1], -0.09, -0.02) > 0, "and it is still on him seconds later")
 
 
 ## The furthest any trickle is off the skin it runs on (m), as that body part is placed right now.
@@ -87,6 +161,9 @@ func _init() -> void:
 			if (blood._skin[1 - i] as SkinBlood).painted:
 				ok = false; why = "the other fighter got P%d's blood" % (i + 1)
 		_check(ok, "P%d: each cut alone bleeds from its place, on its side %s" % [i + 1, why])
+
+	await _nose_and_mouth(blood)
+	await _on_the_hud()
 
 	# ---- severity: light, medium, bad (same time, same place)
 	var cover: Array[float] = []
@@ -197,6 +274,11 @@ func _init() -> void:
 	var before: float = (blood._skin[0] as SkinBlood).coverage("head")
 	scene.sim.state.round_frames_left = 1
 	await _wait(4)
+	var walked: float = (blood._skin[0] as SkinBlood).coverage("head")
+	while scene.sim.state.break_walk > 0:
+		walked = maxf(walked, (blood._skin[0] as SkinBlood).coverage("head"))
+		await process_frame
+	_check(walked >= before * 0.9, "nobody wipes him down before he is in his corner")
 	while scene.sim.state.break_frames_left > 1:
 		await process_frame
 	var f: Object = scene.sim.fighter(0)
@@ -208,7 +290,7 @@ func _init() -> void:
 	f.cut_sev[Cuts.LEFT_BROW] = 0
 	var skin0: SkinBlood = blood._skin[0]
 	skin0.trickles.clear()
-	var from: Array[int] = [0, 0, 0, 0]
+	var from: Array[int] = [0, 0, 0, 0, 0, 0]
 	for k: int in 60 * 12:
 		await process_frame
 		for t in skin0.trickles:

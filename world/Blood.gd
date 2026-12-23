@@ -7,6 +7,8 @@ extends Node3D
 ##     fighter: painted onto the head and torso themselves, so it goes wherever they go)
 ##   - in the air: drops that fall off the jaw, and a few thrown off an open cut by a hard shot
 ##   - on the canvas: pools that grow where drops keep landing
+##   - from the nose and the mouth (sim/FaceBlood.gd): out of the nostrils over the upper lip, and between the lips
+##     down the chin. They bleed the way the cuts do, from their own places
 ##   - in the corner: the towel wipes him down between rounds, and closed cuts stop bleeding
 ##
 ## From the active-ragdoll toolkit's gore model: every wound bleeds from its own place at its own
@@ -15,6 +17,7 @@ extends Node3D
 
 const Cfg := preload("res://sim/FightConfig.gd")
 const Cuts := preload("res://sim/Cuts.gd")
+const FaceBlood := preload("res://sim/FaceBlood.gd")
 const SkinBlood := preload("res://world/SkinBlood.gd")
 const POOL_SHADER := preload("res://world/blood_pool.gdshader")
 
@@ -24,8 +27,20 @@ const SPOTS: Array = [
 	[-0.80, -0.030, 0.55, 3.1], [-0.56, 0.046, -0.20, 11.7],
 	[0.86, -0.024, -0.38, 23.9], [0.52, 0.050, 0.28, 37.3],
 ]
+## Where the nose and the mouth bleed from, [angle, height] each: the one it starts from, and the one that joins in when
+## it is bad. They come after the cuts wherever things are kept per spot (FACE_AT + FaceBlood.NOSE / MOUTH).
+const FACE: Array = [
+	[[0.085, -0.0295], [-0.075, -0.0290]],
+	[[-0.150, -0.0590], [0.185, -0.0580]],
+]
+const FACE_AT: int = 4
+const SOURCES: int = 6
+const FACE_BOTH_FROM: float = 0.4  # bleeding worse than this: both nostrils, both corners of the mouth
+const FACE_SLOW_S: float = 6.0     # seconds between runs from a nose that has just started...
+const FACE_FAST_S: float = 1.1     # ...and from one that is pouring
 const BLEED_SLOW_S: float = 7.0    # seconds between trickles from a cut that has just opened up...
 const BLEED_FAST_S: float = 0.8    # ...and from one at its very worst
+const FACE_SPRAY_FROM: int = 250   # a shot on a nose bleeding this badly knocks some of it loose
 const CLOT_S: float = 30.0         # a cut slows down over this long after the last shot on it...
 const CLOT_FLOOR: float = 0.45     # ...to this share, and stays there until the corner closes it
 
@@ -41,9 +56,9 @@ var rigs: Array = []
 var state: Object = null           # the fight (FightState), set by the arena
 var paused: bool = false
 var _skin: Array = []              # SkinBlood per fighter
-var _fresh: Array = []             # per fighter: [4] 0..1, 1 = just been hit there
-var _next: Array = []              # per fighter: [4] 0..1, a trickle starts at 1
-var _shown: Array = []             # per fighter: [4] severity as drawn (eases to the real one)
+var _fresh: Array = []             # per fighter: [6] (the cuts, nose, mouth) 0..1, 1 = just been hit there
+var _next: Array = []              # per fighter: [6] 0..1, a trickle starts at 1
+var _shown: Array = []             # per fighter: [6] severity as drawn (eases to the real one)
 var _wiped: Array[int] = [-1, -1]  # rows of the mask towelled off so far this break (-1 = no break)
 var _drops: Array = []             # [position, velocity, volume]
 var _pools: Array = []             # [position, radius, seed]
@@ -96,9 +111,9 @@ func _multimesh(mesh: Mesh, count: int, custom: bool) -> MultiMesh:
 ## A new fight: everyone and everything is clean.
 func reset() -> void:
 	_now = 0.0
-	_fresh = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
-	_next = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
-	_shown = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+	_fresh = [_none(), _none()]
+	_next = [_none(), _none()]
+	_shown = [_none(), _none()]
 	_wiped = [-1, -1]
 	_drops.clear()
 	_pools.clear()
@@ -112,15 +127,26 @@ func reset() -> void:
 			rigs[i].set_blood(null, null)
 
 
+static func _none() -> Array:
+	var a: Array = []
+	a.resize(SOURCES)
+	a.fill(0.0)
+	return a
+
+
 ## 0..1: how badly fighter i is bleeding, all his cuts together.
 func cut_level(i: int) -> float:
 	return float(Cuts.bleeding(state.fighters[i])) / 1000.0 if state != null else 0.0
 
 
-## Where a cut is right now (world space).
+## Where a cut (or the nose, or the mouth) is right now (world space).
 func cut_position(i: int, spot: int) -> Vector3:
-	var s: SkinBlood = _skin[i]
-	return s.to_world("head", s.head_point(SPOTS[spot][0], SPOTS[spot][1]))
+	return (_skin[i] as SkinBlood).to_world("head", _source(i, spot))
+
+
+func _source(i: int, spot: int) -> Vector3:
+	var at: Array = SPOTS[spot] if spot < FACE_AT else FACE[spot - FACE_AT][0]
+	return (_skin[i] as SkinBlood).head_point(at[0], at[1])
 
 
 func on_event(e: Dictionary) -> void:
@@ -136,6 +162,15 @@ func on_event(e: Dictionary) -> void:
 			for k: int in 2:
 				_bleed(i, spot, 0.35 + float(e["severity"]) / 1600.0)
 			_throw(i, spot, 1 - i, 3 + int(e["severity"]) / 250)
+		"bleed":
+			var b: int = int(e["fighter"])
+			if not _track(b):
+				return
+			var w: int = FACE_AT + int(e["where"])
+			_fresh[b][w] = 1.0
+			_bleed_face(b, w, 0.2 + float(e["severity"]) / 1300.0)
+			if int(e["severity"]) >= FACE_SPRAY_FROM:
+				_throw(b, w, 1 - b, 1 + int(e["severity"]) / 300)
 		"hit":
 			# A hard shot to a face that's already open knocks blood loose from the cuts it is near.
 			var d: int = int(e["defender"])
@@ -146,6 +181,9 @@ func on_event(e: Dictionary) -> void:
 				if sev > 0:
 					_fresh[d][s] = maxf(_fresh[d][s], 0.6)
 					_throw(d, s, int(e["attacker"]), 1 + sev / 400)
+			for w: int in FaceBlood.COUNT:
+				if int(state.fighters[d].face_bleed[w]) > FACE_SPRAY_FROM:
+					_throw(d, FACE_AT + w, int(e["attacker"]), 1)
 
 
 ## Reads where his parts are now. False until there is a rig to bleed on.
@@ -169,6 +207,7 @@ func _process(delta: float) -> void:
 			continue
 		_corner(i)
 		_bleed_cuts(i, delta)
+		_bleed_noses(i, delta)
 		var skin: SkinBlood = _skin[i]
 		for d: Array in skin.step(delta):
 			_add_drop(d[0], Vector3(_rng.randf_range(-0.05, 0.05), 0.0, _rng.randf_range(-0.05, 0.05)), d[1])
@@ -187,13 +226,44 @@ func _bleed_cuts(i: int, delta: float) -> void:
 		if sev <= 0.0:
 			_next[i][s] = 0.0
 			continue
-		if state.break_frames_left > 0 and int(f.cut_taped[s]) == 1:
+		if _in_corner() and int(f.cut_taped[s]) == 1:
 			continue # the cutman has his thumb on it
 		var clot: float = lerpf(CLOT_FLOOR, 1.0, float(_fresh[i][s]))
 		_next[i][s] = float(_next[i][s]) + delta * clot / lerpf(BLEED_SLOW_S, BLEED_FAST_S, sqrt(sev))
 		if float(_next[i][s]) >= 1.0:
 			_next[i][s] = _rng.randf_range(-0.25, 0.25)
 			_bleed(i, s, lerpf(0.22, 1.0, sev) * _rng.randf_range(0.8, 1.2))
+
+
+## The nose and the mouth: the same, out of one side first and out of both when it is bad.
+func _bleed_noses(i: int, delta: float) -> void:
+	var f: Object = state.fighters[i]
+	for w: int in FaceBlood.COUNT:
+		var s: int = FACE_AT + w
+		_fresh[i][s] = maxf(0.0, float(_fresh[i][s]) - delta / CLOT_S)
+		var sev: float = float(f.face_bleed[w]) / 1000.0
+		if sev <= 0.0:
+			_next[i][s] = 0.0
+			continue
+		if _in_corner():
+			continue # gauze up his nose, water in his mouth
+		_next[i][s] = float(_next[i][s]) + delta * lerpf(CLOT_FLOOR, 1.0, float(_fresh[i][s])) / lerpf(FACE_SLOW_S, FACE_FAST_S, sqrt(sev))
+		if float(_next[i][s]) >= 1.0:
+			_next[i][s] = _rng.randf_range(-0.25, 0.25)
+			_bleed_face(i, s, lerpf(0.18, 1.0, sev) * _rng.randf_range(0.8, 1.2))
+
+
+func _bleed_face(i: int, spot: int, volume: float) -> void:
+	var skin: SkinBlood = _skin[i]
+	var from: Array = FACE[spot - FACE_AT]
+	var both: bool = float(state.fighters[i].face_bleed[spot - FACE_AT]) / 1000.0 > FACE_BOTH_FROM
+	var at: Array = from[1 if both and _rng.randf() < 0.5 else 0]
+	skin.start("head", skin.head_point(float(at[0]) + _rng.randfn(0.0, 0.012), float(at[1])), minf(volume, 1.0), spot)
+
+
+## The corner is working on him: he has walked back to it and the break is running.
+func _in_corner() -> bool:
+	return state.break_frames_left > 0 and state.break_walk == 0
 
 
 ## Starts a trickle somewhere along the cut.
@@ -212,7 +282,7 @@ func _bleed(i: int, spot: int, volume: float) -> void:
 func _throw(i: int, spot: int, from: int, count: int) -> void:
 	var skin: SkinBlood = _skin[i]
 	var at: Vector3 = cut_position(i, spot)
-	var out: Vector3 = skin.world_normal("head", skin.head_point(SPOTS[spot][0], SPOTS[spot][1]))
+	var out: Vector3 = skin.world_normal("head", _source(i, spot))
 	var away: Vector3 = (rigs[i] as Node3D).global_position - (rigs[from] as Node3D).global_position
 	away.y = 0.0
 	away = away.normalized()
@@ -236,6 +306,15 @@ func _show(i: int, delta: float) -> void:
 		cuts.append(Vector4(_shown[i][s], float(f.cut_peak[s]) / 1000.0, float(f.cut_wear[s]) / 1000.0, float(f.cut_taped[s])))
 		spots.append(Vector4(SPOTS[s][0], SPOTS[s][1], SPOTS[s][2], SPOTS[s][3]))
 		marked = marked or int(f.cut_wear[s]) > 100 or int(f.cut_peak[s]) > 0
+	var face: Array[Vector4] = []
+	for w: int in FaceBlood.COUNT:
+		var s: int = FACE_AT + w
+		_shown[i][s] = move_toward(float(_shown[i][s]), float(f.face_bleed[w]) / 1000.0, delta * 1.2)
+		var wear: float = float(f.face_wear[w]) / 1000.0
+		face.append(Vector4(_shown[i][s], wear, FACE[w][0][0], FACE[w][0][1]))
+		marked = marked or wear > 0.1
+	skin.head_mat.set_shader_parameter("face", face)
+	skin.head_mat.set_shader_parameter("face_other", PackedVector2Array([Vector2(FACE[0][1][0], FACE[0][1][1]), Vector2(FACE[1][1][0], FACE[1][1][1])]))
 	skin.head_mat.set_shader_parameter("cuts", cuts)
 	skin.head_mat.set_shader_parameter("spots", spots)
 	rigs[i].set_blood(skin.head_mat if marked or skin.painted else null, skin.body_mat if skin.body_painted else null)
@@ -244,7 +323,7 @@ func _show(i: int, delta: float) -> void:
 ## Between rounds the towel works its way down him, from the forehead to the waist, over the break.
 func _corner(i: int) -> void:
 	var skin: SkinBlood = _skin[i]
-	if state.break_frames_left > 0:
+	if _in_corner():
 		if _wiped[i] < 0:
 			_wiped[i] = 0
 			skin.trickles.clear()

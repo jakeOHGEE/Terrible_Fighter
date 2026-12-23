@@ -115,6 +115,9 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   See AGENT_NOTES "Brawling, phase 2".
 - Temporary fighter model (done, on `main`, look only, owner's brief): human-shaped body, face, hair and loose shorts instead of tubes, in
   `world/FighterMesh.gd`; rig and fight untouched. Not yet seen by the owner. See AGENT_NOTES "Temporary fighter model".
+- Strikes as one movement (done, uncommitted on `main`, look only, owner's brief "Fundamental Kickboxing & Striking Animation Overhaul"): punches and
+  kicks go through the target at speed, carry on into the next strike, and misses no longer hang. Not yet seen by the owner. References:
+  `STRIKE_REFERENCES.md`. See AGENT_NOTES "Strikes as one movement".
 Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
@@ -165,6 +168,7 @@ Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.g
 Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-fps 60`.
 Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
 guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).
+Also `check_strike_speed.gd` (`--fixed-fps 240`, 41 checks; parts: env `SPEED_PART` = land | air | again).
 Also `check_brawling.gd` (`--fixed-fps 60`, 21 checks).
 Also `check_momentum_teep.gd` (`--fixed-fps 60`; env `SURGE_PART` = 1 Middle | 2 Light and Heavy | 3 moving, guarding, leaning man) and
 `check_close_range.gd` (`--fixed-fps 60`; env `CLOSE_PART` = heads | knees | holds | teeps | push | l3 | fights0 | fights1 | fights2 | fps).

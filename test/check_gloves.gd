@@ -23,7 +23,7 @@ const PUNCHES: Array = [["jab", FI.LEAD], ["cross", FI.REAR], ["lead hook", FI.L
 ## Back of the hand at impact: degrees it may be off the way StrikePoses.FISTS asks for.
 const TURN_OFF: float = 30.0
 ## Knuckles against the line into the target: degrees off (straights, then hooks and uppercuts).
-const LEAD_OFF: float = 42.0      # (the padded face of the glove reaches about 45 round to each side)
+const LEAD_OFF: float = 44.0      # (the padded face of the glove reaches about 45 round to each side; 43 = a heavy's body jab, his long arm folded)
 const LEAD_OFF_ARC: float = 60.0
 const TOUCH_CM: float = 2.0       # a counted punch: daylight between glove and target at most this
 const DEEP_CM: float = 3.5        # ...and no deeper than this (the padding gives 2.4, the head the rest)
@@ -362,6 +362,7 @@ func _fights() -> void:
 		scene.p2_override = -1
 		scene._snap_fighters()
 		prev.clear()
+		await process_frame # (the first look would be at the pose the last one ended in)
 		for k: int in 1500:
 			await process_frame # (every frame drawn, so --fixed-fps 144 looks at the ones in between too)
 			_frame("fight %d frame %d" % [run + 1, k])

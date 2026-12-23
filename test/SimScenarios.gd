@@ -16,6 +16,8 @@ const CombatMath := preload("res://sim/CombatMath.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
+const GuardCover := preload("res://sim/GuardCover.gd")
+const FaceBlood := preload("res://sim/FaceBlood.gd")
 
 
 static func all_tests() -> Array[String]:
@@ -207,24 +209,28 @@ static func test_leg_check_hurts_the_kicker() -> String:
 
 
 static func test_kick_catch() -> String:
+	# All in the timing (owner, Dec 2026: no dice): the same tap does the same thing whatever the seed.
 	var windup: int = int(MoveDB.get_move(MoveDB.BODY_KICK)["windup"])
-	var caught: int = 0
-	var tries: int = 0
-	for seed: int in range(1, 21):
-		var sim: FightSim = FightSim.new(seed * 31)
-		sim.fighter(0).pos_y = 550
-		sim.fighter(1).pos_y = -550
-		var ev: Array[Dictionary] = []
-		for k: int in range(1, 40):
-			ev.append_array(sim.step(FightInput.KICK_REAR | FightInput.MOD_BODY if k == 1 else 0,
-				FightInput.BLOCK if k >= windup - 3 and k < 30 else 0))
-		tries += 1
-		if not find(ev, "caught").is_empty():
-			caught += 1
-			if sim.fighter(0).caught_leg == 0 and sim.state.frame < 40:
-				pass
-	if caught < 6 or caught > 18:
-		return "a well-timed guard should catch some body kicks, not all (%d of %d)" % [caught, tries]
+	var catches: int = 0
+	for tap: int in range(1, windup + 2):
+		var got: Array[bool] = []
+		for sd: int in [31, 62, 93]:
+			var sim: FightSim = FightSim.new(sd)
+			sim.fighter(0).pos_y = 550
+			sim.fighter(1).pos_y = -550
+			var ev: Array[Dictionary] = []
+			for k: int in range(1, 40):
+				ev.append_array(sim.step(FightInput.KICK_REAR | FightInput.MOD_BODY if k == 1 else 0,
+					FightInput.BLOCK if k >= tap and k < 30 else 0))
+			got.append(not find(ev, "caught").is_empty())
+		if got[0] != got[1] or got[0] != got[2]:
+			return "a guard tapped on frame %d catches it only some of the time" % tap
+		if got[0]:
+			catches += 1
+			if tap < windup - 6:
+				return "a guard up from frame %d is a block, not a catch" % tap
+	if catches != Cfg.CATCH_WINDOW_FRAMES - Cfg.CATCH_FROM_FRAMES + 1:
+		return "%d frames of the wind-up catch the kick" % catches
 	# A caught kicker is stuck, and the catcher's punch lands as a one-leg counter and frees him.
 	for seed2: int in range(1, 30):
 		var sim2: FightSim = FightSim.new(seed2 * 31)
@@ -2880,7 +2886,14 @@ static func test_press_during_hitstop_comes_out() -> String:
 
 static func _finish_round(sim: FightSim) -> Array[Dictionary]:
 	sim.state.round_frames_left = 2
-	return run(sim, 2 + Cfg.ROUND_BREAK_FRAMES + 2, {}, {})
+	var out: Array[Dictionary] = []
+	for k: int in 2 + Cfg.REST_WALK_MAX_FRAMES + Cfg.ROUND_BREAK_FRAMES + 2:
+		var ev: Array[Dictionary] = sim.step(0, 0)
+		out.append_array(ev)
+		if not find(ev, "round_start").is_empty():
+			break
+	out.append_array(run(sim, 1, {}, {}))
+	return out
 
 
 static func test_round_break_and_next_round() -> String:
@@ -4827,9 +4840,9 @@ static func test_cpu_covers_up_when_caught() -> String:
 
 
 ## [stopped, clean] on `zone` out of everything a scripted man lands on the CPU, throwing `presses` in turn.
-static func _cpu_stops(level: int, presses: Array[int], zone: int) -> Array[int]:
+static func _cpu_stops(level: int, presses: Array[int], zone: int, fights: int = 6) -> Array[int]:
 	var out: Array[int] = [0, 0]
-	for sd: int in 6:
+	for sd: int in fights:
 		var sim: FightSim = FightSim.new(700 + sd)
 		var ai: DummyAI = DummyAI.new(sd * 7 + 3)
 		ai.level = level
@@ -4859,7 +4872,7 @@ static func test_cpu_guards_its_body() -> String:
 	var body: Array[int] = [FightInput.LEAD | FightInput.MOD_BODY, FightInput.REAR | FightInput.MOD_BODY, FightInput.KICK_REAR | FightInput.MOD_BODY]
 	var share: Array[int] = []
 	for lv: int in [DummyAI.LEVEL_AMATEUR, DummyAI.LEVEL_CONTENDER, DummyAI.LEVEL_CHAMPION]:
-		var n: Array[int] = _cpu_stops(lv, body, MoveDB.ZONE_BODY)
+		var n: Array[int] = _cpu_stops(lv, body, MoveDB.ZONE_BODY, 16) # (six fights swing by 5% either way)
 		share.append(100 * n[0] / maxi(1, n[0] + n[1]))
 	print("    body shots stopped: Amateur %d%%, Contender %d%%, Champion %d%%" % share)
 	if share[0] >= share[1] or share[1] < 40 or share[2] < 50:
@@ -4897,4 +4910,232 @@ static func test_cpu_uses_the_new_options() -> String:
 	if used["pushed"] > 180:
 		return "pushes all the time: %s" % used
 	print("    CPU use over twelve fights: ", used)
+	return ""
+
+
+# --------------------------------------------------------------------------- where the arms really are (sim/GuardCover.gd)
+
+const LOW_GUARD: int = FightInput.BLOCK | FightInput.MOD_BODY
+
+
+## One round kick at the ribs of a man whose guard goes up `early` frames before it lands (999 = has been up).
+static func _kick_ribs(kick: int, guard: int, early: int, head: int = 0, off: int = 0, stamina: int = -1, sd: int = 777) -> Dictionary:
+	var sim: FightSim = FightSim.new(sd)
+	sim.fighter(0).pos_y = 550
+	sim.fighter(1).pos_y = -550
+	var wind: int = int(MoveDB.get_move(FightInput.strike_from(kick, kick))["windup"])
+	for k: int in 80:
+		if off > 0 and k == 30 + wind:
+			sim.fighter(1).arm_off = [off, off]
+		if stamina >= 0:
+			sim.fighter(1).stamina = stamina
+		var g: int = (guard if k > 30 + wind - early else 0) | FightInput.head_bits(head, 0)
+		for e: Dictionary in sim.step(kick if k == 30 else 0, g):
+			if e["type"] in ["hit", "blocked", "caught"]:
+				return e
+	return {}
+
+
+static func test_body_kick_needs_the_forearm_there() -> String:
+	for kick: int in [FightInput.KICK_REAR | FightInput.MOD_BODY, FightInput.KICK_LEAD | FightInput.MOD_BODY]:
+		var id: int = FightInput.strike_from(kick, kick)
+		if String(_kick_ribs(kick, LOW_GUARD, 999).get("type", "")) != "blocked":
+			return "%d: a low guard that is there should block it" % id
+		if String(_kick_ribs(kick, LOW_GUARD, 12).get("type", "")) != "blocked":
+			return "%d: a low guard up in good time should block it" % id
+		var late: Dictionary = _kick_ribs(kick, LOW_GUARD, 1)
+		if String(late.get("type", "")) != "hit" or int(late["zone"]) != MoveDB.ZONE_BODY or int(late["way"]) != GuardCover.UNDER:
+			return "%d: a guard still on its way down should let it in underneath: %s" % [id, late]
+		if String(late["counter_kind"]) != "around_guard":
+			return "%d: it is no counter, just a guard that wasn't there: %s" % [id, late]
+		var high: Dictionary = _kick_ribs(kick, FightInput.BLOCK, 999)
+		if String(high.get("type", "")) != "hit" or int(high["way"]) != GuardCover.UNDER:
+			return "%d: it should go in under a high guard: %s" % [id, high]
+	return ""
+
+
+static func test_body_kick_partial_and_around() -> String:
+	var kick: int = FightInput.KICK_REAR | FightInput.MOD_BODY
+	var clean: int = int(_kick_ribs(kick, 0, 0)["damage"])
+	var chip: int = int(_kick_ribs(kick, LOW_GUARD, 999)["damage"])
+	# Leaning off the side it lands on (his left: he leans right) opens the ribs a bit; the other way doesn't.
+	var open: Dictionary = _kick_ribs(kick, LOW_GUARD, 999, 100)
+	if int(open.get("way", -1)) != GuardCover.PARTIAL:
+		return "leaning away from the kick should leave the arm only half in its way: %s" % open
+	if int(open["damage"]) <= chip * 2 or int(open["damage"]) >= clean * 4 / 5:
+		return "half in the way: between a block (%d) and a clean one (%d), got %d" % [chip, clean, open["damage"]]
+	if String(_kick_ribs(kick, LOW_GUARD, 999, -100).get("type", "")) != "blocked":
+		return "leaning toward it keeps the elbow on the ribs: a block"
+	# The same lean against the other leg is the other way round.
+	var lead: int = FightInput.KICK_LEAD | FightInput.MOD_BODY
+	if String(_kick_ribs(lead, LOW_GUARD, 999, 100).get("type", "")) != "blocked" or int(_kick_ribs(lead, LOW_GUARD, 999, -100).get("way", -1)) != GuardCover.PARTIAL:
+		return "the lead kick lands on the other side"
+	# An arm knocked right off its spot: round behind it.
+	var round_it: Dictionary = _kick_ribs(kick, LOW_GUARD, 999, 0, 800)
+	if int(round_it.get("way", -1)) != GuardCover.AROUND or int(round_it["damage"]) != clean:
+		return "an arm knocked aside should let it round: %s" % round_it
+	# Tired arms alone still block; tired and slow to come down they don't.
+	if String(_kick_ribs(kick, LOW_GUARD, 999, 0, 0, 0).get("type", "")) != "blocked":
+		return "tired, but the guard was there"
+	if String(_kick_ribs(kick, LOW_GUARD, 8, 0, 0, 0).get("type", "")) != "hit" or String(_kick_ribs(kick, LOW_GUARD, 8).get("type", "")) != "blocked":
+		return "tired arms should take longer to come down"
+	# Nothing rolled.
+	for sd: int in range(1, 12):
+		for early: int in [1, 2, 4, 9]:
+			var a: Dictionary = _kick_ribs(kick, LOW_GUARD, early)
+			var b: Dictionary = _kick_ribs(kick, LOW_GUARD, early, 0, 0, -1, sd * 131)
+			if a["type"] != b["type"] or a.get("way", 0) != b.get("way", 0) or a.get("damage", 0) != b.get("damage", 0):
+				return "seed %d changes what a kick %d frames later does" % [sd, early]
+	return ""
+
+
+static func test_blocked_shot_knocks_the_arm_aside() -> String:
+	# A body cross on the guard and the rear kick straight after it lands on the same arm.
+	var sim: FightSim = make_sim(900)
+	run(sim, 20, {}, {}, 0, LOW_GUARD)
+	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.REAR | FightInput.MOD_BODY}, {}, 0, LOW_GUARD)
+	if find(ev, "blocked").is_empty():
+		return "setup: the body cross should be blocked"
+	var d: FighterState = sim.fighter(1)
+	if d.arm_off[GuardCover.LEAD] <= 0 or d.arm_off[GuardCover.REAR] != 0:
+		return "it should move the arm it landed on: %s" % [d.arm_off]
+	run(sim, 120, {}, {}, 0, LOW_GUARD)
+	if d.arm_off[GuardCover.LEAD] != 0:
+		return "the arm should come back"
+	return ""
+
+
+static func test_other_strikes_still_go_by_height() -> String:
+	# Punches, teeps and leg kicks into a low guard that has only just gone up: as before.
+	for s: int in [FightInput.LEAD | FightInput.MOD_BODY, FightInput.REAR | FightInput.MOD_BODY]:
+		var sim: FightSim = make_sim(900)
+		var wind: int = int(MoveDB.get_move(FightInput.strike_from(s, s))["windup"])
+		var ev: Array[Dictionary] = []
+		for k: int in 40:
+			ev.append_array(sim.step(s if k == 5 else 0, LOW_GUARD if k >= 5 + wind else 0))
+		if find(ev, "blocked").is_empty():
+			return "%d should still be blocked" % s
+	return ""
+
+
+# --------------------------------------------------------------------------- bloody nose and mouth (sim/FaceBlood.gd)
+
+static func test_face_bleeds_from_what_landed() -> String:
+	var f: FighterState = FighterState.new()
+	for k: int in 40:
+		FaceBlood.on_head_hit(f, 0, MoveDB.JAB, int(MoveDB.get_move(MoveDB.JAB)["damage"]))
+	if f.face_bleed != [0, 0] or f.face_wear != [0, 0]:
+		return "plain jabs should never draw blood: %s" % [f.face_bleed]
+	var cross: int = 0
+	while f.face_bleed[FaceBlood.NOSE] == 0 and cross < 20:
+		cross += 1
+		FaceBlood.on_head_hit(f, 0, MoveDB.CROSS, 95)
+	if cross < 2 or cross > 5 or f.face_bleed[FaceBlood.MOUTH] != 0:
+		return "a few crosses should bloody the nose first (%d, %s)" % [cross, f.face_bleed]
+	var was: int = f.face_bleed[FaceBlood.NOSE]
+	FaceBlood.on_head_hit(f, 0, MoveDB.CROSS, 95)
+	if f.face_bleed[FaceBlood.NOSE] <= was:
+		return "and the next one should make it worse"
+	var g: FighterState = FighterState.new()
+	for k: int in 5:
+		FaceBlood.on_head_hit(g, 0, MoveDB.LEAD_HOOK, 110)
+	if g.face_bleed[FaceBlood.MOUTH] == 0 or g.face_bleed[FaceBlood.NOSE] != 0:
+		return "hooks land on the mouth, not the nose: %s" % [g.face_bleed]
+	var h: FighterState = FighterState.new()
+	if FaceBlood.on_head_hit(h, 1, MoveDB.REAR_KNEE, 200).is_empty() or h.face_bleed[FaceBlood.NOSE] == 0:
+		return "one hard knee is enough"
+	return ""
+
+
+static func test_face_blood_in_a_fight_and_in_the_corner() -> String:
+	var sim: FightSim = make_sim(850)
+	var f: FighterState = sim.fighter(1)
+	f.face_wear = [240, 700]
+	f.face_bleed = [300, 900]
+	run(sim, 200, {}, {})
+	if f.face_bleed != [300, 900]:
+		return "it should keep bleeding through the round"
+	var hp: int = f.hp_head
+	_run_break(sim)
+	if f.face_bleed[0] != 0 or f.face_bleed[1] <= 0 or f.face_bleed[1] >= 900:
+		return "the corner stops a small one and slows a bad one: %s" % [f.face_bleed]
+	if f.hp_head < hp:
+		return "it is for the eyes only"
+	# Body shots and blocked punches: nothing.
+	var s2: FightSim = make_sim(850)
+	run(s2, 60, {1: FightInput.REAR | FightInput.MOD_BODY}, {})
+	run(s2, 60, {1: FightInput.REAR}, {}, 0, FightInput.BLOCK)
+	if s2.fighter(1).face_wear != [0, 0]:
+		return "only clean head shots count: %s" % [s2.fighter(1).face_wear]
+	return ""
+
+
+# --------------------------------------------------------------------------- walking to the corner and back
+
+static func test_walks_between_rounds_without_a_jump() -> String:
+	for at: Array in [[0, 425, 0, -425], [600, -1500, -500, 1500], [0, -2900, 0, 2900], [2500, 300, 2400, -500], [-3000, -900, 1000, 2600]]:
+		var sim: FightSim = make_sim(850)
+		for i: int in 2:
+			sim.fighter(i).pos_x = at[i * 2]
+			sim.fighter(i).pos_y = at[i * 2 + 1]
+		sim.state.round_frames_left = 1
+		sim.step(0, 0)
+		var prev: Array[int] = [0, 0, 0, 0]
+		var last: Array[int] = [0, 0]
+		var rested: int = 0
+		var frames: int = 0
+		var near: int = 99999
+		for i: int in 2:
+			prev[i * 2] = sim.fighter(i).pos_x
+			prev[i * 2 + 1] = sim.fighter(i).pos_y
+		while sim.state.break_frames_left > 0 and frames < 900:
+			sim.step(0, 0)
+			frames += 1
+			near = mini(near, dist(sim))
+			var still: bool = true
+			for i: int in 2:
+				var f: FighterState = sim.fighter(i)
+				var step_mm: int = CombatMath.isqrt((f.pos_x - prev[i * 2]) * (f.pos_x - prev[i * 2]) + (f.pos_y - prev[i * 2 + 1]) * (f.pos_y - prev[i * 2 + 1]))
+				if step_mm > 36:
+					return "%s: fighter %d moved %d mm in one frame (frame %d)" % [at, i, step_mm, frames]
+				if step_mm > maxi(Cfg.CORNER_ARRIVE_MM, last[i] + 4):
+					return "%s: fighter %d set off with a jerk (%d -> %d mm)" % [at, i, last[i], step_mm]
+				if step_mm > 0:
+					still = false
+				last[i] = step_mm
+				prev[i * 2] = f.pos_x
+				prev[i * 2 + 1] = f.pos_y
+			if still:
+				rested += 1
+		if rested < 120:
+			return "%s: only %d frames of rest in the corner" % [at, rested]
+		if near < Cfg.MIN_SEPARATION_MM * 3 / 4:
+			return "%s: they walked through each other (%d mm)" % [at, near]
+		if sim.state.round != 2 or frames > Cfg.ROUND_BREAK_FRAMES + Cfg.REST_WALK_MAX_FRAMES:
+			return "%s: the break took %d frames" % [at, frames]
+	return ""
+
+
+static func test_new_fight_state_is_copied_and_hashed() -> String:
+	var st: FightState = FightState.new()
+	st.setup(9)
+	var base: int = st.checksum()
+	var f: FighterState = st.fighters[1]
+	for field: String in ["arms_low", "move_way", "walk_t", "walk_x", "walk_y"]:
+		f.set(field, 3)
+		if st.checksum() == base or (st.duplicate_state() as FightState).checksum() != st.checksum():
+			return "%s is not part of the fight" % field
+		f.set(field, 0)
+	for field: String in ["arm_off", "face_wear", "face_bleed"]:
+		(f.get(field) as Array)[1] = 5
+		var c: FightState = st.duplicate_state()
+		if st.checksum() == base or c.checksum() != st.checksum():
+			return "%s is not part of the fight" % field
+		(c.fighters[1].get(field) as Array)[1] = 9
+		if int((f.get(field) as Array)[1]) != 5:
+			return "%s is shared between two copies" % field
+		(f.get(field) as Array)[1] = 0
+	st.break_walk = 4
+	if st.checksum() == base or (st.duplicate_state() as FightState).checksum() != st.checksum():
+		return "break_walk is not part of the fight"
 	return ""

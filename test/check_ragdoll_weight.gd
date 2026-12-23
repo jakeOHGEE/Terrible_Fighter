@@ -41,12 +41,15 @@ func _init() -> void:
 		var prev_vy := 0.0
 		var per := {}
 		var per_t := {}
+		var head_feet := 0.0 # as he lies there: the last look before the get-up pulls his knees in
 		while t < 3.0 and rig.is_ragdolled():
 			await frames(1)
 			t += 1.0 / 60.0
 			var y: float = chest.global_position.y
 			max_y = maxf(max_y, y)
 			if t_ground < 0.0 and y < 0.35: t_ground = t
+			if t < float(Cfg.KNOCKDOWN_FRAMES - 110) / 60.0 - 0.05: # (110 = FighterRig.GETUP_FRAMES)
+				head_feet = ((bodies["head"] as RigidBody3D).global_position - (rig._foot_point("lead") + rig._foot_point("rear")) * 0.5).length()
 			var vy: float = chest.linear_velocity.y
 			if t_ground >= 0.0 and prev_vy < 0.0 and vy > 0.25: bounces += 1
 			prev_vy = vy
@@ -63,8 +66,6 @@ func _init() -> void:
 		slide.y = 0
 		var ks: Array = per.keys(); ks.sort_custom(func(a, b): return per[a] > per[b])
 		print("   spin by part: ", ks.slice(0, 5).map(func(k): return "%s %.0f @%.2fs" % [k, per[k], per_t[k]]))
-		var feet: Vector3 = (rig._foot_point("lead") + rig._foot_point("rear")) * 0.5
-		var head_feet: float = ((bodies["head"] as RigidBody3D).global_position - feet).length()
 		rows.append([t_ground, max_y - start.y, slide.length(), bounces, settle, max_limb_w,
 			float(rig.stumble_debug.get("steps", 0)), head_feet])
 		print("kd %d  to canvas %.2f s  rises %.2f m  travel %.2f m  bounces %d  still after %.2f s  fastest limb spin %.0f rad/s" % [n, t_ground, max_y - start.y, slide.length(), bounces, settle, max_limb_w])

@@ -96,6 +96,7 @@ const LKNEE: int = FightInput.LEAD_KNEE_CHORD
 const HTEEP: int = FightInput.HIGH_TEEP_CHORD
 const RHTEEP: int = FightInput.REAR_HIGH_TEEP_CHORD
 const PUSH: int = FightInput.PUSH_OFF_CHORD
+const CATCH_SPREAD: int = 7          # frames: four of them catch the kick
 const HK: int = FightInput.KICK_REAR | FightInput.MOD_HOOK
 const BK: int = FightInput.KICK_REAR | FightInput.MOD_BODY
 
@@ -1018,7 +1019,8 @@ func _react_to(f: Object, o: Object, frame: int, d: int, defensive: bool, evade_
 	# Body kick / teep seen in time: snap the guard down on it to catch the leg.
 	if MoveDB.is_catchable(move_id) and delay + 3 < windup and _roll(100) < _lv("catch"):
 		_plan.clear()
-		var at2: int = maxi(delay, windup - Cfg.CATCH_WINDOW_FRAMES + 3)
+		# (Its timing isn't perfect: a little early is a block, a little late lets it in.)
+		var at2: int = maxi(delay, windup - Cfg.CATCH_WINDOW_FRAMES - 1 + _roll(CATCH_SPREAD))
 		_scheduled.append([frame + at2, FightInput.BLOCK | FightInput.MOD_BODY, windup + int(m["active"]) + 2 - at2])
 		return
 	# A kick seen early enough: step back out of its reach.

@@ -89,6 +89,12 @@ var kd_damage: int = 0         # recent damage at the moment of the last knockdo
 var kd_protect: int = 0        # frames left of post-knockdown protection
 var head_regen_delay: int = 0  # head health starts recovering when this reaches 0
 var guard_age: int = 999       # frames since the guard was last tapped up (checks / catches)
+var arms_low: int = 0          # how far his forearms are down over his ribs, 0 (up) .. 1000 (sim/GuardCover.gd)
+var arm_off: Array[int] = [0, 0] # lead, rear: how far a blocked shot knocked that arm off its spot, 0..1000
+var move_way: int = 0          # how his strike got on against a raised guard (GuardCover.STOPPED ..)
+var walk_t: int = 0            # frames he has been walking to a corner or back out of it (0 = he isn't)
+var walk_x: int = 0            # ...where to
+var walk_y: int = 0
 var check_cd: int = 0          # frames until the next leg check can happen
 var caught_leg: int = 0        # frames left with the kicking leg held by the opponent
 var caught_age: int = 0        # frames since this kick was caught (0 = it wasn't): his hands drop, then he can guard again
@@ -110,6 +116,10 @@ var cut_peak: Array[int] = [0, 0, 0, 0]  # the worst each has been (treatment ca
 var cut_wear: Array[int] = [0, 0, 0, 0]  # bruising per spot: splits more easily
 var cut_taped: Array[int] = [0, 0, 0, 0] # 1 = closed up by the corner
 var cut_focus: int = -1        # between rounds: the cut the corner is working on (-1 = none yet: takes the worst)
+
+# Nose and mouth (sim/FaceBlood.gd).
+var face_wear: Array[int] = [0, 0]
+var face_bleed: Array[int] = [0, 0]
 
 var push_x: int = 0            # remaining knockback (mm)
 var push_y: int = 0
@@ -144,6 +154,8 @@ func copy_from(o: Object) -> void:
 	kd_kind = o.kd_kind; burst_head = o.burst_head; burst_body = o.burst_body
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
+	arms_low = o.arms_low; arm_off = o.arm_off.duplicate(); move_way = o.move_way; walk_t = o.walk_t; walk_x = o.walk_x; walk_y = o.walk_y
+	face_wear = o.face_wear.duplicate(); face_bleed = o.face_bleed.duplicate()
 	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; caught_age = o.caught_age; slip_timer = o.slip_timer
 	kneel_timer = o.kneel_timer
 	ko_stumble = o.ko_stumble
@@ -178,8 +190,9 @@ func to_ints() -> PackedInt64Array:
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
 		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
+		arms_low, move_way, walk_t, walk_x, walk_y,
 	])
-	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped]:
+	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed]:
 		for v: int in cuts:
 			out.append(v)
 	return out

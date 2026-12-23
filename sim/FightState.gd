@@ -20,6 +20,7 @@ var frame: int = 0
 var round: int = 1
 var round_frames_left: int = Cfg.ROUND_FRAMES
 var break_frames_left: int = 0  # > 0 while fighters are in their corners between rounds
+var break_walk: int = 0         # > 0 after the bell until both are in their corners (then the break's own clock runs)
 var hitstop: int = 0            # frames left of impact freeze
 var kd_reset: int = 0           # > 0 after a knockdown until both are back in their corners (clock stopped)
 var kd_reset_ready: int = 0     # frames both have stood at their corner marks
@@ -38,6 +39,7 @@ func setup(seed_value: int) -> void:
 	round = 1
 	round_frames_left = Cfg.ROUND_FRAMES
 	break_frames_left = 0
+	break_walk = 0
 	hitstop = 0
 	kd_reset = 0
 	kd_reset_ready = 0
@@ -54,14 +56,24 @@ func setup(seed_value: int) -> void:
 
 ## Puts both fighters back at their starting marks (fight start and every new round).
 func place_fighters() -> void:
-	var half: int = Cfg.START_DISTANCE_MM / 2
 	for f: Object in fighters:
 		f.vel_fwd = 0
 		f.vel_side = 0
-	fighters[0].pos_x = 0
-	fighters[0].pos_y = half
-	fighters[1].pos_x = 0
-	fighters[1].pos_y = -half
+		f.walk_t = 0
+	for i: int in 2:
+		var at: Array[int] = start_mark(i)
+		fighters[i].pos_x = at[0]
+		fighters[i].pos_y = at[1]
+
+
+## Where fighter i starts a round.
+static func start_mark(i: int) -> Array[int]:
+	return [0, Cfg.START_DISTANCE_MM / 2 if i == 0 else -(Cfg.START_DISTANCE_MM / 2)]
+
+
+## Where fighter i rests between rounds.
+static func rest_mark(i: int) -> Array[int]:
+	return [0, Cfg.REST_MM if i == 0 else -Cfg.REST_MM]
 
 
 ## Where fighter i stands for a reset after a knockdown (its own side of the cage).
@@ -80,6 +92,7 @@ func copy_from(o: Object) -> void:
 	round = o.round
 	round_frames_left = o.round_frames_left
 	break_frames_left = o.break_frames_left
+	break_walk = o.break_walk
 	hitstop = o.hitstop
 	kd_reset = o.kd_reset
 	kd_reset_ready = o.kd_reset_ready
@@ -104,7 +117,7 @@ func roll_permille() -> int:
 func checksum() -> int:
 	var h: int = 2166136261
 	for v: int in [frame, round, round_frames_left, break_frames_left, hitstop, rng_state, winner, result,
-			kd_reset, kd_reset_ready]:
+			kd_reset, kd_reset_ready, break_walk]:
 		h = SimRng.hash_int(h, v)
 	for f: Object in fighters:
 		for v: int in f.to_ints():

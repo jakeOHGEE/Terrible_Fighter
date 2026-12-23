@@ -12,6 +12,8 @@ uniform bool is_head = true;
 uniform vec4 region[3]; // first row, rows, core half-length, radius: head, neck, chest
 uniform vec4 cuts[4];   // open 0..1, worst 0..1, bruising 0..1, taped 0/1
 uniform vec4 spots[4];  // angle from the front, height, tilt, seed
+uniform vec4 face[2];   // nose, mouth: bleeding 0..1, what it has taken 0..1, angle and height it bleeds from first
+uniform vec2 face_other[2]; // the other nostril, the other corner of the mouth
 uniform float stamp_seconds = 3.0;
 
 varying vec3 lp;       // position on the body part at rest
@@ -76,6 +78,14 @@ void fragment() {
 		}
 	}
 
+	// A nose and a mouth that have been hit a lot are red and puffy.
+	if (is_head) {
+		vec2 nd = vec2(ang * rg.w / 0.016, (s - arc(face[0].w + 0.014, rg.z, rg.w)) / 0.021);
+		over(col, a, vec3(0.62, 0.13, 0.12), exp(-dot(nd, nd)) * smoothstep(0.1, 1.0, face[0].y) * 0.5);
+		vec2 md = vec2(ang * rg.w / 0.027, (s - arc(face[1].w, rg.z, rg.w)) / 0.011);
+		over(col, a, vec3(0.52, 0.07, 0.09), exp(-dot(md, md)) * smoothstep(0.1, 1.0, face[1].y) * 0.55);
+	}
+
 	// Blood on the skin.
 	float cover = smoothstep(0.1, 0.5, b.r);
 	float age = max(0.0, now - b.g * 255.0 * stamp_seconds);
@@ -87,6 +97,26 @@ void fragment() {
 	height = cover * wet * 0.0016;
 
 	if (is_head) {
+		// The nostrils it comes out of, and the lips it seeps between.
+		float side_a = face[0].x * smoothstep(0.0, 0.12, face[0].x);
+		float side_b = smoothstep(0.32, 0.55, face[0].x);
+		vec2 n1 = vec2((ang - face[0].z) * rg.w, s - arc(face[0].w, rg.z, rg.w));
+		vec2 n2 = vec2((ang - face_other[0].x) * rg.w, s - arc(face_other[0].y, rg.z, rg.w));
+		float rag = (sin(ang * 41.0 + 1.3 + s * 260.0) + sin(s * 610.0 - ang * 23.0)) * 0.00045;
+		float rim = max((1.0 - smoothstep(0.0032, 0.0062, length(n1 * vec2(1.0, 0.8)) + rag)) * step(0.001, face[0].x),
+			(1.0 - smoothstep(0.0030, 0.0058, length(n2 * vec2(1.0, 0.8)) - rag)) * side_b);
+		// Under it the upper lip stays smeared: wider the longer it has bled.
+		float lip_y = s - arc(mix(face[0].w, face[1].w, 0.45), rg.z, rg.w);
+		float smear = (1.0 - smoothstep(0.35, 1.0, length(vec2(ang * rg.w / mix(0.007, 0.019, side_a), lip_y / 0.0155)) + rag * 160.0)) * smoothstep(0.1, 0.5, face[0].x);
+		float seam_y = s - arc(face[1].w, rg.z, rg.w) - ang * ang * 0.012;
+		float wide = mix(0.010, 0.027, smoothstep(0.0, 0.8, face[1].x));
+		float seam_x = ang - face[1].z * (1.0 - smoothstep(0.1, 0.6, face[1].x));
+		float seam = (1.0 - smoothstep(0.7, 1.0, abs(seam_x) * rg.w / wide))
+			* (1.0 - smoothstep(0.0, 1.0, abs(seam_y + rag * 0.6) / mix(0.0022, 0.0062, face[1].x))) * step(0.001, face[1].x);
+		over(col, a, vec3(0.42, 0.012, 0.018), smear * 0.7);
+		float deep = max(rim, seam);
+		over(col, a, vec3(0.36, 0.006, 0.012), deep * 0.92);
+		rough = mix(rough, 0.18, max(deep, smear * 0.7));
 		for (int i = 0; i < 4; i++) {
 			float open = cuts[i].x;
 			float worst = cuts[i].y;

@@ -23,6 +23,7 @@ const MISS_CM: float = 1.0      # a miss stays at least this clear
 const ABOVE_BELT: float = 0.1   # m the kneecap lands above the hip joints of the man it hits
 const STAND_OFF: float = 0.3    # m the standing foot may be in front of or behind the hips at contact
 const FLOOR_CM: float = 9.0     # the standing ankle: no higher than this over its flat height (up on the ball of the foot)
+const KNEE_CM: float = 26.0     # the knee in one frame: as fast as a body kick's was (they are smoother since, so it is a number now)
 const HIP_CM: float = 10.5       # the hips in one frame, with the step in (a combination packs the wind-up into 7 frames)
 const DUCK_CM: float = 8.0      # a man dropping into a knee on its way up: his ribs move 15 cm a frame
 const KNEES: Array = [["left knee", FI.LEAD_KNEE_CHORD, "lead", "rear", MoveDB.LEAD_KNEE],
@@ -250,7 +251,7 @@ func _flow() -> void:
 			print("        (%s: knee %.0f cm, hips %.1f cm)" % [s[0], jk * 100.0, jh * 100.0])
 			continue
 		var want: int = 2 if String(s[0]).count("knee") == 2 else 1
-		_check(knees == want and jk <= knee_max + 0.005 and jh <= (hip_max + 0.005 if String(s[0]).begins_with("duck") else HIP_CM * 0.01) and worst_gap <= TOUCH_CM,
+		_check(knees == want and jk <= KNEE_CM * 0.01 + 0.005 and jh <= (hip_max + 0.005 if String(s[0]).begins_with("duck") else HIP_CM * 0.01) and worst_gap <= TOUCH_CM,
 			"%-28s %d knee(s) thrown, %d landed; most in one frame: knee %.0f cm, hips %.1f cm" % [s[0], knees, landed, jk * 100.0, jh * 100.0])
 
 

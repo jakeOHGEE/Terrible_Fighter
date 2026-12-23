@@ -191,6 +191,7 @@ func _ready() -> void:
 		rig.setup(i, P_COLORS[i], self)
 		rig.set_weight_class(weight_classes[i])
 		_rigs.append(rig)
+	_rigs[1].guard_style = "compact" # (the two don't stand like twins)
 	_rigs[0].opponent = _rigs[1]
 	_rigs[1].opponent = _rigs[0]
 	if ENABLE_BLOOD:
@@ -389,6 +390,9 @@ func _restart() -> void:
 
 
 ## Jump visuals straight to the sim positions (fight start, new round).
+const GUARD_UP_FRAMES: int = 45       # this long before the next round their hands come up
+
+
 func _snap_fighters() -> void:
 	for i: int in 2:
 		_curr_pos[i] = _world_pos(sim.fighter(i))
@@ -499,6 +503,9 @@ func _process(delta: float) -> void:
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
 	for i: int in 2:
+		var st: FightState = sim.state
+		_rigs[i].stroll.resting = st.winner == -1 and (st.break_frames_left > 0 or (st.kd_reset > 0 and st.kd_reset_ready < 12))
+		_rigs[i].stroll.ready_soon = st.kd_reset_ready > 0 or st.break_walk == 0 and st.break_frames_left > 0 and st.break_frames_left <= GUARD_UP_FRAMES
 		_rigs[i].reduced_motion = reduced_motion
 		_rigs[i].update_visual(sim.fighter(i), _render_pos[i], _render_pos[1 - i], alpha, delta,
 			_flash[i] > 0, frozen and i == _last_defender)
@@ -693,7 +700,7 @@ func _on_event(e: Dictionary) -> void:
 			_flash[d] = HIT_FLASH_FRAMES
 			_last_hit[d] = e
 			_rigs[d].on_hit(int(e["zone"]), int(e["damage"]), int(e["move"]), bool(e["counter"]), false,
-				bool(e.get("absorbed", false)))
+				bool(e.get("absorbed", false)), int(e.get("way", 0)))
 			_damage_popup(int(e["defender"]), int(e["damage"]), int(e["zone"]), false, bool(e["counter"]),
 				int(e.get("momentum", 0)))
 			# Light shots nudge the camera a little; power shots and counters punch it in.
@@ -710,7 +717,7 @@ func _on_event(e: Dictionary) -> void:
 				_message("%s  x%.2f" % [into, float(e["mult"]) / 1000.0], Color(1, 0.55, 0.1))
 				_kick_camera(d, 1.6)
 			elif String(e.get("counter_kind", "")) == "around_guard":
-				_message("AROUND THE GUARD", Color(0.9, 0.9, 0.9))
+				_message(["AROUND THE GUARD", "PARTLY BLOCKED", "UNDER THE GUARD", "AROUND THE GUARD", "OVER THE GUARD"][int(e.get("way", 0))], Color(0.9, 0.9, 0.9))
 			elif String(e.get("counter_kind", "")) != "":
 				var names: Dictionary = {"one_leg": "CAUGHT ON ONE LEG", "caught_moving": "CAUGHT MOVING",
 					"stopped": "TEEP STOPS THE PRESSURE",
@@ -731,6 +738,9 @@ func _on_event(e: Dictionary) -> void:
 			_message("P%d %s  -  %s" % [int(e["fighter"]) + 1, "CUT REOPENED" if bool(e["reopened"]) \
 				else ("CUT" if bool(e["opened"]) else "CUT GETS WORSE"),
 				String(Cuts.NAMES[int(e["spot"])]).to_upper()], Color(1, 0.25, 0.25), 60)
+		"bleed":
+			if bool(e["opened"]):
+				_message("P%d %s" % [int(e["fighter"]) + 1, "NOSEBLEED" if int(e["where"]) == 0 else "BLOOD FROM THE MOUTH"], Color(1, 0.25, 0.25), 60)
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -780,8 +790,10 @@ func _on_event(e: Dictionary) -> void:
 			if sim.state.winner == -1:
 				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
 		"round_start":
-			_snap_fighters()
-			_snap_camera()
+			# (They walked out to their marks already: only put them there if they are somewhere else.)
+			if _curr_pos[0].distance_to(_world_pos(sim.fighter(0))) > 0.05 or _curr_pos[1].distance_to(_world_pos(sim.fighter(1))) > 0.05:
+				_snap_fighters()
+				_snap_camera()
 			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
 		"tko":
 			_message("TKO!", Color(1, 0.2, 0.2))
@@ -1785,7 +1797,9 @@ func _section(data: Array) -> Control:
 
 
 func _update_hud() -> void:
-	if sim.state.break_frames_left > 0:
+	if sim.state.break_walk > 0:
+		_clock_label.text = "END OF ROUND %d" % sim.state.round
+	elif sim.state.break_frames_left > 0:
 		_clock_label.text = "ROUND %d IN %d" % [sim.state.round + 1,
 			sim.state.break_frames_left / Cfg.TICK_RATE + 1]
 	else:

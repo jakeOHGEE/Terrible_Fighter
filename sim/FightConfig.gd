@@ -221,12 +221,25 @@ const CHECK_KICKER_DAMAGE_PERMILLE: int = 550 # of the kick's damage, to the kic
 const CHECK_KICKER_STUN: int = 16
 const CHECK_CHIP_PERMILLE: int = 100     # the checker's shin takes a little too
 # Kick catch: a guard raised just before a body kick or teep lands may trap the leg.
-const CATCH_WINDOW_FRAMES: int = 7
-const CATCH_CHANCE_PERMILLE: int = 600
+const CATCH_WINDOW_FRAMES: int = 6       # tapped at most this long before it lands...
+const CATCH_FROM_FRAMES: int = 3         # ...and at least this long: any later and his hand isn't there yet
 const CATCH_HOLD_FRAMES: int = 45        # the kicker hops on one leg this long (or until hit)
 const CATCH_DROP_FRAMES: int = 18        # 0.3 s: his hands fly out for balance, then he can guard again
 const CATCH_HOP_STAMINA: int = 12        # per frame the kicker is held
 const CATCH_PULL_TO_MM: int = 820        # the caught kicker is dragged in to this distance
+# Where his arms are when a round kick comes at his ribs (sim/GuardCover.gd).
+const ARMS_DOWN_PER_FRAME: int = 160     # low guard: per mille of the way a frame (all the way in 7)
+const ARMS_UP_PER_FRAME: int = 125
+const ARMS_SLOW_PERMILLE: int = 450      # up to this much slower tired out or hurt
+const ARM_OFF_PER_GUARD: int = 4         # a blocked shot knocks the arm aside: this per point of its guard damage...
+const ARM_OFF_MAX: int = 800
+const ARM_BACK_PER_FRAME: int = 6       # ...and it comes back at this rate
+const LEAN_OPENS_PERMILLE: int = 900     # leaning off the side the kick lands on opens it (behind a guard he can only lean half way)
+const TIRED_OPENS_PERMILLE: int = 250    # tired arms don't sit as tight
+const COVER_BLOCKS: int = 650            # the forearm is there: a block
+const COVER_TOUCHES: int = 320           # it gets a piece of it
+const PARTIAL_DAMAGE_PERMILLE: int = 600 # what gets through to the ribs then
+const PARTIAL_GUARD_PERMILLE: int = 500  # ...and what the guard pays for its share
 # Push-off (L3 / F): MoveDB.PUSH_OFF has its range, frames and distance; this is what changes it.
 const PUSH_OFF_BRACED_PERMILLE: int = 500   # against a low guard: he is sat down into his stance
 const PUSH_OFF_ONE_LEG_PERMILLE: int = 1250 # mid-kick, or with a leg held
@@ -351,7 +364,14 @@ const BURST_FLASH_BODY: int = 260      # this much recent body damage = folds to
 const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count than a full one
 # Neutral corner: during the count the standing fighter walks away to the far side.
 const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
-const NEUTRAL_WALK_MM: int = 30          # per frame
+const CORNER_WALK_MM: int = 20           # per frame at most (1.2 m/s: a man walking, not a man fighting)
+const CORNER_WALK_TURN_FRAMES: int = 28  # he turns round first...
+const CORNER_WALK_BRAKE_MM: int = 420    # ...and slows down over the last bit
+const CORNER_WALK_SLOW_MM: int = 7       # to this
+const CORNER_PASS_MM: int = 1500         # two men walking at each other go round each other from here
+const REST_MM: int = 2500                # between rounds: his corner, this far from the centre
+const REST_WALK_MAX_FRAMES: int = 320    # safety: the break's clock starts by then
+const REST_WALK_OUT_FRAMES: int = 145    # he sets off for the next round this long before it starts
 # After a knockdown the clock stops; once the downed fighter is up both walk back to their own
 # corners (no strikes), stand there a moment, and the round goes on from there.
 # Leg-kick sweeps (reaction phase 4). A leg kick can take a fighter's legs, but only once it has
@@ -402,12 +422,23 @@ const STUMBLE_FROM_PERMILLE: int = 400      # stumbles start once 40% of the leg
 const STUMBLE_CHANCE_PERMILLE: int = 90     # chance per half-second of moving at full damage, full speed
 const STUMBLE_FRAMES: int = 18              # can't move or strike (can still block) for this long
 const CORNER_RESET_MM: int = 2000        # each corner mark is this far from the centre
-const CORNER_ARRIVE_MM: int = 60         # close enough to the mark
+const CORNER_WAIT_FRAMES: int = 24       # up again after a count: he stands a moment before anyone walks
+const CORNER_ARRIVE_MM: int = 10         # close enough to the mark
 const CORNER_READY_FRAMES: int = 45      # both standing at their marks this long -> fight on
 const CORNER_RESET_MAX_FRAMES: int = 600 # safety: never stall the fight more than 10 s
 # Between rounds the corner patches up some of the lasting damage.
 const BREAK_CAP_RECOVER_PERMILLE: int = 400       # of the permanently lost health
 const BREAK_MAX_STAMINA_RECOVER_PERMILLE: int = 500 # of the lost max stamina
+# Bloody nose and mouth (sim/FaceBlood.gd): looks only.
+const FACE_MIN_DAMAGE: int = 48          # softer shots than this do nothing to them (a plain jab is 40)
+const FACE_MIN_SHARE: int = 12           # a shot that gives one of them less than this doesn't make it bleed
+const FACE_BLEEDS_AT: int = 85           # what it takes before it starts
+const FACE_BLEED_BASE: int = 130
+const FACE_BLEED_PER_POINT: int = 3
+const FACE_TREAT_PER_FRAME: int = 2
+const FACE_LASTING_FROM: int = 260       # battered past this, it never stops completely
+const FACE_LASTING_PERMILLE: int = 700
+
 # Facial cuts (sim/Cuts.gd): four separate spots. A cut takes a hard enough clean head shot AND a
 # roll, so most punches never cut anyone. "Edge" = damage x how well that strike splits skin.
 const CUT_MIN_EDGE: int = 60              # softer than this never cuts (a plain jab is 40)

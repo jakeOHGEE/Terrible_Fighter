@@ -33,7 +33,7 @@ func _init() -> void:
 		var last_t := {"lead": -1.0, "rear": -1.0}
 		var frames := 0; var crossed := 0; var narrow := 0; var wide := 0; var short := 0
 		var min_len := 9.0; var max_len := 0.0; var min_w := 9.0
-		var f0: int = sim.state.frame; var lastf := -1
+		var f0: int = sim.state.frame; var lastf := -1; var strolled := -99
 		var moving_prev := false; var bursts := 0; var burst_ok := 0; var burst_first := ""
 		while sim.state.frame - f0 < int(leg[3]):
 			await process_frame
@@ -62,7 +62,10 @@ func _init() -> void:
 						if side == leg[2]: burst_ok += 1
 						if OS.has_environment("FWDBG"): print("   burst ", bursts, " starts ", side, " at frame ", sim.state.frame - f0)
 				last_t[side] = t
-			if rig._kick.size() > 0: continue
+			# Strolling to his corner after a knockdown is not a stance: one foot passes the other, as in any walk.
+			# Nor is the one step back into it.
+			if rig.stroll.on: strolled = sim.state.frame
+			if rig._kick.size() > 0 or sim.state.frame - strolled <= 12: continue
 			frames += 1
 			var a: Vector3 = rig._body.to_local(rig._foot_world("lead"))
 			var b: Vector3 = rig._body.to_local(rig._foot_world("rear"))
