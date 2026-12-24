@@ -28,6 +28,7 @@ const MoveDB := preload("res://sim/MoveDB.gd")
 const FightInput := preload("res://sim/FightInput.gd")
 const FightSim := preload("res://sim/FightSim.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
+const Cage := preload("res://sim/Cage.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const HeadMove := preload("res://sim/HeadMove.gd")
 const Reaction := preload("res://sim/Reaction.gd")
@@ -154,7 +155,8 @@ const FAVOURITE_FROM: int = 1300    # one direction seen this much, and most of 
 const COUNTER_SEE: int = 13         # frames after its slip before it answers, on top of its reaction time
 const EVADE_LATE: int = 4           # its slips come up to this many frames (less one) after the ideal moment
 const CROWDED_MM: int = 760         # chest to chest: closer than this there is no room to work...
-const FENCE_NEAR_MM: int = 2900     # this far from the middle it has the fence close behind it
+const FENCE_NEAR_MM: int = 685      # this close to the fence it has it at its back...
+const FENCE_SOON_MM: int = 585      # ...and from here it goes along it, not further back
 const CROWDED_FOR: int = 14         # ...and after this long it thinks about pushing him off
 const TRAP_LOOK: int = 24           # how often it thinks about setting a trap for a habit
 const LEAN_SPARE_MM: int = 40       # room it wants to spare when it leans back from a strike
@@ -562,7 +564,7 @@ func _spar(st: Object, me: int) -> int:
 	# ---- he is on top of it: push him off, if it has a reason to want the room
 	_crowded = _crowded + 1 if d < CROWDED_MM and o.kneel_timer == 0 else 0
 	if _crowded >= CROWDED_FOR and _crowded % CROWDED_FOR == 0 and f.is_free() and _plan.is_empty() and o.caught_leg == 0:
-		var fenced: bool = f.pos_x * f.pos_x + f.pos_y * f.pos_y > FENCE_NEAR_MM * FENCE_NEAR_MM
+		var fenced: bool = Cage.gap(f.pos_x, f.pos_y) < FENCE_NEAR_MM
 		var want_room: int = 6 + (14 if fenced else 0) + (12 if hurt else 0) + (8 if tired else 0) \
 			+ (10 if _pressure() or _mood == -1 else 0) - (6 if opp_weak else 0)
 		if o.blocking == 2:
@@ -701,8 +703,7 @@ func _spar(st: Object, me: int) -> int:
 		var r: int = _roll(100)
 		_strafe = FightInput.MOVE_LEFT if r < 35 else (FightInput.MOVE_RIGHT if r < 70 else 0)
 		_strafe_timer = 30 + _roll(70)
-	var from_center: int = CombatMath.isqrt(f.pos_x * f.pos_x + f.pos_y * f.pos_y)
-	var near_cage: bool = from_center > Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM - 450
+	var near_cage: bool = Cage.gap(f.pos_x, f.pos_y) < FENCE_SOON_MM
 	var want: int
 	var strafe: int = _strafe
 	match -1 if tired else _mood: # saving energy: give ground, whatever the score

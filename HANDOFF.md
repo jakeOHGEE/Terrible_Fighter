@@ -22,6 +22,7 @@ depth first; features second. The controls "feel really good right now" - don't 
    - `FightConfig.gd` - every tuning number, commented.
    - `MoveDB.gd` - the 18 strikes (ranges, wind-up/active/recovery, damage, combo flow table).
    - `FightInput.gd` - button bit layout and how buttons map to strikes.
+   - `Balance.gd` - off balance: who saves himself and who drops. `Cage.gd` - where the fence is (eight sides, not a circle).
    - `DummyAI.gd` - the CPU (5 levels in `LEVELS`; every number must only get better with level).
    - `Scoring.gd` - stats and judges.
 2. **Presentation** in `world/` only reads the sim and its events, never feeds back.
@@ -127,6 +128,11 @@ Remaining phases, in order:
 - **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
   owner for the rest of the Phase 6 text before starting it.
 
+## Kicks, balance and movement (23 Dec 2026): done, waiting for the owner to play it
+Kicks that pivot and push, off balance as a struggle instead of a coin flip between a stagger and a knockdown, a quicker walk to the corner, feet that
+stay inside the cage, a delayed KO he fights against, and ragdoll legs that bend like legs. See AGENT_NOTES "Kicks, balance, the corner walk".
+The owner should judge above all: how long he can't throw or guard after a bad shot, and whether bouncing off the fence happens too often.
+
 ## Review of the whole game (22 Dec 2026, at c186a9a / v0.2.37)
 Everything up to "Brawling, phase 2" and the second fighter model is on `main` and pushed; older "uncommitted" / "not merged" /
 "not pushed" remarks in this file and AGENT_NOTES are history.
@@ -180,6 +186,8 @@ Also `check_momentum_teep.gd` (`--fixed-fps 60`; env `SURGE_PART` = 1 Middle | 2
 Also `check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks).
 Also `check_guard_break.gd` (`--fixed-fps 60`, 20 checks).
 Also `check_guard.gd` (`--fixed-fps 60`, 61 checks; parts: env `GUARD_PART` = blocks | idle | shape | fight).
+Also `check_balance.gd` (60 only), `check_cage_feet.gd` (60 and 144, parts: env `CAGE_PART`), `check_ragdoll_legs.gd` (60),
+`check_leg_kicks.gd` (60 and 144).
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.

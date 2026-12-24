@@ -352,7 +352,9 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.08, -0.07)},
 			{"s": 1.0, "p": Vector3(-0.1, -0.03, -0.12)}, {"s": 1.9, "p": Vector3(-0.1, -0.02, -0.12)},
 			{"s": 2.65, "p": Vector3(-0.05, -0.04, -0.03)}],
-		"poles": {"rear_knee": Vector3(1, 0.5, -0.5), "rear_knee_up": Vector3(-1, 0.35, 0), "rear_elbow": SWING_ELBOW},
+		# (Knee forward, a little out. Pointing it right out to the side, it had to swing nearly all the way round the leg
+			# in two or three frames when the hip turned over: that was the twitch.)
+			"poles": {"rear_knee": Vector3(0.4, 0.4, -1), "rear_knee_up": Vector3(-1, 0.35, 0), "rear_elbow": SWING_ELBOW},
 	},
 	MoveDB.BODY_KICK: {
 		"rear_foot": [
@@ -409,7 +411,7 @@ const MOVES: Dictionary = {
 		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
 			{"s": 1.0, "p": Vector3(0.08, -0.02, -0.01)}, {"s": 2.0, "p": Vector3(0.08, -0.02, -0.01)},
 			{"s": 2.6, "p": Vector3(0.04, -0.035, 0.01)}],
-		"poles": {"lead_knee": Vector3(-0.8, 0.5, -0.6), "lead_knee_up": Vector3(1, 0.35, 0)},
+		"poles": {"lead_knee": Vector3(-0.35, 0.4, -1), "lead_knee_up": Vector3(1, 0.35, 0)},
 	},
 	MoveDB.LEAD_BODY_KICK: {
 		"lead_foot": [

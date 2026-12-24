@@ -35,9 +35,12 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/FightSim.gd` | `step(p1_input, p2_input) -> events` |
 | `sim/CombatMath.gd`, `sim/SimRng.gd` | Integer sqrt, multipliers, RNG, hashing |
 | `sim/Scoring.gd` | Fight stats layout, the three judges, 10-point must, decisions |
-| `sim/Reaction.gd` | Hit-reaction state machine: derived state (NORMAL / RECOVERING / STUMBLING / STAGGERED / KNEELING / RAGDOLLED / KO_STUMBLING / KO_DOWN), priority, per-state rules (move / attack / block / hittable / damage) |
+| `sim/Reaction.gd` | Hit-reaction state machine: derived state (NORMAL / RECOVERING / OFF_BALANCE / STUMBLING / STAGGERED / KNEELING / RAGDOLLED / KO_STUMBLING / KO_DOWN), priority, per-state rules (move / attack / block / hittable / damage) |
 | `sim/Cuts.gd` | Facial cuts: four spots per fighter, where strikes land, cut chance, corner treatment |
 | `sim/FaceBlood.gd` | Bloody nose and mouth: what each has taken, how much it bleeds, corner treatment |
+| `sim/Balance.gd` | Off balance: what puts him there, which way he goes, how long, and how much it takes to drop him |
+| `sim/Cage.gd` | The fence as it stands: eight sides, integers |
+| `world/BalanceSway.gd`, `world/DelayedKO.gd`, `world/Footprint.gd` | How being off balance looks / what a man out on his feet tries to do / how much floor a foot takes up near the fence |
 | `sim/GuardCover.gd` | Where the guarding arms really are, and whether a round body kick is stopped, half stopped, or gets under / around them |
 | `world/CornerWalk.gd` | Strolling to a corner and standing in it (presentation only) |
 | `world/Blood.gd`, `world/SkinBlood.gd` | Blood from cuts, nose and mouth (presentation only): drops and pools / the mask painted on a fighter's skin |
@@ -534,7 +537,7 @@ Owner's brief: "Guard Refinement, Strike Coverage, Damage Presentation & Corner 
 - **Catching a kick is timing now:** the 60% roll (`CATCH_CHANCE_PERMILLE`) is gone. A guard that has been up 3-6 frames when the kick lands traps the leg (`CATCH_FROM_FRAMES`, `CATCH_WINDOW_FRAMES`); longer is a block, shorter lets some or all of a round kick in. The CPU aims for it and is a few frames off either way (`CATCH_SPREAD`).
 - **Elbows:** they were 8-12 cm outside the shoulders, now 6 cm at most walking about and in front of the ribs in both guards (on a middleweight; the test scales it with the build).
 - **Nose and mouth (`sim/FaceBlood.gd`):** clean head shots over `FACE_MIN_DAMAGE` add up at each; past `FACE_BLEEDS_AT` it bleeds, more with every good shot. Straights and knees go to the nose, hooks and uppercuts to the mouth. The corner slows it, a bad one doesn't stop. In `Blood.gd` they are sources 5 and 6 of the same skin mask as the cuts.
-- **The walk (`_walk_to`, `world/CornerWalk.gd`):** he turns round, then walks at 1.2 m/s, feet taking turns, arms and shoulders against the legs, hands down; in the corner he stands facing out, and his guard is up before the round starts. Used after a knockdown (both men, `CORNER_WAIT_FRAMES` after the count) and between rounds. The sim owns the path and speed, `CornerWalk.feet()` the steps. While `stroll.on` nothing else may move the feet.
+- **The walk (`_walk_to`, `world/CornerWalk.gd`):** he turns round, then walks at 1.2 m/s (1.8 since 23 Dec, see "Kicks, balance, the corner walk"), feet taking turns, arms and shoulders against the legs, hands down; in the corner he stands facing out, and his guard is up before the round starts. Used after a knockdown (both men, `CORNER_WAIT_FRAMES` after the count) and between rounds. The sim owns the path and speed, `CornerWalk.feet()` the steps. While `stroll.on` nothing else may move the feet.
 - **CPU, measured on this code:** steps between the levels 68% (210 fights), 71% (70), 69% (210), 64% (70). Body shots stopped, 48 fights a level: Amateur 13%, Contender 52%, Champion 57% (the same fights before: 13 / 54 / 60).
 - **Tests:** new `test/check_guard_cover.gd` (150) and `test/check_corner_walk.gd` (63), both `--fixed-fps 60`; nose and mouth in `check_blood` (26, with the HUD); 235 sim tests. `test_cpu_guards_its_body` now uses 16 fights a level (6 swung 5% either way).
 - **Falling hands (`_hands_meet_canvas`):** a hand whipping down went into the canvas before the physics pushed back (7 cm at worst over 48 falls); it is now slowed just before it gets there (2.5 cm).
@@ -599,6 +602,77 @@ The rules and timing of the delayed KO are as in "Reaction rework, phase 3". It 
 - **Now (all only while `_ko_long`):** `_ground_feet` brings a raised foot (`KO_FOOT_UP`) back off the other man and then down (`"down"` steps, `KO_FOOT_BACK`, `KO_FOOT_BACK_MAX`); `_open_legs` lets the legs go most of the way to straight (`KO_HIPS_OPEN`, `KO_KNEES_OPEN`; `_let_legs_out` uses it too); the support can push him back up (`KO_LIFT_MAX`) and dips with the sway (`KO_DIP`); he stands by his own standing height, not the height he was kicking at.
 - **Measured, 32 delayed KOs, before -> now** (caught on a leg kick / head kick / cross; from 0.3 s in until his legs start to go): a foot in the air 22 / 21 / 18% -> 0 / 2 / 4% of the time; hips at 79 / 69 / 86% -> 97 / 95 / 98% of standing height; down before 55% of his time 1 / 4 / 1 -> none.
 - **Tests:** 3 new checks in `test/check_ko_stumble.gd` (16); the leg kick and head kick ones fail on the old rig. The short knockdown stumble and plain KOs are not touched.
+
+## Kicks, balance, the corner walk, the fence and falling (23 Dec 2026, `sim/` and `world/`, no version bump)
+
+From the owner's handoff "Kicking, Balance & Movement Overhaul". The kicks, the corner walk and the balance part are in the owner's commit
+`0.0.11`; the fence, the delayed KO and the ragdoll's legs came after it. Strike timing, reach, damage, health and controls are unchanged.
+
+**Kicks (look only: `StrikePoses.gd`, `FighterRig.gd`; what they are modelled on: `STRIKE_REFERENCES.md`)**
+- The standing foot turns on its ball: the ankle goes round, the toes stay (`_on_ball`). `PIVOTS` says how far, `stand_envelope` when (before the leg
+  opens). Anything that works out where the standing ankle is must add `_on_ball(side)`; `check_leg_reach` does.
+- The body tracks (`off`) load deeper at 0.35, stand up at 1.0 and settle on the way home. Too high on a low kick and the shin misses at close
+  range (`check_reach`, lead leg kick at 0.75 m), so that one stays lower.
+- Teeps are a push: the sole touches with the knee a little bent (`TEEP_STAND_STRAIGHT`), then the hips give no more ground (`_teep_held`) and the leg
+  opens against him. `check_strike_contact` wants it to finish at 148 degrees or more. `_teep_stretch` holds the hips back when the standing foot is far
+  behind (stepping back into a teep): without it that foot was dragged forward and into the canvas.
+- One strike running into the next was already handled (`_from` carries the pose AND its speed). Measured over 18 transitions: as smooth or smoother.
+
+**Leg kicks twitching (board item 24; `check_leg_kicks` keeps it fixed)** - five causes, the first two were older than this work:
+- The knee was told to point right out to the side going up and the opposite way at contact, and swung round the leg in 2 or 3 frames, sometimes through
+  behind it (50 cm in one frame). It now leads forward, and `_swing_knee` limits how fast a kicking knee turns (as `_swing_elbow` does for arms).
+- `DebugArena`: the tick that ends an impact freeze moves nobody, but was drawn as a step, so EVERY strike went back a frame and played it again
+  (`_tick_held`).
+- A stretched wind-up (combos, tired, hurt) was counted one way before the contact frame and another way from it on: the strike went back up to a frame just
+  as it landed. All of them use `_shown_frame` / `_wind_pace` now; don't work the frame out by hand.
+- A leg kick into a raised shin went by his guard pose, and with the hands low that was a glove: the foot went up to 1.24 m. `check_contact` is his shin.
+- The foot hopped and turned in one frame on leaving the canvas (`_ankle_was`, `_foot_rest_of`). The toes of a round kick now point along the shin (`_toes`).
+
+**Off balance (`sim/Balance.gd`; `world/BalanceSway.gd` only draws it)**
+- A hard shot, a shove or the fence puts him off balance for 28 to 84 frames (more when spent): `off_bal`, `off_total`, `off_sev`, `off_x`, `off_y`. He is
+  carried the way it drove him (`MoveDB.drives_side`: a new strike needs a line there), steers badly and can't throw for the first part. No dice.
+- Whether a shot drops him is `Balance.fall_line`, not `BALANCE_FALL` alone: up to 260 more for a man with legs, wind and a clear head, up to 500 less
+  for one who is still off balance. Leg kicks and a man on a knee use the plain line.
+- `Reaction.State.OFF_BALANCE` sits between HURT and STUMBLING, so the numbers after it moved up one.
+- Don't bring the arms out in the first frames after a hit or make the first jolt fully sideways: the elbow flips on body kicks.
+- Before and after in 144 CPU fights: knockdowns a fight the same (3.8), a minute 1.85 > 1.60, finishes a minute 0.49 > 0.42, a fight 123 > 141 s, off
+  the fence 4.7 > 8.5 times a fight. If the owner finds that last one too much: `CAGE_*` / `OFF_PER_FENCE`.
+- To tune: the `OFF_*` block in `FightConfig.gd`; for the look `LEAN`, `HIPS_OUT`, `ARM_CIRCLE`, `WIDE_M` in `BalanceSway.gd`.
+
+**Corner walk**
+- 1.8 m/s (was 1.2), about 2.6 steps a second: the speed comes from quicker steps, not longer ones. From the middle both are in their corners 2.0 s after
+  the bell (was 2.6). `CornerWalk.PACE` must match `CORNER_WALK_MM`, and `HALF_STEP` = `PACE * STEP_S * AHEAD`.
+- How long he turns first depends on how far round he has to go (`_turn_head_start`). Going round the other man he straightens out over
+  `CORNER_PASS_EASE_MM`; without that his direction snaps in one frame and the feet can't follow.
+- `feet()` steps early when he speeds up or is already over his front foot on a bend. If you change `REST_WALK_OUT_FRAMES`: he needs about 85 frames.
+
+**The fence**
+- The cause of the foot through the cage: the sim stopped him on a circle (3450 mm), the cage has eight sides whose middles are 3511 mm out. So on a side
+  his middle was 6 cm from the fence, and nothing in the rig knew the fence was there.
+- The fence is `sim/Cage.gd` (eight sides, integers). Never use a circle for it. `RING_RADIUS_MM` is the distance to a corner.
+- The sim keeps his middle 350 mm off it; the rig closes the stance up by what is missing (`world/Footprint.gd`). Any new code that places a foot goes
+  through `_room_to_stand` (world) or `_off_the_fence` (body space), after everything else that moves the foot. A foot with its toes pointed (round
+  kicks) is measured again as it is drawn (`_drawn_past_fence`, from the middle of the foot, not the ankle), and in front of him the toes only point as far as there is room for.
+
+**Delayed KO and the ragdoll's legs (look only; the rules, the odds and "it counts when it lands" are untouched)**
+- `world/DelayedKO.gd` decides every physics step what he tries (where his feet press, when he steps, trunk, arms, when a knee gives), `_drive_ko` does it.
+  Four ways to struggle, picked from the knockout itself: on his heels, one weak leg, pitching forward, turned round by a hook. No canned sway: he goes
+  because his steps come later and land shorter.
+- The ragdoll's hip joint comes from the thigh, not from the standing pose. It was up to 22 cm away, and the physics fighting that gap is what bent knees
+  backwards and threw legs about. Hips have their own soft limits (`hip_angles`, `_hip_stop`), ankles are loose (`_ankles`).
+- Helping him over needs a speed limit: `KO_TOPPLE_SPIN` (his trunk) and `FEET_OUT_SPEED` (his feet sliding out). Without them he was thrown head first off
+  his own knees with a leg in the air (a foot 69 cm up on average, now 18). Once sunk on his knees he doesn't get up again (`DelayedKO.sunk`).
+- Physics is chaotic: judge a change over 20 or more falls, and look at film as well as the checks.
+
+**Tests:** new `check_balance` (60 fps only), `check_cage_feet` (60 and 144; `CAGE_PART` = back, circle, strikes, hurt, knee, turns, fight), `check_ragdoll_legs`
+(60), `check_leg_kicks` (60 and 144). 13 new sim tests. Limits changed: the corner walk's top speed 1.7 to 2.0 m/s (asked for); `_hook_on` measures the whole distance moved, not only
+straight back; the fence tests use the real shape; "his hands hang" in `check_ko_stumble` looks at the last part (his arms come out first now).
+
+**Open:** hit hard on the fence, his head (and at times a glove) still goes through the chain link, as before. A few delayed KOs reach the canvas a little
+late or stay propped on the fence. None of it has been played by the owner yet.
+Final run (23 Dec 2026): 255 of 255 sim tests; 97 of 99 jobs clean. Not clean: `check_gloves` fights (glove in glove 10.8 cm, 8 of 15532 looks past the
+limit; 0.0.11 fails the same check on wrist and trunk instead) and `check_menu_buttons` "pad 0 is player 1" (0.0.11 fails it too). At 144 fps
+`check_cage_feet` 35 of 35 and `check_leg_kicks` 20 of 20.
 
 ## Presentation (not part of the deterministic sim)
 

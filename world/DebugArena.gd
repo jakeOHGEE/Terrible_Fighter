@@ -93,6 +93,7 @@ var pads_override: Array[int] = [] # non-empty replaces the connected-controller
 var _rigs: Array[FighterRig] = []
 # Render interpolation: sim runs at 60 Hz, the screen may run faster. Positions are drawn
 # between the previous and current tick so movement stays smooth at any refresh rate.
+var _tick_held: bool = false # the last tick was part of an impact freeze: nothing moved in it
 var _prev_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _curr_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 var _render_pos: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
@@ -476,6 +477,7 @@ func _physics_process(_delta: float) -> void:
 func _advance(p1: int, p2: int) -> void:
 	for i: int in 2:
 		_prev_pos[i] = _curr_pos[i]
+	_tick_held = sim.state.hitstop > 0
 	var events: Array[Dictionary] = sim.step(p1, p2)
 	for i: int in 2:
 		_curr_pos[i] = _world_pos(sim.fighter(i))
@@ -496,7 +498,8 @@ func _process(delta: float) -> void:
 		return
 	# Hold the exact pose during the impact freeze (no interpolation back and forth).
 	var frozen: bool = sim.state.hitstop > 0
-	var alpha: float = 1.0 if paused or frozen else Engine.get_physics_interpolation_fraction()
+	# (The tick that ends the freeze moves nobody either: drawn as a step, every strike went back a frame and played it again.)
+	var alpha: float = 1.0 if paused or frozen or _tick_held else Engine.get_physics_interpolation_fraction()
 	if _show_root != null and _show_root.visible:
 		_show_rig.reduced_motion = reduced_motion
 		_show_rig.update_visual(_show_state, _show_pos, _show_face, 1.0, delta, false)

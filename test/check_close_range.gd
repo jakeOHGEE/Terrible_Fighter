@@ -17,6 +17,7 @@ const FI := preload("res://sim/FightInput.gd")
 const PadInput := preload("res://world/PadInput.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const Cfg := preload("res://sim/FightConfig.gd")
+const Cage := preload("res://sim/Cage.gd")
 const HeadMove := preload("res://sim/HeadMove.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const Reach := preload("res://test/check_reach.gd")
@@ -294,14 +295,14 @@ func _push() -> void:
 	# Backed onto the fence: he stops there.
 	for gap_mm: int in [60, 250]:
 		await _setup(720)
-		scene.sim.fighter(1).pos_y = -(Cfg.RING_RADIUS_MM - gap_mm)
+		scene.sim.fighter(1).pos_y = -(Cage.corner_mm(Cfg.FIGHTER_RADIUS_MM) - gap_mm)
 		scene.sim.fighter(0).pos_y = scene.sim.fighter(1).pos_y + 720
 		scene._snap_fighters()
 		var out: float = 0.0
 		for k in range(1, 70):
 			await _step(FI.PUSH_OFF_CHORD if k == 2 else 0, 0)
 			out = maxf(out, Vector2(scene._rigs[1].global_position.x, scene._rigs[1].global_position.z).length())
-		_check(out <= float(Cfg.RING_RADIUS_MM) / 1000.0 + 0.002, "%d mm off the fence: pushed onto it, never through (%.2f m from the middle)" % [gap_mm, out])
+		_check(out <= float(Cage.corner_mm(Cfg.FIGHTER_RADIUS_MM)) / 1000.0 + 0.002, "%d mm of room behind him: pushed onto the fence, never through (%.2f m from the middle)" % [gap_mm, out])
 
 
 # ------------------------------------------------------------------ push-off on L3

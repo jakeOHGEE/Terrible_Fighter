@@ -16,10 +16,25 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 
 ## 3. Delayed KO
 - [ ] Watch CPU vs CPU until there's a KO (not a TKO). The overlay log says whether the delayed roll came up
-      (about 1 in 8). If it did, he sways on his feet for 1.5-3 s, then falls.
+      (about 1 in 8). If it did, he fights to stay up for 1.5-3 s: arms out, catch steps that get later and shorter, a knee
+      that gives, arms dropping. Then he goes down. Several of them should not all look the same.
 - [ ] The drift looks like a man who's out, not like sliding.
-- [ ] Caught in the middle of a kick, his leg comes down first: he stands on both feet, hands hanging, rocking,
-      before he falls. He doesn't hang there on one leg.
+- [ ] Caught in the middle of a kick, his leg comes down first: he stands on both feet before he falls. He doesn't hang
+      there on one leg.
+- [ ] In any knockdown his legs fold like legs: no knee bending backwards or sideways, no leg flying up in the air.
+
+## 3b. Losing his balance
+- [ ] Push him off from close (L3 / F): a short check step, then he is set again.
+- [ ] Rattle him with hooks, then land another big one: he stumbles the way it drove him, arms out, "FIGHTS TO STAY UP",
+      and finds his stance. Hit him clean while he stumbles and he goes down much more easily.
+- [ ] When the CPU does it to you, holding guard doesn't feel stuck.
+
+## 3c. Kicks, the fence and the corner walk
+- [ ] Leg kicks (A and B) from close, from range, missing, several in a row, and into the low guard (Tab until the dummy
+      blocks): the knee leads, nothing snaps or twitches, and the foot stays low when he checks it.
+- [ ] Round kicks: the standing foot turns before the leg opens, and he stands up on that leg. Teeps push, they don't swing.
+- [ ] Walk straight back into the middle of a fence side, then into a corner, and circle along it: no foot through the fence.
+- [ ] At the bell both walk briskly to their corners, no sliding; on the wrong sides they go round each other in a curve.
 
 ## 4. Leg sweeps
 - [ ] Kick the legs and watch "Sweep meter". It fills with clean leg kicks and drains when you stop.

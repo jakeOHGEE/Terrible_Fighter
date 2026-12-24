@@ -13,6 +13,7 @@ const HeadMove := preload("res://sim/HeadMove.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
+const Cage := preload("res://sim/Cage.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
@@ -2812,7 +2813,7 @@ static func test_heavies_hit_harder_and_walk_slower() -> String:
 
 static func test_knocked_into_cage_bounces() -> String:
 	var sim: FightSim = make_sim(850)
-	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
+	var limit: int = Cage.corner_mm(Cfg.FIGHTER_RADIUS_MM) # (the y axis runs into a corner)
 	# Put P2 with his back to the fence and teep him into it.
 	sim.fighter(1).pos_y = -(limit - 60)
 	sim.fighter(0).pos_y = -(limit - 60) + 1050
@@ -3029,12 +3030,131 @@ static func test_spamming_pauses_recovery() -> String:
 static func test_ring_keeps_fighters_inside() -> String:
 	var sim: FightSim = make_sim(2000)
 	run(sim, 600, {}, {}, FightInput.MOVE_BACK, FightInput.MOVE_BACK)
-	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
 	for i: int in 2:
 		var f: FighterState = sim.fighter(i)
-		var r: int = int(sqrt(float(f.pos_x * f.pos_x + f.pos_y * f.pos_y)))
-		if r > limit + 1:
-			return "fighter %d left the ring (r=%d)" % [i, r]
+		if Cage.gap(f.pos_x, f.pos_y) < Cfg.FIGHTER_RADIUS_MM:
+			return "fighter %d left the ring (%d mm from the fence)" % [i, Cage.gap(f.pos_x, f.pos_y)]
+	return ""
+
+
+## Somewhere outside or inside, in every direction: held inside the real, eight-sided fence, at the nearest spot, and the
+## same (mirrored) answer whichever of the eight sides or corners it is.
+static func test_the_fence_has_eight_sides() -> String:
+	var keep: int = Cfg.FIGHTER_RADIUS_MM
+	for x: int in range(-5200, 5201, 137):
+		for y: int in range(-5200, 5201, 143):
+			var at: Array[int] = Cage.hold(x, y, keep)
+			if Cage.gap(at[0], at[1]) < keep:
+				return "(%d, %d) is put %d mm from the fence" % [x, y, Cage.gap(at[0], at[1])]
+			if Cage.gap(x, y) >= keep:
+				if at[0] != x or at[1] != y:
+					return "(%d, %d) is inside and should be left alone" % [x, y]
+			else:
+				if Cage.gap(at[0], at[1]) > keep + 3:
+					return "(%d, %d) is pulled %d mm away from the fence" % [x, y, Cage.gap(at[0], at[1])]
+				# It comes straight in: the way out points from there to where it was.
+				var bx: int = x - at[0]
+				var by: int = y - at[1]
+				var d: int = CombatMath.isqrt(bx * bx + by * by)
+				if d > 200 and (bx * at[2] + by * at[3]) / d < 920:
+					return "(%d, %d) is moved sideways, to (%d, %d)" % [x, y, at[0], at[1]]
+			var turned: Array[int] = Cage.hold(-x, -y, keep)
+			var flipped: Array[int] = Cage.hold(y, x, keep)
+			for k: int in 4:
+				if turned[k] != -at[k] or flipped[k] != at[[1, 0, 3, 2][k]]:
+					return "(%d, %d): not the same seen from the other side" % [x, y]
+	# The middle of a side is nearer than a corner, and both can be reached.
+	if Cage.corner_mm(keep) - (Cage.SIDE_MM - keep) < 200 or Cage.corner_mm(keep) < Cfg.RING_RADIUS_MM - keep - 60:
+		return "a corner should stay a corner (%d mm from the middle)" % Cage.corner_mm(keep)
+	for r: Array in [[0, 0, 1, 0, Cage.corner_mm(keep)], [0, 0, 5, 12, 3170], [0, 3000, 0, 7, Cage.corner_mm(keep) - 3000], [0, 3000, 0, -7, Cage.corner_mm(keep) + 3000]]:
+		var room: int = Cage.room(r[0], r[1], r[2], r[3], keep)
+		if absi(room - int(r[4])) > 12:
+			return "from (%d, %d) toward (%d, %d) there is %d mm of room, not %d" % [r[0], r[1], r[2], r[3], room, r[4]]
+	return ""
+
+
+## Every place a fight puts a man on its own is well inside it.
+static func test_marks_are_inside_the_fence() -> String:
+	var marks: Array = []
+	for i: int in 2:
+		marks.append(FightState.start_mark(i))
+		marks.append(FightState.rest_mark(i))
+		marks.append([0, Cfg.CORNER_RESET_MM if i == 0 else -Cfg.CORNER_RESET_MM])
+	var sim: FightSim = make_sim(900)
+	for deg: int in range(0, 360, 15):
+		sim.fighter(1).pos_x = int(3000.0 * sin(deg_to_rad(deg)))
+		sim.fighter(1).pos_y = int(3000.0 * cos(deg_to_rad(deg)))
+		marks.append(sim._neutral_spot(sim.fighter(1)))
+	for at: Array in marks:
+		if Cage.gap(at[0], at[1]) < Cfg.FIGHTER_RADIUS_MM + 300:
+			return "the mark at (%d, %d) is %d mm from the fence" % [at[0], at[1], Cage.gap(at[0], at[1])]
+	return ""
+
+
+## Walked back, pressed and shoved into it from every direction: never through it, always up against it, no jumping about
+## there, and the same fight turned half round for the other man.
+static func test_nobody_leaves_the_cage_from_any_direction() -> String:
+	for deg: int in range(0, 360, 9):
+		var sims: Array[FightSim] = [make_sim(900), make_sim(900)]
+		var x: int = int(2700.0 * sin(deg_to_rad(deg)))
+		var y: int = int(2700.0 * cos(deg_to_rad(deg)))
+		for k: int in 2:
+			var s: int = 1 if k == 0 else -1
+			sims[k].fighter(k).pos_x = x * s
+			sims[k].fighter(k).pos_y = y * s
+			sims[k].fighter(1 - k).pos_x = x * 6 / 10 * s
+			sims[k].fighter(1 - k).pos_y = y * 6 / 10 * s
+		var last: Vector2i = Vector2i.ZERO
+		for k: int in 260:
+			var back: int = FightInput.MOVE_BACK | (FightInput.MOVE_LEFT if k > 120 and k < 190 else 0)
+			var on: int = FightInput.MOVE_FWD if k % 90 > 20 else (FightInput.TEEP_CHORD if k % 90 == 1 else 0)
+			sims[0].step(back, on)
+			sims[1].step(on, back)
+			var f: FighterState = sims[0].fighter(0)
+			var g: FighterState = sims[1].fighter(1)
+			for i: int in 2:
+				if Cage.gap(sims[0].fighter(i).pos_x, sims[0].fighter(i).pos_y) < Cfg.FIGHTER_RADIUS_MM:
+					return "%d deg, frame %d: fighter %d is through the fence" % [deg, k, i]
+			if f.pos_x != -g.pos_x or f.pos_y != -g.pos_y:
+				return "%d deg, frame %d: P1 and P2 come out differently (%d, %d against %d, %d)" % [deg, k, f.pos_x, f.pos_y, -g.pos_x, -g.pos_y]
+			var here: Vector2i = Vector2i(f.pos_x, f.pos_y)
+			if k > 0 and (here - last).length() > float(Cfg.PUSH_SLIDE_MAX_MM + Cfg.WALK_BACK_MM + 5):
+				return "%d deg, frame %d: he jumps %d mm" % [deg, k, int((here - last).length())]
+			last = here
+			if k == 89 and Cage.gap(f.pos_x, f.pos_y) > Cfg.FIGHTER_RADIUS_MM + 60:
+				return "%d deg: he should be up against the fence, not %d mm off it" % [deg, Cage.gap(f.pos_x, f.pos_y)]
+	return ""
+
+
+## Knocked into a side he comes off that side; into a corner, straight back out of it.
+static func test_bounce_goes_by_the_side_he_hits() -> String:
+	for c: Array in [["a side", 22.5, Vector2(0, 1), 22.5], ["a side, at a slant", 22.5, Vector2(0.6, 0.6), 22.5], ["a side the other way", 202.5, Vector2(0, -1), 202.5],
+			["the corner on the axis", 0.0, Vector2(0, 1), 0.0], ["the corner between", 45.0, Vector2(0.7, 0.7), 45.0]]:
+		var sim: FightSim = make_sim(2000)
+		var f: FighterState = sim.fighter(1)
+		var out: Vector2 = Vector2(sin(deg_to_rad(c[1])), cos(deg_to_rad(c[1])))
+		var r: float = float(Cage.corner_mm(Cfg.FIGHTER_RADIUS_MM) if fmod(float(c[1]), 45.0) == 0.0 else Cage.SIDE_MM - Cfg.FIGHTER_RADIUS_MM) - 10.0
+		f.pos_x = int(out.x * r)
+		f.pos_y = int(out.y * r)
+		var push: Vector2 = (c[2] as Vector2) * 400.0
+		f.push_x = int(push.x)
+		f.push_y = int(push.y)
+		var hit: Dictionary = {}
+		var before: Vector2 = push
+		for k: int in 6:
+			before = Vector2(f.push_x, f.push_y)
+			hit = find(sim.step(0, 0), "cage")
+			if not hit.is_empty():
+				break
+		if hit.is_empty():
+			return "%s: he should bounce" % c[0]
+		var kept: Vector2 = Vector2(f.push_x, f.push_y)
+		if kept.dot(out) >= 0.0:
+			return "%s: he should come back off it (%s)" % [c[0], kept]
+		# What he had along the fence carries on.
+		var tang: Vector2 = out.orthogonal()
+		if absf(kept.dot(tang) - before.dot(tang) * 0.75) > 25.0:
+			return "%s: he should keep sliding along it (%.0f, was %.0f)" % [c[0], kept.dot(tang), before.dot(tang)]
 	return ""
 
 
@@ -4751,7 +4871,7 @@ static func test_push_off_makes_room() -> String:
 
 
 static func test_push_off_and_the_fence() -> String:
-	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
+	var limit: int = Cage.corner_mm(Cfg.FIGHTER_RADIUS_MM) # (the y axis runs into a corner)
 	for room: int in [0, 60, 200, 400, 900]:
 		var r: Dictionary = _pushed(700, limit - 350 - room)
 		if find(r["ev"], "pushed").is_empty():

@@ -15,6 +15,7 @@ const FightInput := preload("res://sim/FightInput.gd")
 const FighterState := preload("res://sim/FighterState.gd")
 const FightState := preload("res://sim/FightState.gd")
 const CombatMath := preload("res://sim/CombatMath.gd")
+const Cage := preload("res://sim/Cage.gd")
 const Scoring := preload("res://sim/Scoring.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 const Cuts := preload("res://sim/Cuts.gd")
@@ -707,8 +708,8 @@ func _separate() -> void:
 		dy = -1
 		d = 1
 	var overlap: int = Cfg.MIN_SEPARATION_MM - d
-	var push_a: int = overlap / 2
-	var push_b: int = overlap - push_a
+	var push_a: int = (overlap + 1) / 2 # the same for both: an odd millimetre always went to the second one
+	var push_b: int = push_a
 	a.pos_x -= dx * push_a / d
 	a.pos_y -= dy * push_a / d
 	b.pos_x += dx * push_b / d
@@ -717,16 +718,14 @@ func _separate() -> void:
 
 func _clamp_to_ring(i: int, events: Array[Dictionary]) -> void:
 	var f: FighterState = fighter(i)
-	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
-	var d2: int = f.pos_x * f.pos_x + f.pos_y * f.pos_y
-	if d2 <= limit * limit:
+	if Cage.gap(f.pos_x, f.pos_y) >= Cfg.FIGHTER_RADIUS_MM:
 		return
-	var d: int = CombatMath.isqrt(d2)
-	f.pos_x = f.pos_x * limit / d
-	f.pos_y = f.pos_y * limit / d
-	# Knocked into the fence: the remaining knockback bounces back off it.
-	var nx: int = f.pos_x * 1000 / limit   # outward normal x1000
-	var ny: int = f.pos_y * 1000 / limit
+	var at: Array[int] = Cage.hold(f.pos_x, f.pos_y, Cfg.FIGHTER_RADIUS_MM)
+	f.pos_x = at[0]
+	f.pos_y = at[1]
+	# Knocked into the fence: the remaining knockback bounces back off the side (or the corner) he hit.
+	var nx: int = at[2]   # outward normal x1000
+	var ny: int = at[3]
 	var outward: int = (f.push_x * nx + f.push_y * ny) / 1000
 	if outward > 20:
 		var k: int = outward * (1000 + Cfg.CAGE_RESTITUTION) / 1000
@@ -1213,13 +1212,7 @@ func _apply_push_off(a_idx: int, d_idx: int, events: Array[Dictionary]) -> void:
 
 ## How far d can go straight away from a before he has the fence at his back (mm).
 func _room_behind(a: FighterState, d: FighterState) -> int:
-	var dx: int = d.pos_x - a.pos_x
-	var dy: int = d.pos_y - a.pos_y
-	var dist: int = maxi(1, CombatMath.isqrt(dx * dx + dy * dy))
-	var limit: int = Cfg.RING_RADIUS_MM - Cfg.FIGHTER_RADIUS_MM
-	var along: int = (d.pos_x * dx + d.pos_y * dy) / dist
-	var inside: int = maxi(0, limit * limit - d.pos_x * d.pos_x - d.pos_y * d.pos_y)
-	return maxi(0, CombatMath.isqrt(along * along + inside) - along)
+	return Cage.room(d.pos_x, d.pos_y, d.pos_x - a.pos_x, d.pos_y - a.pos_y, Cfg.FIGHTER_RADIUS_MM)
 
 
 ## Which way he moved his head into this strike (for the message, and the CPU's memory).

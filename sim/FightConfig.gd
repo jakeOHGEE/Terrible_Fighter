@@ -10,7 +10,7 @@ extends RefCounted
 const TICK_RATE: int = 60
 
 # Space (mm). Sim is a flat 2D floor seen from above: sim x = world x, sim y = world z.
-const RING_RADIUS_MM: int = 3800  # 25 ft cage (was 4600, a 30 ft one)
+const RING_RADIUS_MM: int = 3800  # 25 ft cage (was 4600, a 30 ft one): out to its corners. Where the fence is: Cage.gd
 const FIGHTER_RADIUS_MM: int = 350
 const MIN_SEPARATION_MM: int = 650
 const START_DISTANCE_MM: int = 2400
