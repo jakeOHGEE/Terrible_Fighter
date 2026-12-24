@@ -12,6 +12,13 @@ const STEPS_MAX: int = 8
 const PUSHES: int = 8           # times it is pushed out per step (two parts of him can meet in a corner)
 
 
+## Where two lines (a - b and c - d, m) are nearest: [on the first, on the second]. Godot's own takes them for parallel when they are
+## as short as a glove (its measure of that is in metres to the fourth), and was up to 5 cm off: asked in centimetres it is right.
+static func nearest(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> PackedVector3Array:
+	var p: PackedVector3Array = Geometry3D.get_closest_points_between_segments(a * 100.0, b * 100.0, c * 100.0, d * 100.0)
+	return PackedVector3Array([p[0] * 0.01, p[1] * 0.01])
+
+
 ## The deepest of these points (world, each a ball of radius `r`) in `him`: [depth m, way out (world), which point], depth <= 0: clear
 ## by that much, as far as can be told. `also`: more things in the way, capsules [end, end, radius] (world).
 static func deepest(him: Node3D, pts: PackedVector3Array, r: PackedFloat32Array, parts: Array, also: Array = []) -> Array:

@@ -96,8 +96,9 @@ func _sweep(leg: Array, name: String, wc: int, step: int) -> void:
 	var longest: float = 0.0
 	var off_hip: float = 0.0
 	var surge: bool = true
-	# (Walking in and stepping through it cover about 445 mm.)
-	for start: int in range(range_mm + 445 - 325, range_mm + 445 + 130, step):
+	# (Walking in and gliding on through it cover about this much; the right one takes longer.)
+	var covers: int = 525 if leg[0] == "left" else 575
+	for start: int in range(range_mm + covers - 325, range_mm + covers + 130, step):
 		var r: Dictionary = await _throw(leg, start, WALK)
 		surge = surge and bool(r["surge"])
 		longest = maxf(longest, float(r["long"]))

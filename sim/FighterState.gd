@@ -54,6 +54,7 @@ var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if
 var last_move: int = MoveDB.NONE # previous strike (for combo flow)
 var since_move: int = 0        # frames since last_move finished
 var move_step: int = 0         # how far this follow-up punch steps in behind the last one (mm, PUNCH_CHAIN_STEP_MM)
+var move_gone: int = 0         # how much of this strike's step-in his feet have really made (mm): only walking forward. HeadMove.press is the rest
 var chain_len: int = 0         # strikes in the current combination (1 = single shot)
 var chain_hits: int = 0        # clean hits landed in the current combination
 
@@ -98,6 +99,8 @@ var move_way: int = 0          # how his strike got on against a raised guard (G
 var walk_t: int = 0            # frames he has been walking to a corner or back out of it (0 = he isn't)
 var walk_x: int = 0            # ...where to
 var walk_y: int = 0
+var walk_vx: int = 0           # ...and how he is going right now (1/16 mm per frame)
+var walk_vy: int = 0
 var check_cd: int = 0          # frames until the next leg check can happen
 var caught_leg: int = 0        # frames left with the kicking leg held by the opponent
 var caught_age: int = 0        # frames since this kick was caught (0 = it wasn't): his hands drop, then he can guard again
@@ -136,6 +139,10 @@ var push_y: int = 0
 var knockdowns: int = 0        # whole fight
 var round_knockdowns: int = 0  # this round (3 = TKO)
 var kd_timer: int = 0
+var fall_t: int = 0            # frames of his fall left: his head and chest can still be got at (Cfg.FALL_*)
+var fall_total: int = 0        # ...of this many
+var kd_chip: Array[int] = [0, 0] # head, body: what punches took off him on his way down this time (Cfg.KD_CHIP_*)
+var react_t: int = 0           # the other one is down: frames until he has taken it in and turns away (Cfg.KD_REACT_*)
 var is_ko: int = 0
 var damage_dealt: int = 0
 
@@ -153,7 +160,7 @@ func copy_from(o: Object) -> void:
 	move_hit_done = o.move_hit_done; move_connected = o.move_connected
 	move_slow = o.move_slow; move_ticks = o.move_ticks
 	move_windup_pm = o.move_windup_pm; move_flow = o.move_flow; last_move = o.last_move
-	since_move = o.since_move; move_step = o.move_step; chain_len = o.chain_len; chain_hits = o.chain_hits
+	since_move = o.since_move; move_step = o.move_step; move_gone = o.move_gone; chain_len = o.chain_len; chain_hits = o.chain_hits
 	guard_break_age = o.guard_break_age; evade_age = o.evade_age
 	evade_buf = o.evade_buf; evade_buf_frames = o.evade_buf_frames
 	head_x = o.head_x; head_y = o.head_y; head_px = o.head_px; head_py = o.head_py; seen_x = o.seen_x; seen_y = o.seen_y; head_zone = o.head_zone
@@ -164,6 +171,8 @@ func copy_from(o: Object) -> void:
 	recent_damage = o.recent_damage; kd_damage = o.kd_damage; kd_protect = o.kd_protect
 	head_regen_delay = o.head_regen_delay
 	arms_low = o.arms_low; arm_off = o.arm_off.duplicate(); move_way = o.move_way; walk_t = o.walk_t; walk_x = o.walk_x; walk_y = o.walk_y
+	walk_vx = o.walk_vx; walk_vy = o.walk_vy
+	fall_t = o.fall_t; fall_total = o.fall_total; kd_chip = o.kd_chip.duplicate(); react_t = o.react_t
 	face_wear = o.face_wear.duplicate(); face_bleed = o.face_bleed.duplicate()
 	guard_age = o.guard_age; check_cd = o.check_cd; caught_leg = o.caught_leg; caught_age = o.caught_age; slip_timer = o.slip_timer
 	kneel_timer = o.kneel_timer
@@ -201,9 +210,10 @@ func to_ints() -> PackedInt64Array:
 		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
 		arms_low, move_way, walk_t, walk_x, walk_y, move_feint,
-		off_bal, off_total, off_sev, off_x, off_y, move_step, off_guard,
+		off_bal, off_total, off_sev, off_x, off_y, move_step, move_gone, off_guard,
+		walk_vx, walk_vy, fall_t, fall_total, react_t,
 	])
-	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed]:
+	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed, kd_chip]:
 		for v: int in cuts:
 			out.append(v)
 	return out

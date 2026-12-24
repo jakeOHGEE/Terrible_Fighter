@@ -45,7 +45,10 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Get hit by a combination and hold guard: it comes up after two to four clean ones.
 - [ ] Knock him out in the middle of a combination and keep pressing: up to a few more land while he goes down, then the man standing stops, holds his guard, and the summary comes up.
       Nothing of it shows on the summary. No punch goes through him or hits the air from far away.
-- [ ] Knock him out and press nothing: he just stands there, as before.
+- [ ] Knock him out and press nothing: he just stands there, watches him go down and lowers his hands.
+- [ ] A knockout is a fall you can follow: his legs fold and he tips over. Not a drop, and he never hangs in the air.
+- [ ] Knock him down (not out) and keep pressing: up to three more punches land while he falls and cost him a little. Once he is on the canvas nothing more comes out.
+- [ ] Knock him down and press nothing: he finishes his punch, looks at him, then turns round and walks. No spin on the spot, no sliding, and not to the second the same every time.
 ## 4. Leg sweeps
 - [ ] Kick the legs and watch "Sweep meter". It fills with clean leg kicks and drains when you stop.
 - [ ] About one leg kick a second on an idle dummy: he often gets swept after 5 or so. Much faster or
@@ -210,3 +213,13 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] Let it hit you a few times in a row. It should keep the same pace, not suddenly swarm you.
 - [ ] Stand still. It should still walk up to you and hit you. Tell us if it looks asleep.
 - [ ] Then play Prospect. Tell us if the jump is too big.
+
+## Standing still means standing still, and new low kicks (Fixlist #54)
+- [ ] Stand still and throw each punch, kick and push kick, one at a time. Your feet stay on the spot. The body still goes into it and comes back.
+- [ ] Stand still and throw a jab, cross, hook, cross. The first ones land, then he is knocked out of reach. Does that feel right, or too short?
+- [ ] The same holding forward: you go in after him.
+- [ ] Walk forward and throw a push kick (LT + RB + A or B). You glide on through it and the foot goes along. Let the stick go as you press: it should still glide.
+- [ ] Low kicks (A and B) from standing, walking in, circling both ways, and behind a jab and cross. The hip turns over, the arm swings down past the hip, the leg folds before it comes down.
+- [ ] Six low kicks in a row: no two quite the same, none of them odd.
+- [ ] Let him check one (tap low guard): the kick stops at the shin, nothing snaps.
+- [ ] Watch two CPUs fight for a round. They no longer creep into each other while they punch. Do they stand too far apart now?

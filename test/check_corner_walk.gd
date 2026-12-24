@@ -216,7 +216,8 @@ func _verdict(a: Dictionary, what: String) -> void:
 		_check(true, "%s: hardly had to walk" % what)
 		return
 	var secs: float = float(a["n"]) / 60.0
-	var rate: float = float(a["steps"]) / secs
+	# (On a walk of a couple of steps one more or less makes a rate of its own: the one he sets off with doesn't count there.)
+	var rate: float = float(int(a["steps"]) - (1 if float(a["dist"]) < 2.0 and int(a["steps"]) > 3 else 0)) / secs
 	var face: float = float(a["face"]) / float(a["n"])
 	_check(face < 15.0 and float(a["top"]) < 2.0 and (float(a["dist"]) < 1.5 or float(a["top"]) > 1.6), "%s: faces the way he walks (%.0f deg off), %.1f m at up to %.1f m/s" % [what, face, a["dist"], a["top"]])
 	_check(float(a["slide"]) < 0.004 and int(a["air2"]) == 0 and int(a["same"]) <= 1 and float(a["far"]) < 0.58,

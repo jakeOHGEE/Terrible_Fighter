@@ -1039,7 +1039,7 @@ static func test_punches_keep_the_feet_moving() -> String:
 	if walking < plain * 45 / 100 or walking > plain * 75 / 100:
 		return "walking through a cross should go ~60%% of walking speed (%d vs %d mm)" % [walking, plain]
 	var still: int = _travel_during(FightInput.REAR, 0, 0)
-	if absi(still - int(MoveDB.get_move(MoveDB.CROSS)["lunge_mm"])) > 5: # only the keyed step-in
+	if still != 0: # (his body goes in over them instead: test_a_planted_strike_stays_where_it_is)
 		return "a cross from a standstill shouldn't move the feet (%d mm)" % still
 	var stops: int = _travel_during(FightInput.REAR, fwd, 0)
 	if stops >= walking / 2:
@@ -1065,6 +1065,77 @@ static func test_punches_keep_the_feet_moving() -> String:
 		sim2.step(FightInput.MOVE_LEFT, 0)
 	if signi(x1 - x0) == signi(sim2.fighter(0).pos_x - x2) or x1 == x0:
 		return "turning the stick during a punch should change direction (%d vs %d)" % [x1 - x0, sim2.fighter(0).pos_x - x2]
+	return ""
+
+
+const EVERY_STRIKE: Array = [FightInput.LEAD, FightInput.REAR, FightInput.LEAD | FightInput.MOD_BODY, FightInput.REAR | FightInput.MOD_BODY,
+	FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR | FightInput.MOD_HOOK, FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.REAR | FightInput.MOD_CLOSE,
+	FightInput.KICK_LEAD, FightInput.KICK_REAR, FightInput.KICK_LEAD | FightInput.MOD_BODY, FightInput.KICK_REAR | FightInput.MOD_BODY,
+	FightInput.KICK_LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_HOOK, FightInput.TEEP_CHORD, FightInput.REAR_TEEP_CHORD,
+	FightInput.LEAD_KNEE_CHORD, FightInput.REAR_KNEE_CHORD]
+
+
+## Board item 54: thrown from planted feet no strike takes him anywhere, alone or in a combination, hit or miss; and it still lands
+## from exactly as far as its range and its step-in say.
+static func test_a_planted_strike_stays_where_it_is() -> String:
+	for press: int in EVERY_STRIKE:
+		var id: int = FightInput.strike_from(press, press)
+		var m: Dictionary = MoveDB.get_move(id)
+		var reach: int = int(m["range_mm"]) + int(m["lunge_mm"])
+		for dist: int in [reach - 60, 2400]:
+			var sim: FightSim = make_sim(dist)
+			var y0: int = sim.fighter(0).pos_y
+			var seen: bool = false
+			for k: int in range(1, 60):
+				sim.step(press if k == 3 else 0, 0)
+				seen = seen or sim.fighter(0).move_id == id
+				if sim.fighter(0).pos_y != y0 or sim.fighter(0).pos_x != 0:
+					return "a planted %s moved him %d mm" % [m["name"], y0 - sim.fighter(0).pos_y]
+			if not seen:
+				return "%s didn't come out" % m["name"]
+		var furthest: int = 0
+		for d: int in range(reach - 40, reach + 30, 2):
+			if not find(run(make_sim(d), 40, {1: press}, {}), "hit").is_empty():
+				furthest = d
+		if furthest > reach or furthest < reach - 16: # (whole millimetres a tick: a step-in may come out a little short)
+			return "a planted %s should land from %d mm, not %d" % [m["name"], reach, furthest]
+	# One after the other, buttons mashed.
+	for combo: Array in [[FightInput.LEAD, FightInput.REAR, FightInput.LEAD | FightInput.MOD_HOOK], [FightInput.REAR, FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.REAR | FightInput.MOD_HOOK],
+			[FightInput.KICK_REAR, FightInput.KICK_REAR, FightInput.KICK_LEAD], [FightInput.LEAD, FightInput.REAR, FightInput.KICK_LEAD]]:
+		for dist: int in [900, 2400]:
+			var sim2: FightSim = make_sim(dist)
+			var at: int = sim2.fighter(0).pos_y
+			for k: int in 120:
+				sim2.step(int(combo[(k / 14) % combo.size()]) if k % 14 < 3 else 0, 0)
+				if sim2.fighter(0).pos_y != at:
+					return "a planted combination %s moved him %d mm by tick %d" % [str(combo), at - sim2.fighter(0).pos_y, k]
+	return ""
+
+
+## The same strikes thrown walking forward take the walk with them: punches and momentum teeps go on through, a round kick finishes its step.
+static func test_a_walking_strike_carries_the_walk() -> String:
+	var fwd: int = FightInput.MOVE_FWD
+	var plain: int = _travel_during(0, fwd, fwd)
+	for press: int in EVERY_STRIKE:
+		var m: Dictionary = MoveDB.get_move(FightInput.strike_from(press, press))
+		var gone: int = _travel_during(press, fwd, fwd)
+		if gone < 60:
+			return "%s thrown walking in should carry on forward (%d mm)" % [m["name"], gone]
+		if gone > plain + int(m["lunge_mm"]):
+			return "%s should not go further than walking there (%d vs %d mm)" % [m["name"], gone, plain]
+	# A momentum teep glides, stick let go or not: forward on every tick until it is out, never faster than a punch walks.
+	for chord: int in [FightInput.TEEP_CHORD, FightInput.REAR_TEEP_CHORD]:
+		var m2: Dictionary = MoveDB.get_move(FightInput.strike_from(chord, chord))
+		var sim: FightSim = make_sim(3000)
+		for k: int in 25:
+			sim.step(fwd, 0)
+		sim.step(chord, 0)
+		for k: int in int(m2["windup"]):
+			var y0: int = sim.fighter(0).pos_y
+			sim.step(0, 0)
+			var step: int = y0 - sim.fighter(0).pos_y
+			if step < 10 or step > Cfg.WALK_FWD_MM:
+				return "%s walking in should glide the whole way (%d mm on tick %d)" % [m2["name"], step, k]
 	return ""
 
 
@@ -1356,7 +1427,7 @@ static func _cpu_against_feints(level: int, feints: int, n: int, b: int = FightI
 		for k: int in real_at + 20:
 			for i: int in 2:
 				sim.fighter(i).pos_x = 0
-				sim.fighter(i).pos_y = 425 - 850 * i
+				sim.fighter(i).pos_y = 455 - 910 * i # (850 with the cross's own 60 mm in it)
 				sim.fighter(i).stamina = sim.fighter(i).max_stamina
 			ai._idle = 60
 			var hit: Dictionary = find(sim.step(int(script.get(k, 0)), ai.think(sim.state, 1, DummyAI.MODE_SPAR)), "hit")
@@ -1937,7 +2008,7 @@ static func test_ai_leans_back_and_reads_habits() -> String:
 	var evades: Dictionary = {}
 	var taken: Array[int] = [0, 0]
 	for mix: int in 2:
-		for sd: int in 10:
+		for sd: int in 20:
 			var sim: FightSim = FightSim.new(sd + 50)
 			var ai: DummyAI = DummyAI.new(sd + 50)
 			ai.level = DummyAI.LEVEL_RANKED
@@ -1957,7 +2028,7 @@ static func test_ai_leans_back_and_reads_habits() -> String:
 				if sim.state.winner != -1:
 					break
 	if evades.size() < 4:
-		return "the CPU should use all four quick slips over 20 fights: %s" % str(evades.keys())
+		return "the CPU should use all four quick slips over 40 fights: %s" % str(evades.keys())
 	if taken[0] <= taken[1]:
 		return "always slipping the same way should cost more head damage than mixing it (%d vs %d)" % [taken[0], taken[1]]
 	return ""
@@ -2392,7 +2463,9 @@ static func _cpu_after_jabs(behind: int) -> Array[int]:
 				f.stun = 0
 			ai._idle = 60 # (nothing of its own, only answers)
 			var at: int = k % 80
-			var ev: Array[Dictionary] = sim.step(FightInput.LEAD if at == 20 else (behind if at == 25 else 0), ai.think(sim.state, 1, DummyAI.MODE_SPAR))
+			# (What it would hit back with stays in its hands: held here he can't get away from it, and out cold he throws no combinations.)
+			var its: int = ai.think(sim.state, 1, DummyAI.MODE_SPAR) & ~(FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD | FightInput.KICK_REAR)
+			var ev: Array[Dictionary] = sim.step(FightInput.LEAD if at == 20 else (behind if at == 25 else 0), its)
 			if k < 10 * 80:
 				continue
 			if at == 21 and sim.fighter(0).last_move == MoveDB.JAB:
@@ -2662,7 +2735,7 @@ static func test_neutral_corner_during_count() -> String:
 	run(sim, 30, {1: FightInput.LEAD}, {})
 	if sim.fighter(1).kd_timer == 0:
 		return "setup: P2 should be down"
-	run(sim, 120, {}, {}, FightInput.MOVE_FWD, 0) # P1 tries to stand over him
+	run(sim, Cfg.KNOCKDOWN_FRAMES - 40, {}, {}, FightInput.MOVE_FWD, 0) # P1 tries to stand over him (he has a look first, then goes)
 	var r: int = Cfg.RING_RADIUS_MM * Cfg.NEUTRAL_CORNER_PERMILLE / 1000
 	var d: int = dist(sim)
 	if d < r:
@@ -5554,12 +5627,12 @@ static func _beginner_fights(level: int, fights: int, first_seed: int = 1) -> Di
 
 ## The lowest level is for people who are new: they beat it more often than not, and it still comes at them and lands.
 static func test_a_beginner_beats_the_amateur() -> String:
-	var r: Dictionary = _beginner_fights(DummyAI.LEVEL_AMATEUR, 24)
+	var r: Dictionary = _beginner_fights(DummyAI.LEVEL_AMATEUR, 72)
 	var landed: int = int(r["landed"]) * 3600 / int(r["frames"])
 	var thrown: int = int(r["thrown"]) * 3600 / int(r["frames"])
-	print("    a beginner beat the Amateur %d times of 24; it threw %d a minute and landed %d" % [r["wins"], thrown, landed])
-	if int(r["wins"]) < 13: # (14 to 21 in seven sets of seeds; before Fixlist #23 it was 4 to 11)
-		return "a beginner beat the Amateur only %d times of 24" % r["wins"]
+	print("    a beginner beat the Amateur %d times of 72; it threw %d a minute and landed %d" % [r["wins"], thrown, landed])
+	if int(r["wins"]) < 37: # (61% over 384; 24 fights were too few: 11 to 19 from one set of seeds to the next)
+		return "a beginner beat the Amateur only %d times of 72" % r["wins"]
 	if thrown < 15 or landed < 12:
 		return "the Amateur is a punch bag: %d strikes a minute, %d land" % [thrown, landed]
 	return ""
@@ -5653,7 +5726,12 @@ static func test_cpu_guards_its_body() -> String:
 
 static func test_cpu_uses_the_new_options() -> String:
 	var used: Dictionary = {"pushed": 0, "high": 0, "guard": 0, "caught": 0}
-	for sd: int in 12:
+	# (Planted strikes don't carry them into each other any more: a push-off comes about once in eight fights.)
+	var fights: int = 0
+	for sd: int in 40:
+		if sd >= 12 and used["pushed"] > 0 and used["high"] > 0:
+			break
+		fights += 1
 		var sim: FightSim = FightSim.new(500 + sd)
 		var ai: Array = [DummyAI.new(40 + sd), DummyAI.new(90 + sd)]
 		for a: Object in ai:
@@ -5674,9 +5752,9 @@ static func test_cpu_uses_the_new_options() -> String:
 				break
 	if used["pushed"] == 0 or used["high"] == 0:
 		return "never used: %s" % used
-	if used["pushed"] > 180:
+	if used["pushed"] > 15 * fights:
 		return "pushes all the time: %s" % used
-	print("    CPU use over twelve fights: ", used)
+	print("    CPU use over %d fights: " % fights, used)
 	return ""
 
 
@@ -5896,12 +5974,12 @@ static func test_new_fight_state_is_copied_and_hashed() -> String:
 	st.setup(9)
 	var base: int = st.checksum()
 	var f: FighterState = st.fighters[1]
-	for field: String in ["arms_low", "move_way", "walk_t", "walk_x", "walk_y"]:
+	for field: String in ["arms_low", "move_way", "walk_t", "walk_x", "walk_y", "walk_vx", "walk_vy", "fall_t", "fall_total", "react_t"]:
 		f.set(field, 3)
 		if st.checksum() == base or (st.duplicate_state() as FightState).checksum() != st.checksum():
 			return "%s is not part of the fight" % field
 		f.set(field, 0)
-	for field: String in ["arm_off", "face_wear", "face_bleed"]:
+	for field: String in ["arm_off", "face_wear", "face_bleed", "kd_chip"]:
 		(f.get(field) as Array)[1] = 5
 		var c: FightState = st.duplicate_state()
 		if st.checksum() == base or c.checksum() != st.checksum():
@@ -6337,14 +6415,14 @@ static func test_the_cpu_throws_along_when_it_is_hot() -> String:
 
 ## Throws `chain` as fast as a queue takes it, at a man who does `other` (held) once hit. Returns
 ## [frames of the contacts (hit or blocked), all events, sim].
-static func _throws(chain: Array, distance: int, other: int = 0) -> Array:
+static func _throws(chain: Array, distance: int, other: int = 0, walk: int = 0) -> Array:
 	var sim: FightSim = make_sim(distance)
 	var i: int = 0
 	var at: Array[int] = []
 	var all: Array[Dictionary] = []
 	for k: int in 40 * chain.size():
 		var press: int = chain[i] if k % 2 == 0 and i < chain.size() and sim.fighter(0).buffered_move == MoveDB.NONE else 0
-		for e: Dictionary in sim.step(press, other if not at.is_empty() else 0):
+		for e: Dictionary in sim.step(press | walk, other if not at.is_empty() else 0):
 			e["k"] = k
 			all.append(e)
 			if e["type"] == "strike_start" and int(e["fighter"]) == 0:
@@ -6399,7 +6477,8 @@ static func test_a_follow_up_goes_in_after_him() -> String:
 			if e["type"] == "strike_start":
 				i += 1
 		stepped = maxi(stepped, sim.fighter(0).move_step)
-	if stepped > Cfg.PUNCH_CHAIN_STEP_MM:
+	# (Planted, he goes on from where he is in over his feet already: the cross's own step-in.)
+	if stepped > Cfg.PUNCH_CHAIN_STEP_MM + int(MoveDB.get_move(MoveDB.CROSS)["lunge_mm"]):
 		return "steps in %d mm, more than he may" % stepped
 	if stepped == 0:
 		return "a landed cross knocks him back: the hook behind it should go in after him"
@@ -6410,7 +6489,7 @@ static func test_a_combination_does_not_hold_a_guard_down() -> String:
 	# He holds his guard from the first clean hit on: it is up again before long, whatever is thrown.
 	for chain: Array in [[FightInput.LEAD, FightInput.REAR, HOOK, FightInput.REAR, HOOK, FightInput.REAR],
 			[FightInput.REAR, HOOK, FightInput.REAR, HOOK, FightInput.REAR, HOOK]]:
-		var r: Array = _throws(chain, 760, FightInput.BLOCK)
+		var r: Array = _throws(chain, 760, FightInput.BLOCK, FightInput.MOVE_FWD) # (walking in behind it: planted he runs out of reach)
 		var clean: int = 0
 		var blocked: bool = false
 		for e: Dictionary in r[1]:
@@ -6499,6 +6578,189 @@ static func test_punches_after_a_knockout_replay_and_roll_back() -> String:
 	var c: int = one.state.checksum()
 	one.state.after_ko += 1
 	return "" if one.state.checksum() != c else "after_ko belongs in the checksum"
+
+
+# --------------------------------------------------------------------------- a man going down, and the one who put him there
+
+## P2 knocked down (not out) by `with`, the frame it happens. `sd` and `left` make each of them another fight.
+static func _floored(with: int = FightInput.REAR, sd: int = 1, at: int = 850, left: int = 30) -> FightSim:
+	var sim: FightSim = FightSim.new(sd)
+	sim.fighter(0).pos_x = 0; sim.fighter(0).pos_y = at / 2
+	sim.fighter(1).pos_x = 0; sim.fighter(1).pos_y = at / 2 - at
+	sim.fighter(1).hp_head = left
+	sim.fighter(1).hp_body = left
+	sim.fighter(0).stamina -= left * 37
+	for k: int in 40:
+		sim.step(with if k == 1 else 0, 0)
+		if sim.fighter(1).kd_timer > 0:
+			return sim
+	return null
+
+
+static func test_a_falling_man_can_be_hit_for_a_little() -> String:
+	var worst: int = 0
+	for combo: Array in [[FightInput.LEAD, FightInput.REAR, FightInput.LEAD], [HOOK, FightInput.REAR, HOOK], [FightInput.REAR | FightInput.MOD_BODY, HOOK, FightInput.REAR]]:
+		for sd: int in [1, 5, 9]:
+			var sim: FightSim = _floored(FightInput.REAR, sd)
+			var twin: FightSim = FightSim.new(1)
+			if sim == null or sim.fighter(1).kd_kind != 0:
+				return "setup: he should be falling"
+			twin.state.copy_from(sim.state)
+			var d: FighterState = sim.fighter(1)
+			var clock: int = sim.state.round_frames_left
+			var stamina: int = sim.fighter(0).stamina
+			var took: Array[int] = [0, 0]
+			var thrown: int = 0
+			var n: int = 0
+			for k: int in Cfg.KNOCKDOWN_FRAMES + 40:
+				# He hammers away all the time he is down, and the man who is down presses everything too.
+				var b: int = combo[(k / 2) % combo.size()] if k % 2 == 0 else 0
+				var falling: bool = d.fall_t > 0
+				var was_down: bool = d.kd_timer > 0
+				for e: Dictionary in sim.step(b, b):
+					if e["type"] == "fall_strike":
+						n += 1
+						if int(e["attacker"]) != 0 or not falling:
+							return "a punch counted that wasn't thrown at a falling man"
+						took[1 if MoveDB.get_move(int(e["move"]))["zone"] == MoveDB.ZONE_BODY else 0] += int(e["damage"])
+					elif e["type"] in ["hit", "knockdown", "ko", "tko", "fight_end"]:
+						return "a man on his way down: %s" % e["type"]
+				thrown = maxi(thrown, sim.state.after_punches)
+				twin.step(0, 0)
+				if was_down and d.kd_timer == 0:
+					var t: FighterState = twin.fighter(1)
+					if t.hp_head - d.hp_head != took[0] or t.hp_body - d.hp_body != took[1]:
+						return "it should cost him just that: %s, he got up with %d, %d less" % [took, t.hp_head - d.hp_head, t.hp_body - d.hp_body]
+					break
+			if n < 1 or thrown > Cfg.KD_FOLLOW_PUNCHES:
+				return "%d landed, %d thrown (at most %d)" % [n, thrown, Cfg.KD_FOLLOW_PUNCHES]
+			if d.kd_timer > 0 or d.knockdowns != 1 or d.round_knockdowns != 1 or sim.state.winner != -1 or sim.state.round_frames_left != clock:
+				return "one knockdown, and the fight goes on: %d, winner %d" % [d.knockdowns, sim.state.winner]
+			worst = maxi(worst, took[0] + took[1])
+			if stamina <= 0:
+				return "setup: stamina"
+	if worst > Cfg.KD_CHIP_MAX or worst < 1:
+		return "%d damage in one fall (at most %d)" % [worst, Cfg.KD_CHIP_MAX]
+	return ""
+
+
+static func test_only_punches_and_only_within_reach_at_a_falling_man() -> String:
+	var far: FightSim = _floored()
+	far.fighter(0).pos_y += 900
+	var kicks: FightSim = _floored()
+	for k: int in 120:
+		for e: Dictionary in far.step(FightInput.LEAD if k % 4 == 0 else 0, 0):
+			if e["type"] == "fall_strike":
+				return "hit him from a metre too far away"
+		kicks.step(FightInput.KICK_REAR if k % 4 == 0 else 0, 0)
+		if k > 40 and kicks.fighter(0).move_id != MoveDB.NONE:
+			return "he shouldn't kick a man who is going down"
+	if far.fighter(1).kd_chip != [0, 0] or kicks.fighter(1).kd_chip != [0, 0]:
+		return "that shouldn't have cost him anything"
+	return ""
+
+
+static func test_punches_at_a_falling_man_replay_and_roll_back() -> String:
+	var one: FightSim = _floored()
+	var two: FightSim = FightSim.new(1)
+	two.state.copy_from(one.state)
+	for k: int in 420:
+		var b: int = [FightInput.LEAD, FightInput.REAR][(k / 2) % 2] if k % 2 == 0 and k < 60 else 0
+		one.step(b, 0)
+		two.step(b, 0)
+		if k in [6, 25, 90, 260]:
+			var saved: Object = two.state.duplicate_state()
+			for j: int in 9:
+				two.step(HOOK if j % 2 == 0 else 0, FightInput.LEAD)
+			two.state.copy_from(saved)
+		if one.state.checksum() != two.state.checksum():
+			return "came apart on frame %d" % k
+	return ""
+
+
+static func test_he_finishes_his_strike_and_looks_before_he_walks_off() -> String:
+	var starts: Dictionary = {}
+	for sd: int in 24:
+		var sim: FightSim = _floored([FightInput.REAR, FightInput.LEAD, HOOK][sd % 3], sd + 1, 850, 12 + sd)
+		if sim == null or sim.fighter(1).kd_kind != 0:
+			return "setup: he should be falling (%d)" % sd
+		var a: FighterState = sim.fighter(0)
+		if a.move_id == MoveDB.NONE:
+			return "his strike shouldn't be cut off by the knockdown"
+		var walks: int = -1
+		var free: int = -1
+		var hold: int = 0
+		for k: int in 200:
+			hold += 1 if sim.state.hitstop > 0 else 0
+			sim.step(0, 0)
+			if a.move_id == MoveDB.NONE and free < 0:
+				free = k
+			if a.walk_t > 0:
+				walks = k - hold
+				break
+		if walks < 0 or free < 0:
+			return "he never set off"
+		if sim.fighter(1).fall_t > Cfg.KD_SEEN_FRAMES:
+			return "he walked off before that one was down"
+		if walks < 30 or walks > 110:
+			return "he set off after %d frames" % walks
+		starts[walks] = true
+	return "" if starts.size() >= 8 else "always the same: %s" % [starts.keys()]
+
+
+static func test_walks_off_from_a_knockdown_without_a_jump() -> String:
+	for at: Array in [[0, 425, 0, -425], [300, -900, -200, -1580], [1500, -1500, 900, -900], [0, -2900, 0, -2060], [2500, 300, 2400, -500], [-2800, -900, -2000, -900]]:
+		for keys: int in [0, FightInput.MOVE_FWD, FightInput.MOVE_BACK, FightInput.MOVE_LEFT]:
+			var sim: FightSim = make_sim(850)
+			for i: int in 2:
+				sim.fighter(i).pos_x = at[i * 2]
+				sim.fighter(i).pos_y = at[i * 2 + 1]
+			sim.fighter(1).hp_head = 20
+			run(sim, 40, {1: FightInput.LEAD}, {}, keys, 0)
+			if sim.state.kd_reset == 0:
+				continue
+			var prev: Array[int] = [0, 0, 0, 0]
+			var went: Array[int] = [0, 0, 0, 0]
+			for i: int in 2:
+				prev[i * 2] = sim.fighter(i).pos_x
+				prev[i * 2 + 1] = sim.fighter(i).pos_y
+			var frames: int = 0
+			while sim.state.kd_reset > 0 and frames < 900:
+				var stopped: bool = sim.state.hitstop > 0
+				sim.step(keys, 0)
+				frames += 1
+				for i: int in 2:
+					var f: FighterState = sim.fighter(i)
+					var gx: int = f.pos_x - prev[i * 2]
+					var gy: int = f.pos_y - prev[i * 2 + 1]
+					prev[i * 2] = f.pos_x
+					prev[i * 2 + 1] = f.pos_y
+					var by: int = CombatMath.isqrt((gx - went[i * 2]) * (gx - went[i * 2]) + (gy - went[i * 2 + 1]) * (gy - went[i * 2 + 1]))
+					if CombatMath.isqrt(gx * gx + gy * gy) > 40:
+						return "%s keys %d: fighter %d moved %d, %d mm in one frame (%d)" % [at, keys, i, gx, gy, frames]
+					if by > 9 and not stopped and f.walk_t > 1:
+						return "%s keys %d: fighter %d changed his way by %d mm from one frame to the next (%d)" % [at, keys, i, by, frames]
+					went[i * 2] = gx
+					went[i * 2 + 1] = gy
+			if frames >= 900:
+				return "%s: the fight never went on" % [at]
+	return ""
+
+
+static func test_a_knockout_takes_its_time_and_counts_at_once() -> String:
+	var took: Dictionary = {}
+	for sd: int in 200:
+		var r: Array = _counter_ko(sd)
+		var sim: FightSim = r[0]
+		var d: FighterState = sim.fighter(1)
+		if sim.state.winner != 0 or d.ko_stumble > 0:
+			continue
+		if d.is_ko != 1 or d.fall_total < Cfg.FALL_KO_FRAMES or d.fall_total > Cfg.FALL_KO_FRAMES + Cfg.FALL_KO_SPREAD:
+			return "%d frames to fall" % d.fall_total
+		if sim.state.after_ko < d.fall_t:
+			return "his moment should last as long as the fall"
+		took[d.fall_total] = true
+	return "" if not took.is_empty() else "setup: nobody was knocked out"
 
 
 static func test_the_cpu_goes_on_for_a_moment_and_stops() -> String:

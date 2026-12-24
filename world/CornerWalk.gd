@@ -59,6 +59,17 @@ const GOES_FULL: float = 1.1          # ...and from here on not at his corner
 const GOES_LOOK: float = 0.7           # ...or nearly so
 const GOES_RATE: float = 14.0
 const TURN_READY: float = 16.0        # (the fight is on: at once)
+# Away from a man he has just put down: nobody is hurrying him (Cfg.KD_WALK_TURN_FRAMES).
+const EASY_OMEGA: float = 7.5
+const EASY_FAST: float = 4.4
+const EASY_READY: Vector2 = Vector2(10.0, 5.3) # back at his mark, the fight about to go on: omega, and rad/s at the most
+const EASY_LEGS_PER_S: float = 2.8
+const EASY_ARMS_PER_S: float = 1.9
+# Before that he stands there and looks at him: his hands come down some of the way, some men's more than others'.
+const WATCH_ARMS_PER_S: float = 1.3
+const WATCH_ARMS: Vector2 = Vector2(0.18, 0.72) # least, most
+const WATCH_DOWN: float = -0.3        # rad his chin comes down to look at him there
+const WATCH_OMEGA: float = 6.0
 const LEGS_PER_S: float = 4.5         # stance to stroll and back
 const ARMS_DOWN_PER_S: float = 3.0
 const ARMS_UP_PER_S: float = 2.8
@@ -159,6 +170,8 @@ const NOSE: Vector3 = Vector3(0.06, 0.66, -0.17) # the glove across it (hip spac
 
 var resting: bool = false             # no fighting right now (the break, or a count and the walk back after it): set by the arena
 var ready_soon: bool = false          # ...but it is about to start again: hands up
+var watching: bool = false            # he has put the other one down and is taking that in: set by the arena
+var unhurried: bool = false           # this walk is the one after a knockdown: set by the arena
 var legs: float = 0.0                 # 0 = his stance, 1 = strolling
 var arms: float = 0.0                 # 0 = guard, 1 = hanging
 var stride: float = 0.0               # -1..1: how far his left foot is in front of his right one, against a full step
@@ -381,9 +394,12 @@ func face(f: Object, at: Vector3, opp: Vector3, was: float, free: bool, delta: f
 	_walking = walking
 	for what: String in _then:
 		_now[what] = move_toward(_is(what), float(_then[what]), MOMENT_PER_S * delta)
-	legs = move_toward(legs, 1.0 if on else 0.0, LEGS_PER_S * delta)
+	legs = move_toward(legs, 1.0 if on else 0.0, (EASY_LEGS_PER_S if on and unhurried else LEGS_PER_S) * delta)
 	var hang: bool = resting and not ready_soon if not walking else not ready_soon and (resting or goal.length() > GUARD_AT_M)
-	arms = move_toward(arms, 1.0 if hang else 0.0, (ARMS_DOWN_PER_S if hang else ARMS_UP_PER_S) * delta)
+	if watching and not hang:
+		arms = move_toward(arms, lerpf(WATCH_ARMS.x, WATCH_ARMS.y, _dice(who, f.damage_dealt, 31)), WATCH_ARMS_PER_S * delta)
+	else:
+		arms = move_toward(arms, 1.0 if hang else 0.0, ((EASY_ARMS_PER_S if unhurried else ARMS_DOWN_PER_S) if hang else ARMS_UP_PER_S) * delta)
 	if not on:
 		stride = move_toward(stride, 0.0, 4.0 * delta)
 		swing = move_toward(swing, 0.0, 4.0 * delta)
@@ -412,13 +428,17 @@ func face(f: Object, at: Vector3, opp: Vector3, was: float, free: bool, delta: f
 		_about = -1.0 if walking or _dice(_walk, 2, 15) < 0.5 else 1.0
 	if off * _about < 0.0:
 		off += TAU * _about
-	var omega: float = TURN_OMEGA * (1.0 + TURN_OWN * float(_man["bounce"])) if on else TURN_READY
+	var omega: float = (EASY_OMEGA if unhurried else TURN_OMEGA) * (1.0 + TURN_OWN * float(_man["bounce"])) if on else TURN_READY
+	var fast: float = (EASY_FAST if unhurried else TURN_FAST) * (1.0 + TURN_OWN * float(_man["bounce"]))
+	if unhurried and not on:
+		omega = EASY_READY.x
+		fast = EASY_READY.y
 	var steps: int = clampi(ceili(delta * 240.0), 1, 12)
 	for k: int in steps:
 		var h: float = delta / float(steps)
 		_yaw_v += (off * omega * omega - _yaw_v * 2.0 * omega) * h
-		if on:
-			_yaw_v = clampf(_yaw_v, -TURN_FAST, TURN_FAST)
+		if on or unhurried:
+			_yaw_v = clampf(_yaw_v, -fast, fast)
 		_yaw += _yaw_v * h
 		off -= _yaw_v * h
 	_yaw = wrapf(_yaw, -PI, PI)
@@ -719,7 +739,7 @@ func _things(delta: float, quiet: bool) -> void:
 ## His head stays steadier than the rest of him and looks about: where he is going, at the canvas, at the other man. In a turn it
 ## goes first. him: how far round the other man is (rad).
 func _look_about(delta: float, him: float, walking: bool) -> void:
-	if not on and not _turned and _look.length_squared() + _look_v.length_squared() < 0.000001:
+	if not on and not _turned and not watching and _look.length_squared() + _look_v.length_squared() < 0.000001:
 		_look = Vector2.ZERO
 		_look_v = Vector2.ZERO
 		_look_at = "ahead"
@@ -739,7 +759,10 @@ func _look_about(delta: float, him: float, walking: bool) -> void:
 			_look_left = LOOK_S.x + LOOK_S.y * _dice(_walk, _look_n, 13)
 		var to: Vector2 = Vector2(0.0, 0.02 - 0.1 * maxf(_is("down"), _is("spent")))
 		var omega: float = LOOK_OMEGA
-		if absf(_off_way) > TURN_FROM:
+		if watching and not on:
+			to = Vector2(0.0, WATCH_DOWN)
+			omega = WATCH_OMEGA
+		elif absf(_off_way) > TURN_FROM:
 			var ahead: float = NECK_TURNS if on else minf(absf(_look.x), NECK_TURNS) # (the fight is about to go on, he comes round quicker: no further ahead of that)
 			to.x = clampf(_off_way * 0.8, -ahead, ahead)
 			omega = TURN_LOOK_OMEGA

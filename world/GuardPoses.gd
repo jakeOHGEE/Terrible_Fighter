@@ -201,8 +201,8 @@ static func ticks_left(a: FighterState, d: FighterState) -> int:
 	if left > REACT_TICKS:
 		return -1
 	var dist: float = Vector2(float(d.pos_x - a.pos_x), float(d.pos_y - a.pos_y)).length()
-	var step: float = float(int(m["lunge_mm"]) * left) / float(wind)
-	return left if dist - step <= float(HeadMove.reach_of(a, a.move_id) + REACT_RANGE_MM) else -1
+	var step: float = float(int(m["lunge_mm"]) * left) / float(wind) # (his feet's, or his body's over them)
+	return left if dist - step - float(HeadMove.press(a)) <= float(HeadMove.reach_of(a, a.move_id) + REACT_RANGE_MM) else -1
 
 
 ## The pose for a block with that arm nearest: hands, elbows and backs of the hands by side, trunk, give.

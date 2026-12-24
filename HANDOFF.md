@@ -47,7 +47,7 @@ depth first; features second. The controls "feel really good right now" - don't 
 ## Controls (pad / keyboard)
 Move: left stick / WASD, screen-relative (moves where you push on screen). Jab X / J, cross Y / I, lead kick A / K, rear kick B / L.
 Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: body kick),
-RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. Left stick click (L3) / F = push-off (Space + Q + J too; RT + LB + X is a left hook again). F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: bigger shove, and it reaches 0.13 to 0.3 m further). Guard RT / Space (with LT/E = low
+RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. Left stick click (L3) / F = push-off (Space + Q + J too; RT + LB + X is a left hook again). F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: he glides on through it, bigger shove, and it reaches 0.13 to 0.3 m further). A strike only takes him forward while he is walking forward; standing still he stays on the spot. Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Head movement: right stick (any direction ON SCREEN, held) / arrows; flick or tap = quick slip. Start / P pause, Share-View / R restart,
 D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
@@ -77,7 +77,7 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
   AGENT_NOTES "camera rework". Not yet played by the owner.
 - Phase 5 (done, v0.2.31): rear teep on LB + RB + B / Q + Shift + L (slower, pushes harder; the
   knee stays on RB + B). Any teep thrown walking forward (not planted) is a momentum teep: steps
-  in 12 cm, pushes up to 2x a standing teep (~1 m; owner first picked 2.5x, then asked for less), +20% stamina, stumbles if it
+  in (since #54: glides on at punch-walking speed), pushes up to 2x a standing teep (~1 m; owner first picked 2.5x, then asked for less), +20% stamina, stumbles if it
   misses. The CPU uses both. A shoved fighter now shuffles / skids back with feet under him
   (knockback slides at most 3 m/s). CPU vs CPU switch: V / D-pad right / HUD button.
 - Punching rework (done, v0.2.32, owner's brief): punches no longer stop the feet. With the stick
@@ -181,11 +181,13 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
   only. A man who holds his guard still gets out of any combination after 2-4 clean ones. No health or damage changed. See AGENT_NOTES "Punching flow".
 - **Busier exchanges, cleaner punches after a knockout (Fixlist #45, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** from the owner's two new videos. Combinations 13-15 frames from contact to
   contact, a light shot no longer stops a punch on its way, the CPU throws along when it is hot. After a knockout gloves stop on him and the winner no longer shoves him over. See the end of AGENT_NOTES "Punching flow".
+- **Going down, and walking away from it (Fixlist #48, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** a knockout takes about 0.7 s to go down instead of 0.45 and his legs fold; up to three punches at a
+  man who is falling but not out cost him a little (at most 40 health); the man left standing finishes, looks, turns and walks instead of spinning round at once. See AGENT_NOTES "Going down, and walking away from it".
 - **Open, needs the owner's decision:** Prospect is now a big step up from Amateur (wins about 90%, was 73%). Numbers for easing it are in AGENT_NOTES "An Amateur for beginners".
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (288 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (294 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
@@ -206,6 +208,8 @@ Also `check_guard.gd` (`--fixed-fps 60`, 61 checks; parts: env `GUARD_PART` = bl
 Also `check_balance.gd` (60 only), `check_cage_feet.gd` (60 and 144, parts: env `CAGE_PART`), `check_ragdoll_legs.gd` (60),
 `check_leg_kicks.gd` (60 and 144).
 Also `check_after_ko.gd` (`--fixed-fps 60` or 120, 95 checks; parts: env `AFTER_PART` = straights | hooks | body | standing | rest).
+Also `check_fall.gd` (`--fixed-fps 60`, 49 checks; parts: env `FALL_PART` = ko | ko_after | ko_far | kd | kd_after | kd_fence).
+Also `check_kick_back.gd` (`--fixed-fps 60`; parts: env `KICK_PART` = 0 .. 7) and `check_feet_still.gd`, `check_planted_strikes.gd` (`--fixed-fps 60`). `check_reach.gd` needs `--fixed-fps 60` too: without it it refuses to run.
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
 `check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). (No longer: it passes at 60 fps.) The checks see the same fights every run; `FIGHT_SEED=1, 2, ..` gives other ones. Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.

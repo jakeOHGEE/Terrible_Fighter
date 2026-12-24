@@ -521,13 +521,21 @@ func _process(delta: float) -> void:
 	var first: int = 1 if _strike_near(0) > _strike_near(1) else 0
 	for i: int in [first, 1 - first]:
 		var st: FightState = sim.state
-		_rigs[i].stroll.resting = st.winner == -1 and (st.break_frames_left > 0 or (st.kd_reset > 0 and st.kd_reset_ready < 12))
+		var me: FighterState = sim.fighter(i)
+		var him: FighterState = sim.fighter(1 - i)
+		var done: bool = me.move_id == MoveDB.NONE and me.react_t == 0
+		_rigs[i].stroll.resting = st.winner == -1 and (st.break_frames_left > 0 or (st.kd_reset > 0 and st.kd_reset_ready < 12 and done))
+		# (The other one is down, or out: he has seen it and stands there a moment.)
+		_rigs[i].stroll.watching = me.move_id == MoveDB.NONE and me.buffered_move == MoveDB.NONE and me.kd_timer == 0 and me.is_ko == 0 \
+			and him.fall_t <= Cfg.KD_SEEN_FRAMES and (him.kd_timer > 0 or him.is_ko == 1 and him.ko_stumble == 0)
+		_rigs[i].stroll.unhurried = st.kd_reset > 0
 		_rigs[i].stroll.ready_soon = st.kd_reset_ready > 0 or st.break_walk == 0 and st.break_frames_left > 0 and st.break_frames_left <= GUARD_UP_FRAMES
 		_rigs[i].reduced_motion = reduced_motion
 		_rigs[i].update_visual(sim.fighter(i), _render_pos[i], _render_pos[1 - i], alpha, delta,
 			_flash[i] > 0, frozen and i == _last_defender)
 	if _strike_near(first) > -999 and _strike_near(1 - first) > -999:
 		_rigs[first].settle_again()
+	_rigs[first].make_room()
 	if _blood != null:
 		_blood.state = sim.state
 		_blood.paused = paused
@@ -816,6 +824,9 @@ func _on_event(e: Dictionary) -> void:
 			_summary_delay = float(e.get("delayed", 0)) / 60.0
 			_kick_camera(int(e["fighter"]), 2.2)
 			_drop(int(e["fighter"]))
+		"fall_strike": # (on his way down: it costs him a little)
+			if _rigs[int(e["attacker"])].after_landed():
+				_kick_camera(int(e["defender"]), 0.3)
 		"after_strike": # (he is out already: no number, no flash, and it changes nothing)
 			if _rigs[int(e["attacker"])].after_landed():
 				_kick_camera(int(e["defender"]), 0.3)

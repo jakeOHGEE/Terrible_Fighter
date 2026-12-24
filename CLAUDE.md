@@ -23,6 +23,16 @@ and `db_write`. This repo is public: never write the board's link or its id in h
 - Every bug or loose end you found and did not fix: its own item, status `open`.
 - After a version bump, use the new version in `ver` from then on.
 
+**Time estimates** (the owner's rule, 24 Dec 2026: every item that isn't done shows how long it will take, compared with past work):
+- `open` and `doing`: `aiEst` (whole minutes of Claude's own working time, tests included) and `aiLike` (one short sentence naming the finished
+  work you compared it with and how long that took).
+- When you move an item to `testing`: `playEst` (whole minutes for a person to play your "how to try it" steps) and `playLike` (the same kind of comparison).
+- Set them on every item you add or move. If you see an unfinished item without them, such as one a person added, fill them in.
+- Compare with measured times, not a feeling. `clock.doing` on finished items is the time in milliseconds, but it includes pauses, and items done
+  together all show the time of the whole batch. Measured so far, pauses left out: #4 5 min, #1 11, #2 and #5 29 each, #48 about 40, #24 45, #35 59, #45 61, #19 66,
+  #36 79; the small bugs of 24 Dec 20 to 25 each; Claude's playtest of #36 by script 24. No playtest by a person has been timed yet, so `playEst` is a guess from the steps.
+- If an item took much longer or shorter than its estimate, say so in your closing comment, so the next estimate is better.
+
 **The Start button:** Start (or Continue) on an item sends a message to the Claude session open beside the board, with `request: "start_item"` and the item's
 id in `item`. The person confirmed that send, so take it as the go-ahead for that one item: read the item and its comments on the board, set its `startReq` to
 `null` (the press already moved it to `doing` and gave it to `claude`; `startReq` is what shows "Waiting for Claude to begin"), and do the work, within the
@@ -47,6 +57,7 @@ Times are milliseconds since 1970, now, not a guess. Writing to a document that 
   `kind` (`bug` | `task`), `title`, `body`, `status` (`open` | `doing` | `testing` | `done`), `area`, `ver` (such as `v0.2.37`, from `updater/BuildInfo.gd`),
   `pri` (0 critical, 1 high, 2 medium, 3 low), `assignee` (a member id or `""`), `clock` (`{"s": <status>, "t": <now>}`), `by`, `createdAt`, `updatedAt`, `updatedBy`, `num`, `trashed` (0).
   Areas: `strikes`, `guard`, `head`, `move`, `anim`, `down` (knockdowns), `cpu`, `damage`, `rounds`, `controls`, `camera`, `menu`, `sound`, `build`.
+  Also `aiEst` and `aiLike`, or `playEst` and `playLike` for one that starts in `testing` (see "Time estimates").
 - On every change to an item also write `updatedAt` and `updatedBy`. Leave `clock` alone when you change a status: the page works it out from `updatedAt`.
 - `body` can only be set on a new item. Once someone has opened an item its text lives in a shared editor, so add a comment instead.
 - `num`: `meta/counter` holds the last number used as `n`. Take the next one and write the counter in the same `db_write` as the item.

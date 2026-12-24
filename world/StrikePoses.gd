@@ -289,7 +289,7 @@ const MOVES: Dictionary = {
 		"rot": [{"s": 0.4, "p": Vector3(0.06, -0.06, 0.02)}, {"s": 1.0, "p": Vector3(0.58, -0.3, -0.05)},
 			{"s": 2.0, "p": Vector3(0.58, -0.32, -0.05)}, {"s": 2.6, "p": Vector3(0.1, -0.04, 0)}],
 		"off": [{"s": 0.35, "p": Vector3(0.04, -0.045, 0.05)},
-			{"s": 1.0, "p": Vector3(0.05, 0.1, -0.11)}, {"s": 2.0, "p": Vector3(0.05, 0.1, -0.11)},
+			{"s": 1.0, "p": Vector3(0.05, 0.125, -0.11)}, {"s": 2.0, "p": Vector3(0.05, 0.125, -0.11)},
 			{"s": 2.6, "p": Vector3(0.02, -0.02, -0.01)}],
 		"poles": {"lead_knee": Vector3(-0.1, 1, -0.5), "lead_elbow": Vector3(-0.7, -0.7, 0.8)},
 	},
@@ -334,24 +334,29 @@ const MOVES: Dictionary = {
 		"poles": {"lead_elbow": Vector3(-0.6, -1, 0.2), "rear_elbow": Vector3(0.6, -1, 0.2)},
 	},
 	MoveDB.REAR_LEG_KICK: {
-		# Roundhouse: the weight goes onto the front leg, the knee leads with the shin hanging behind
-		# it, then the hip turns over and the shin sweeps into the thigh. The lead hand posts toward
-		# the opponent and the rear arm swings down and back against the leg.
+		# Roundhouse, thrown from the hip: he sinks onto the front leg with the shoulders wound back against it,
+		# the knee leads with the heel left behind, then the hip turns over and the shin is the last thing to come
+		# round. The trunk folds a little over the kick and tips away to the front side; the arms work against
+		# the leg: the lead hand goes out and is pulled across to his own shoulder, the rear one is thrown down past the hip.
 		"rear_foot": [
-			{"s": 0.42, "p": Vector3(0.42, 0.36, 0.2)},
-			{"s": 1.0, "p": Vector3(-0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(0.64, 0.44, 0.0825), "vz": 0.55, "drive": 1.7},
+			{"s": 0.44, "p": Vector3(0.42, 0.39, 0.23)},
+			{"s": 1.0, "p": Vector3(-0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(0.67, 0.47, 0.08), "vz": 0.58, "via_at": 0.58, "drive": 1.6},
 			{"s": 1.75, "p": Vector3(-0.44, 0.47, 0.28), "z": 1.0},
-			{"s": 2.4, "p": Vector3(0.3, 0.36, -0.04)}],
-		"rear_hand": [{"s": 1.0, "p": SWING_REAR, "mix": 0.9},
-			{"s": 2.0, "p": SWING_REAR, "mix": 0.9}],
-		"lead_hand": POST_LEAD,
-		"rot": [{"s": 0.32, "p": Vector3(-0.05, -0.16, -0.03)},
-			{"s": 1.0, "p": Vector3(0.0, 1.05, 0.16)},
-			{"s": 1.8, "p": Vector3(0.0, 1.28, 0.18)}, {"s": 2.6, "p": Vector3(-0.02, 0.18, 0.03)}],
+			{"s": 2.35, "p": Vector3(0.28, 0.42, 0.02)},
+			{"s": 2.7, "p": Vector3(0.25, 0.22, 0.22)}],
+		"rear_hand": [{"s": 0.35, "p": Vector3(0.2, 0.6, -0.2)}, {"s": 1.0, "p": Vector3(0.38, 0.0, 0.14)},
+			{"s": 1.8, "p": Vector3(0.36, -0.04, 0.24)}, {"s": 2.4, "p": Vector3(0.28, 0.36, -0.06)}],
+		"lead_hand": [{"s": 0.5, "p": Vector3(-0.16, 0.62, -0.52), "face": true},
+			{"s": 1.0, "p": Vector3(-0.05, 0.64, -0.38), "face": true}, {"s": 1.9, "p": Vector3(0.01, 0.65, -0.32), "face": true},
+			{"s": 2.6, "p": CHIN_LEAD, "mix": 0.8}],
+		"rot": [{"s": 0.32, "p": Vector3(-0.1, -0.24, -0.08)},
+			{"s": 1.0, "p": Vector3(-0.09, 1.14, 0.3)},
+			{"s": 1.8, "p": Vector3(-0.12, 1.42, 0.33)}, {"s": 2.35, "p": Vector3(-0.09, 0.72, 0.16)},
+			{"s": 2.75, "p": Vector3(-0.04, 0.12, 0.03)}],
 		# Weight goes onto the front leg first: it bends, then the hips turn over on top of it.
-		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.08, -0.07)},
-			{"s": 1.0, "p": Vector3(-0.1, -0.03, -0.12)}, {"s": 1.9, "p": Vector3(-0.1, -0.02, -0.12)},
-			{"s": 2.65, "p": Vector3(-0.05, -0.04, -0.03)}],
+		"off": [{"s": 0.35, "p": Vector3(-0.07, -0.1, -0.08)},
+			{"s": 1.0, "p": Vector3(-0.13, -0.045, -0.19)}, {"s": 1.9, "p": Vector3(-0.13, -0.035, -0.2)},
+			{"s": 2.4, "p": Vector3(-0.09, -0.07, -0.1)}, {"s": 2.75, "p": Vector3(-0.03, -0.04, -0.02)}],
 		# (Knee forward, a little out. Pointing it right out to the side, it had to swing nearly all the way round the leg
 			# in two or three frames when the hip turned over: that was the twitch.)
 			"poles": {"rear_knee": Vector3(0.4, 0.4, -1), "rear_knee_up": Vector3(-1, 0.35, 0), "rear_elbow": SWING_ELBOW},
@@ -396,22 +401,31 @@ const MOVES: Dictionary = {
 		"poles": {"rear_knee": Vector3(0.05, 0.5, -1), "rear_knee_up": KNEE_UP_REAR},
 	},
 	# ---- lead (left) leg kicks: thrown off the front foot, so there's no long turn to load. The back
-	# foot steps up under the hips instead (STEP_UP) and that is where the drive comes from.
+	# foot steps up under the hips instead (STEP_UP) and that is where the drive comes from. Over a foot that near him the hips come up
+	# higher than in the right kicks, or he would stand on a bent knee.
 	MoveDB.LEAD_LEG_KICK: {
+		# No long turn to load, so he sits back on the rear leg and lets the lead shoulder and hip open first; the foot
+		# comes off the floor backwards, heel behind the knee, and is swung round, not lifted and flicked. The lead arm
+		# is thrown down against it while the rear glove comes across in front of the chin.
 		"lead_foot": [
-			{"s": 0.42, "p": Vector3(-0.4, 0.36, -0.12)},
-			{"s": 1.0, "p": Vector3(0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(-0.6, 0.44, 0.0825), "vz": 0.55, "drive": 1.7},
+			{"s": 0.43, "p": Vector3(-0.45, 0.35, 0.03)},
+			{"s": 1.0, "p": Vector3(0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(-0.68, 0.47, 0.07), "vz": 0.56, "via_at": 0.6, "drive": 1.65},
 			{"s": 1.75, "p": Vector3(0.42, 0.47, 0.28), "z": 1.0},
-			{"s": 2.4, "p": Vector3(-0.3, 0.36, -0.3)}],
-		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
-		"rear_hand": COUNTER_REAR,
-		"rot": [{"s": 0.35, "p": Vector3(-0.04, 0.14, 0.03)},
-			{"s": 1.0, "p": Vector3(0.02, -0.88, -0.16)},
-			{"s": 1.8, "p": Vector3(0.02, -1.06, -0.18)}, {"s": 2.55, "p": Vector3(0.0, -0.26, -0.04)}],
-		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
-			{"s": 1.0, "p": Vector3(0.08, -0.02, -0.01)}, {"s": 2.0, "p": Vector3(0.08, -0.02, -0.01)},
-			{"s": 2.6, "p": Vector3(0.04, -0.035, 0.01)}],
-		"poles": {"lead_knee": Vector3(-0.35, 0.4, -1), "lead_knee_up": Vector3(1, 0.35, 0)},
+			{"s": 2.35, "p": Vector3(-0.28, 0.42, -0.18)},
+			{"s": 2.7, "p": Vector3(-0.24, 0.22, -0.26)}],
+		"lead_hand": [{"s": 0.35, "p": Vector3(-0.16, 0.66, -0.3)}, {"s": 1.0, "p": Vector3(-0.38, 0.16, -0.02)},
+			{"s": 1.8, "p": Vector3(-0.38, 0.1, 0.08)}, {"s": 2.4, "p": Vector3(-0.26, 0.46, -0.18)}],
+		"rear_hand": [{"s": 0.5, "p": Vector3(0.1, 0.68, -0.28), "face": true},
+			{"s": 1.0, "p": Vector3(0.06, 0.69, -0.3), "face": true}, {"s": 2.0, "p": Vector3(0.04, 0.68, -0.24), "face": true},
+			{"s": 2.6, "p": CHIN_REAR, "mix": 0.8}],
+		"rot": [{"s": 0.35, "p": Vector3(-0.08, 0.26, 0.07)},
+			{"s": 1.0, "p": Vector3(-0.07, -1.1, -0.29)},
+			{"s": 1.8, "p": Vector3(-0.1, -1.34, -0.32)}, {"s": 2.35, "p": Vector3(-0.07, -0.66, -0.15)},
+			{"s": 2.75, "p": Vector3(-0.02, -0.14, -0.03)}],
+		"off": [{"s": 0.35, "p": Vector3(0.07, -0.08, 0.05)},
+			{"s": 1.0, "p": Vector3(0.1, 0.0, -0.05)}, {"s": 1.9, "p": Vector3(0.1, 0.005, -0.06)},
+			{"s": 2.4, "p": Vector3(0.07, -0.05, -0.01)}, {"s": 2.75, "p": Vector3(0.03, -0.035, 0.01)}],
+		"poles": {"lead_knee": Vector3(-0.5, 0.4, -1), "lead_knee_up": Vector3(1, 0.35, 0), "lead_elbow": Vector3(-0.6, -0.1, 1)},
 	},
 	MoveDB.LEAD_BODY_KICK: {
 		"lead_foot": [
@@ -426,7 +440,7 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.04, -0.98, -0.28)},
 			{"s": 1.8, "p": Vector3(0.04, -1.16, -0.3)}, {"s": 2.55, "p": Vector3(0.01, -0.34, -0.08)}],
 		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
-			{"s": 1.0, "p": Vector3(0.09, 0.085, -0.13)}, {"s": 2.0, "p": Vector3(0.09, 0.085, -0.13)},
+			{"s": 1.0, "p": Vector3(0.09, 0.115, -0.13)}, {"s": 2.0, "p": Vector3(0.09, 0.115, -0.13)},
 			{"s": 2.6, "p": Vector3(0.05, -0.03, 0.01)}],
 		"poles": {"lead_knee": Vector3(-0.1, 0.4, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
@@ -446,7 +460,7 @@ const MOVES: Dictionary = {
 			{"s": 1.0, "p": Vector3(0.12, -1.06, -0.8)},
 			{"s": 1.8, "p": Vector3(0.12, -1.22, -0.85)}, {"s": 2.55, "p": Vector3(0.04, -0.4, -0.2)}],
 		"off": [{"s": 0.35, "p": Vector3(0.06, -0.06, 0.04)},
-			{"s": 1.0, "p": Vector3(0.11, 0.155, -0.08)}, {"s": 2.0, "p": Vector3(0.11, 0.155, -0.08)},
+			{"s": 1.0, "p": Vector3(0.11, 0.185, -0.08)}, {"s": 2.0, "p": Vector3(0.11, 0.185, -0.08)},
 			{"s": 2.6, "p": Vector3(0.06, -0.015, -0.01)}], # up on the toes, hips forward
 		"poles": {"lead_knee": Vector3(-0.05, 0.5, -1), "lead_knee_up": KNEE_UP_LEAD},
 	},
@@ -534,14 +548,16 @@ const PIVOTS: Dictionary = {
 	MoveDB.REAR_LEG_KICK: {"lead": Vector2(0.03, 1.4)},
 	MoveDB.BODY_KICK: {"lead": Vector2(0.045, 1.6)},
 	MoveDB.HEAD_KICK: {"lead": Vector2(0.09, 1.75)},
-	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.03, -0.9)},
+	MoveDB.LEAD_LEG_KICK: {"rear": Vector2(0.03, -1.15)},
 	MoveDB.LEAD_BODY_KICK: {"rear": Vector2(0.045, -1.05)},
 	MoveDB.LEAD_HEAD_KICK: {"rear": Vector2(0.09, -1.2)},
 }
 ## Lead-leg kicks: the back foot steps up under the hips this far (m, look only) as the leg goes, so
 ## he kicks standing over his support leg instead of leaning off a foot half a metre behind him.
-const STEP_UP: Dictionary = {MoveDB.LEAD_LEG_KICK: 0.12, MoveDB.LEAD_BODY_KICK: 0.15,
-	MoveDB.LEAD_HEAD_KICK: 0.17, MoveDB.TEEP: 0.1, MoveDB.LEAD_HIGH_TEEP: 0.22}
+## Not all the way under them in a round kick: at the height his hips have there that knee was bent 15 to 20 degrees more than in the same
+## right kick (check_feet_still). The high teep needs it there: leaning that far back the hip limit pulls a foot further behind off its spot.
+const STEP_UP: Dictionary = {MoveDB.LEAD_LEG_KICK: 0.04, MoveDB.LEAD_BODY_KICK: 0.07,
+	MoveDB.LEAD_HEAD_KICK: 0.07, MoveDB.TEEP: 0.1, MoveDB.LEAD_HIGH_TEEP: 0.22}
 ## ---- Where a knee lands -----------------------------------------------------------------------
 ## "drop": how far under the middle of the chest (m); "across": how far to the kicker's rear side of
 ## the breastbone (+x); "rise": the most the knee comes up above its own hip (m); "shin": which way the
@@ -572,6 +588,47 @@ const FISTS: Dictionary = {
 	MoveDB.LEAD_UPPERCUT: {"back": Vector3(-0.15, -0.2, -1), "turn": Vector2(0.05, 0.55)},
 	MoveDB.REAR_UPPERCUT: {"back": Vector3(0.15, -0.2, -1), "turn": Vector2(0.05, 0.55)},
 }
+## ---- No two low kicks alike ----------------------------------------------------------------------
+## Every low kick is somewhere between the two ways it is really thrown: chopped down (knee high, trunk well over)
+## and whipped in flat (knee low, quick, less lean). What he is doing picks the end, an even repeatable spread (no
+## randomness) the rest. None of it moves the impact: every change is nil at s = 1 for the foot, and the aim puts the shin on the leg.
+##   chop -1 flat .. 1 chopped, turn = more or less hip, late -1 even .. 1 slow then sudden, on = how far it goes through
+const LOW_CHAMBER: Vector2 = Vector2(0.07, 0.07)  # m the foot is higher / nearer in on a chopped one
+const LOW_LEAN: Vector3 = Vector3(0.05, 0.09, 0.075) # rad: folds over it, turns further, tips away
+const LOW_RHYTHM: float = 0.045                      # strike clock: how much later it breaks loose
+const LOW_SINK: float = 0.02                         # m lower on the standing leg
+static func low_kick_style(n: int, again: bool, chained: bool, advance: float, circle: float, far: float) -> Dictionary:
+	var a: float = fposmod(float(n) * 0.618, 1.0) * 2.0 - 1.0
+	var b: float = fposmod(float(n) * 0.755 + 0.2, 1.0) * 2.0 - 1.0
+	var c: float = fposmod(float(n) * 0.570 + 0.6, 1.0) * 2.0 - 1.0
+	# The same leg again is a short one, straight off the floor; out of punches the turn is there already; walking in he
+	# falls into it, going round him he leaves the trunk behind; at the end of its range all the hip goes in.
+	return {"chop": clampf(a * 0.7 - (0.6 if again else 0.0) + 0.3 * advance, -1.0, 1.0),
+		"turn": clampf(b * 0.6 + (0.3 if chained and not again else 0.0) + 0.4 * far, -1.0, 1.0),
+		"late": clampf(c * 0.7 - (0.5 if chained else 0.0), -1.0, 1.0),
+		"on": clampf(b * 0.5 + 0.4 * advance - (0.4 if again else 0.0), -1.0, 1.0), "circle": clampf(circle, -1.0, 1.0)}
+
+
+## The same clock with the wind-up and the way home held back or let go sooner. Still 0, 1, 2 and 3 where they were.
+static func low_kick_clock(style: Dictionary, s: float) -> float:
+	if s >= 1.0 and s <= 2.0:
+		return s
+	var k: float = sin(PI * s)
+	return s - LOW_RHYTHM * float(style["late"]) * k * k
+
+
+## Added to the keyed foot: x out to its own side, y up. Only while the knee comes up and as it folds on the way home.
+static func low_kick_foot(style: Dictionary, s: float) -> Vector2:
+	var up: float = smoothstep(0.0, 0.4, s) * (1.0 - smoothstep(0.5, 0.95, s)) + 0.6 * smoothstep(2.05, 2.4, s) * (1.0 - smoothstep(2.5, 2.95, s))
+	return Vector2(-LOW_CHAMBER.y, LOW_CHAMBER.x) * float(style["chop"]) * up
+
+
+## Added to the turn of the trunk: `way` is 1 for the right leg, -1 for the left.
+static func low_kick_trunk(style: Dictionary, s: float, way: float) -> Vector3:
+	var chop: float = style["chop"]
+	return Vector3(-LOW_LEAN.x * chop, LOW_LEAN.y * float(style["turn"]) * way, LOW_LEAN.z * (chop * 0.7 * way + 0.5 * float(style["circle"]))) * envelope(s)
+
+
 static func pivot(move_id: int, side: String) -> Vector2:
 	var p: Dictionary = PIVOTS.get(move_id, {})
 	return p.get(side, Vector2.ZERO)
@@ -610,8 +667,53 @@ static func clock(frame: float, windup: float, active: float, recovery: float) -
 	return minf(3.0, 2.0 + (frame - windup - active) / maxf(1.0, recovery))
 
 
-static func track(move_id: int, name: String) -> Array:
-	var m: Dictionary = MOVES.get(move_id, {})
+## A low kick at the leg a man still stands on, his other one in hand (Fixlist #22): one hand is busy and there is no room to throw
+## the hip right over, so it is a short chop with the trunk quiet.
+const LOW_HOLDING: Dictionary = {
+	MoveDB.REAR_LEG_KICK: {
+		# Roundhouse: the weight goes onto the front leg, the knee leads with the shin hanging behind
+		# it, then the hip turns over and the shin sweeps into the thigh. The lead hand posts toward
+		# the opponent and the rear arm swings down and back against the leg.
+		"rear_foot": [
+			{"s": 0.42, "p": Vector3(0.42, 0.36, 0.2)},
+			{"s": 1.0, "p": Vector3(-0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(0.64, 0.44, 0.0825), "vz": 0.55, "drive": 1.7},
+			{"s": 1.75, "p": Vector3(-0.44, 0.47, 0.28), "z": 1.0},
+			{"s": 2.4, "p": Vector3(0.3, 0.36, -0.04)}],
+		"rear_hand": [{"s": 1.0, "p": SWING_REAR, "mix": 0.9},
+			{"s": 2.0, "p": SWING_REAR, "mix": 0.9}],
+		"lead_hand": POST_LEAD,
+		"rot": [{"s": 0.32, "p": Vector3(-0.05, -0.16, -0.03)},
+			{"s": 1.0, "p": Vector3(0.0, 1.05, 0.16)},
+			{"s": 1.8, "p": Vector3(0.0, 1.28, 0.18)}, {"s": 2.6, "p": Vector3(-0.02, 0.18, 0.03)}],
+		# Weight goes onto the front leg first: it bends, then the hips turn over on top of it.
+		"off": [{"s": 0.35, "p": Vector3(-0.06, -0.08, -0.07)},
+			{"s": 1.0, "p": Vector3(-0.1, -0.03, -0.12)}, {"s": 1.9, "p": Vector3(-0.1, -0.02, -0.12)},
+			{"s": 2.65, "p": Vector3(-0.05, -0.04, -0.03)}],
+		# (Knee forward, a little out. Pointing it right out to the side, it had to swing nearly all the way round the leg
+			# in two or three frames when the hip turned over: that was the twitch.)
+			"poles": {"rear_knee": Vector3(0.4, 0.4, -1), "rear_knee_up": Vector3(-1, 0.35, 0), "rear_elbow": SWING_ELBOW},
+	},
+	MoveDB.LEAD_LEG_KICK: {
+		"lead_foot": [
+			{"s": 0.42, "p": Vector3(-0.4, 0.36, -0.12)},
+			{"s": 1.0, "p": Vector3(0.12, 0.5, 0.15), "z": 1.0, "via": Vector3(-0.6, 0.44, 0.0825), "vz": 0.55, "drive": 1.7},
+			{"s": 1.75, "p": Vector3(0.42, 0.47, 0.28), "z": 1.0},
+			{"s": 2.4, "p": Vector3(-0.3, 0.36, -0.3)}],
+		"lead_hand": CHIN_GUARD_LEAD, # lead hand up to the chin as the lead leg goes
+		"rear_hand": COUNTER_REAR,
+		"rot": [{"s": 0.35, "p": Vector3(-0.04, 0.14, 0.03)},
+			{"s": 1.0, "p": Vector3(0.02, -0.88, -0.16)},
+			{"s": 1.8, "p": Vector3(0.02, -1.06, -0.18)}, {"s": 2.55, "p": Vector3(0.0, -0.26, -0.04)}],
+		"off": [{"s": 0.35, "p": Vector3(0.05, -0.06, 0.05)},
+			{"s": 1.0, "p": Vector3(0.08, 0.02, -0.01)}, {"s": 2.0, "p": Vector3(0.08, 0.02, -0.01)},
+			{"s": 2.6, "p": Vector3(0.04, -0.035, 0.01)}],
+		"poles": {"lead_knee": Vector3(-0.35, 0.4, -1), "lead_knee_up": Vector3(1, 0.35, 0)},
+	},
+}
+
+
+static func track(move_id: int, name: String, holding: bool = false) -> Array:
+	var m: Dictionary = (LOW_HOLDING if holding and LOW_HOLDING.has(move_id) else MOVES).get(move_id, {})
 	return m.get(name, [])
 
 

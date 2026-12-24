@@ -1,8 +1,9 @@
 extends SceneTree
 ## Feet and the fence: no part of either foot (heel, toes, sides) goes past the edge of the canvas, whatever he does
-## there, and he still fights right up against the chain link, on feet that don't cross, jitter or drag.
+## there, and he still fights right up against the chain link, on feet that don't cross, jitter or drag. Hit hard with his
+## back to it, his head, back, elbows and gloves stop at the chain link.
 ## Run: godot --headless --fixed-fps 60 --path . -s res://test/check_cage_feet.gd (144 works too)
-## CAGE_PART = back | circle | strikes | hurt | knee | turns | fight for one part only.
+## CAGE_PART = back | circle | strikes | hurt | slammed | knee | turns | fight for one part only.
 
 const FI := preload("res://sim/FightInput.gd")
 const Cfg := preload("res://sim/FightConfig.gd")
@@ -11,6 +12,7 @@ const DummyAI := preload("res://sim/DummyAI.gd")
 const SimRng := preload("res://sim/SimRng.gd")
 
 const PAST_CM: float = 0.5        # what a foot may be past the edge of the canvas
+const LINK_CM: float = 4.7         # the chain link hangs this far outside that edge (DebugArena._build_cage)
 const PRESSED_CM: float = 37.0    # backed up, his middle is no further from the fence than this
 ## The outline of a foot as FighterMesh draws it: along the foot from its middle (toes +), to the side. m, middleweight.
 const PRINT: Array[Vector2] = [Vector2(-0.1, 0), Vector2(-0.085, -0.032), Vector2(-0.085, 0.032), Vector2(0.08, -0.048),
@@ -60,7 +62,7 @@ func _init() -> void:
 		await process_frame
 	scene.ai_mode = 0
 	var only: String = OS.get_environment("CAGE_PART")
-	for part: Array in [["back", _part_back], ["circle", _part_circle], ["strikes", _part_strikes], ["hurt", _part_hurt], ["knee", _part_knee],
+	for part: Array in [["back", _part_back], ["circle", _part_circle], ["strikes", _part_strikes], ["hurt", _part_hurt], ["slammed", _part_slammed], ["knee", _part_knee],
 			["turns", _part_turns], ["fight", _part_fight]]:
 		if only == "" or only == part[0]:
 			await (part[1] as Callable).call()
@@ -247,6 +249,51 @@ func _part_hurt() -> void:
 				await _run(60, 0, 0, "hit by a " + s)
 		_check(worst <= PAST_CM, "%-6s %s" % [WEIGHTS[w], _says()])
 		print("        trunk and hands: %s" % _body_says())
+
+
+# ------------------------------------------------------------------ hit hard with his back on it
+func _part_slammed() -> void:
+	print("Hit hard with his back on it:")
+	for w: int in [1, 2]:
+		_begin()
+		var elbow: float = -99.0
+		var quickest: float = 0.0 # cm a frame, his head
+		var landed: int = 0
+		for deg: float in [22.5, 45.0, 200.0]:
+			for s: String in ["cross", "lead hook", "rear hook", "body kick", "head kick", "knee", "rear teep"]:
+				await _place(deg, 3280, 720 if s == "knee" else 880, w)
+				await _run(12, FI.MOVE_BACK, 0, s)
+				scene.sim.fighter(0).stamina = 200
+				scene.sim.fighter(0).hp_legs = 400
+				var rig: Node3D = scene._rigs[0]
+				var head: Vector3 = rig._parts["head"].global_position
+				var hp: int = _hp(0)
+				var start: int = Engine.get_physics_frames()
+				scene.p1_override = 0
+				while Engine.get_physics_frames() - start < 50:
+					scene.p2_override = STRIKES[s] if Engine.get_physics_frames() == start else 0
+					var from: int = Engine.get_physics_frames()
+					await process_frame
+					_look(0, "hit by a " + s)
+					if rig.is_ragdolled():
+						break
+					for side: String in ["lead", "rear"]:
+						elbow = maxf(elbow, past(rig._joint_world[side + "_elbow"]) * 100.0)
+					var now: Vector3 = rig._parts["head"].global_position
+					quickest = maxf(quickest, now.distance_to(head) * 100.0 / maxf(1.0, float(Engine.get_physics_frames() - from)))
+					head = now
+				landed += 1 if _hp(0) < hp else 0
+		_check(landed >= 15, "%-6s hit %d times out of 21" % [WEIGHTS[w], landed])
+		_check(float(worst_body["head"]) < LINK_CM and float(worst_body["chest"]) < LINK_CM and float(worst_body["pelvis"]) < LINK_CM,
+			"%-6s his head and back stay inside (head %.1f, back %.1f, seat %.1f cm past the edge, the chain link hangs at %.1f)" % [
+			WEIGHTS[w], worst_body["head"], worst_body["chest"], worst_body["pelvis"], LINK_CM])
+		_check(maxf(worst_body["lead_glove"], worst_body["rear_glove"]) < LINK_CM and elbow < LINK_CM, "%-6s his gloves and elbows too (%.1f and %.1f, elbows %.1f)" % [
+			WEIGHTS[w], worst_body["lead_glove"], worst_body["rear_glove"], elbow])
+		_check(quickest < 20.0, "%-6s and his head is stopped there, not put there (%.1f cm in a frame at most)" % [WEIGHTS[w], quickest])
+
+
+func _hp(who: int) -> int:
+	return scene.sim.fighter(who).hp_head + scene.sim.fighter(who).hp_body
 
 
 # ------------------------------------------------------------------ down on a knee there

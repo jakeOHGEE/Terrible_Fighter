@@ -6,7 +6,8 @@
 ## and finishes when move_frame reaches windup + active + recovery.
 ## range_mm is centre-to-centre distance between the two fighters.
 ## lunge_mm: how far the fighter steps in toward the opponent during the windup
-## (hooks and knees step in, so their reach at contact is range_mm + lunge_mm).
+## (hooks and knees step in, so their reach at contact is range_mm + lunge_mm). His feet only make that step while he is
+## walking forward; planted, his body goes in over them by as much and comes back (HeadMove.press).
 ## guard_damage: what a solid one takes off the guard of the man who blocks it (FightConfig.MAX_GUARD; what is
 ##   behind it and the state of his guard change that: FightSim._guard_cost). Its own thing, not health damage.
 ## block_knock: how hard it shoves the arm and trunk that stop it (GuardCover.knock, GuardPoses.weight_of).

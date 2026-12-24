@@ -26,12 +26,15 @@ func _press(device: int, button: int, down: bool) -> void:
 
 
 func _tap(device: int, button: int) -> void:
+	# (Pictures, not only ticks: without --fixed-fps several ticks fit in one picture, and the press came and went unseen.)
 	_press(device, button, true)
 	for i in 3:
 		await physics_frame
+		await process_frame
 	_press(device, button, false)
 	for i in 3:
 		await physics_frame
+		await process_frame
 
 
 func _init() -> void:

@@ -21,6 +21,21 @@ const AHEAD_TO: float = 0.2
 const SIDEWAYS: float = 0.25
 
 
+## The way out through the side a spot (world) is nearest to.
+static func nearest(at: Vector3) -> Vector3:
+	var best: Vector3 = Vector3.FORWARD
+	for side: int in 8:
+		var ang: float = TAU * (float(side) + 0.5) / 8.0
+		var out: Vector3 = Vector3(sin(ang), 0, cos(ang))
+		if side == 0 or at.dot(out) > at.dot(best):
+			best = out
+	return best
+
+
+## How far a spot (world) is from the nearest side.
+static func room(at: Vector3) -> float:
+	return EDGE - at.dot(nearest(at))
+
 ## How far (world, level) a foot has to move to be inside. ankle: world; yaw: which way the toes point (0 = -Z);
 ## size: how big he is built; across: his right, level, length 1; facing: his forward, for a kicking foot (ZERO = hold it
 ## back from every side).

@@ -40,7 +40,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/FaceBlood.gd` | Bloody nose and mouth: what each has taken, how much it bleeds, corner treatment |
 | `sim/Balance.gd` | Off balance: what puts him there, which way he goes, how long, and how much it takes to drop him |
 | `sim/Cage.gd` | The fence as it stands: eight sides, integers |
-| `world/BalanceSway.gd`, `world/DelayedKO.gd`, `world/Footprint.gd` | How being off balance looks / what a man out on his feet tries to do / how much floor a foot takes up near the fence |
+| `world/BalanceSway.gd`, `world/DelayedKO.gd`, `world/Footprint.gd`, `world/FenceContact.gd` | How being off balance looks / what a man out on his feet tries to do / how much floor a foot takes up near the fence / his trunk, head and arms stopped at the chain link |
 | `sim/GuardCover.gd` | Where the guarding arms really are, and whether a round body kick is stopped, half stopped, or gets under / around them |
 | `world/CornerWalk.gd` | Strolling to a corner and standing in it (presentation only) |
 | `world/Blood.gd`, `world/SkinBlood.gd` | Blood from cuts, nose and mouth (presentation only): drops and pools / the mask painted on a fighter's skin |
@@ -261,7 +261,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
 - **Handoff 4, phase 5 - teeps (v0.2.31, sim + rig):**
   - Owner's choices (asked): rear teep on **LB + RB + B / Q + Shift + L** (that chord was a rear knee; RB + B alone still is); momentum teep is **automatic**; full-speed momentum teep pushes up to **~1.3 m** (2.5x a standing teep).
   - Rear teep: `MoveDB.REAR_TEEP` (id 16, `COUNT` 17), `FightInput.REAR_TEEP_CHORD`, `strike_from` checks both bumpers before the knee. Rear leg limb, so jab -> rear teep is a natural pair. Wind-up 17 / active 4 / recovery 22 (lead teep 14/4/20), damage 70 (60), cost 720 (620), range 1150 (measured: sole touches out to 1150), push 550 (450), catchable. `MoveDB.is_teep(id)` covers both; every old `== MoveDB.TEEP` check (stop-the-pressure counter, teep push, rig kick aim / hip push / hit reaction) now uses it.
-  - Momentum teep: `FighterState.move_surge` (new, in copy_from / to_ints): set in `_start_move` for a teep thrown with `vel_fwd >= PRESSURE_VEL` and not planted; 2 = it whiffed. Effects (FightConfig `MOMENTUM_TEEP_*`): push x (1000 + 45 per mm/frame of forward speed), max 2.0x (first 2.5x; owner: "pushes too far, a little less"), capped at 900 push-mm (x weight share, halved when blocked) so the rear teep tops out at the same shove; +120 mm step-in during the wind-up (added to `lunge_mm` in `_phase_movement`; the rig's `_strike_plan` predicts it); +20% stamina; a miss stumbles 14 frames when the leg lands (existing `stumble`: no moving / striking, can block; "stumble" event). Standing lead teep ~0.53 m push; the tests hold a 14-frame walk-in momentum teep to 1.5x-2.3x that. Teeps that are not momentum teeps keep the old 0.5x-1.8x scaling. "hit" / "blocked" events carry `surge`; HUD message "MOMENTUM TEEP" (lowest priority, after counters / combos).
+  - Momentum teep: `FighterState.move_surge` (new, in copy_from / to_ints): set in `_start_move` for a teep thrown with `vel_fwd >= PRESSURE_VEL` and not planted; 2 = it whiffed. Effects (FightConfig `MOMENTUM_TEEP_*`): push x (1000 + 45 per mm/frame of forward speed), max 2.0x (first 2.5x; owner: "pushes too far, a little less"), capped at 900 push-mm (x weight share, halved when blocked) so the rear teep tops out at the same shove; +120 mm step-in during the wind-up (since #54 he walks on through it instead); +20% stamina; a miss stumbles 14 frames when the leg lands (existing `stumble`: no moving / striking, can block; "stumble" event). Standing lead teep ~0.53 m push; the tests hold a 14-frame walk-in momentum teep to 1.5x-2.3x that. Teeps that are not momentum teeps keep the old 0.5x-1.8x scaling. "hit" / "blocked" events carry `surge`; HUD message "MOMENTUM TEEP" (lowest priority, after counters / combos).
   - CPU (DummyAI): `RTEEP` in COMBOS (`[RTEEP]` 1, `[J, RTEEP]` 2), counts as a kick in the player model, pressure counter throws the rear teep 1 time in 3, pressure-fighter weighting includes it. The CPU throws momentum teeps naturally when it steps in to reach a teep (no special logic).
   - Rig: `StrikePoses` REAR_TEEP (rear knee up the middle, hips square up, sole straight out, rear hand back to counterbalance) + PIVOTS (up on the ball of the lead foot). Momentum teep: hips carry ~8 cm further through and the chest leans in (`FighterRig._pose`, after the keyed `off`). Checked by eye with a scratch render (side camera, impact frame): both teeps land sole on the stomach; momentum versions contact closer with the knee more bent.
   - Controls panel: "LB + RB + B / Q + Shift + L - Rear teep" and "Teep walking in - Momentum teep".
@@ -275,7 +275,7 @@ Keyboard: WASD move, J jab, I cross, Q+J/I hooks, Shift+J/I uppercuts, E+J/I bod
   - Power at impact (`_check_hit`): `moving_pm` = max(speed when thrown, speed at impact) (`_moving_pm`), so starting planted and walking off loses the planted bonus and takes the moving loss; backing off during a punch counts the current backward speed in the momentum term (up to -15%). Kicks unchanged.
   - Rig (`FighterRig._pose`): `_punch_move` 0..1 from the sim speed against punch-walking speed (picked at the strike's first tick, then follows at `PUNCH_MOVE_RATE` 8/s): keyed hip / shoulder turn x `MOVING_PUNCH_TURN` 0.65, keyed hip step-in z x `MOVING_PUNCH_STEP` 0.35, heel lift / foot pivot / front-foot step-in fade out (the gait steps the feet). Planted punches (sim `move_planted`): +`PLANTED_PUNCH_EXTRA` 12% turn and drive. Glove aiming (`_punch_aim`) is unchanged, so contact / reach still hold. Measured (scratch script, jab / cross / hook from standstill, walking forward, sideways, backing): planted feet never slide more than 2.6 cm in a frame.
   - `THIGH_BACK_MAX` 0.4 -> 0.39: `check_joints` allows 0.41 and the "Champion beats an idle P1" run now plays differently (CPU walks while punching) and measured 0.413; with the margin 0.395.
-  - Tests: `test_punches_keep_the_feet_moving` (~45-75% of walking through a cross, standstill = only the cross's own 60 mm step-in, let go = plants, kicks still plant, stick steers mid-punch), `test_punching_backing_away_is_slower`, `test_walking_off_a_planted_punch_loses_power` (and planted no more than 1.5x moving). 131 sim tests.
+  - Tests: `test_punches_keep_the_feet_moving` (~45-75% of walking through a cross, standstill = nothing since #54, let go = plants, kicks still plant, stick steers mid-punch), `test_punching_backing_away_is_slower`, `test_walking_off_a_planted_punch_loses_power` (and planted no more than 1.5x moving). 131 sim tests.
   - Not done / not felt: the owner hasn't played it. CPU (DummyAI) is unchanged: it now keeps walking when its plans hold a move bit through a punch; no CPU-vs-CPU balance measurement. Backing-off punches move so slowly (~6 mm/frame) that the rig shows them as planted punches. No separate MotionClips animation: the moving look is a blend on the existing key poses plus the walking gait.
 - **Footwork pass - legs, feet and hips from the owner's reference video (v0.2.33, rig only, sim untouched):**
   - Reference: `C:\Users\xxsna\Videos\2026-12-20 15-18-18.mp4` (19.5 s heavyweight exchange, side camera). No ffmpeg on the machine: frames were pulled with Windows' own `Windows.Media.Editing.MediaComposition.GetThumbnailAsync` from PowerShell 5.1 (WinRT, nothing installed; adding the clip needs `ICollection[MediaClip].GetMethod("Add").Invoke`), then tiled into contact sheets with a Godot `Image` script. Seen: stance ~1.2-1.5 shoulder widths long, knees never straight, rear foot turned out and up on its ball most of the time, short skimming steps, lead foot first going forward / rear first going back, the hips move over the loaded foot, hips turn first and shoulders follow, support foot pivots hard on kicks.
@@ -669,8 +669,10 @@ From the owner's handoff "Kicking, Balance & Movement Overhaul". The kicks, the 
 (60), `check_leg_kicks` (60 and 144). 13 new sim tests. Limits changed: the corner walk's top speed 1.7 to 2.0 m/s (asked for); `_hook_on` measures the whole distance moved, not only
 straight back; the fence tests use the real shape; "his hands hang" in `check_ko_stumble` looks at the last part (his arms come out first now).
 
-**Open:** hit hard on the fence, his head (and at times a glove) still goes through the chain link, as before. A few delayed KOs reach the canvas a little
-late or stay propped on the fence. None of it has been played by the owner yet.
+**Head and back (24 Dec):** hit with his back on it he stops at the chain link, head, back, elbows and the hand that isn't punching (`world/FenceContact.gd`, drawing only).
+`_pose` holds the trunk before the hands are aimed and again after, then the head on its neck. Not while he is a ragdoll: walls do that. Check: `CAGE_PART=slammed`.
+
+None of it has been played by the owner yet.
 Final run (23 Dec 2026): 255 of 255 sim tests; 97 of 99 jobs clean. Not clean: `check_gloves` fights (glove in glove 10.8 cm, 8 of 15532 looks past the
 limit; 0.0.11 fails the same check on wrist and trunk instead) and `check_menu_buttons` "pad 0 is player 1" (0.0.11 fails it too). At 144 fps
 `check_cage_feet` 35 of 35 and `check_leg_kicks` 20 of 20.
@@ -734,8 +736,9 @@ The branch is `main` at 0.0.11 plus everything on `feature/phase6-feints-knees` 
 - **Red in `check_camera_controls`, by the luck of the fight:** "moves smoothly" 0.031 m a frame (limit 0.030), near the fence or on a knockdown. Over 30 `FIGHT_SEED`s the version
   before #20, #22, #23 reaches the same (worst 0.033, now 0.031; over the limit 2 and 2 times). The camera wasn't touched.
 - Full list on the final code: 102 of 104 jobs clean (272 of 272 sim tests); the two are this one and `check_guard_cover`.
-- **Open, older than all of this:** a standing foot can snap up to 10 cm along the canvas in the first frame of a step on the spot (15 at 30 fps): `FighterRig`, "A foot in the air is swung in
-  faster if the hips have left it behind" pulls `from` in one frame. At 144 fps the new walk makes the worst one 5.2 cm (was 3.3).
+- **Fixed (Fixlist #27, #33; `check_feet_still`):** a standing foot could snap up to 10 cm along the canvas in the first frame of a step: a foot in the air is brought back into the
+  leg's reach, all of it at once. It now lifts from where it stood and is in reach by `STEP_IN_BY`. A shove did the same to a foot far behind him, up to 45 cm (`SHOVE_CATCH_UP`), and the
+  foot he kicked from stepped about under him. **Still open:** a rear hand thrown walking forward and to the left can drag the back foot 5 to 10 cm in a frame (the hip limit in `_place_leg`).
 - **Open: a staggered man leans out of reach.** `BalanceSway` (0.0.11) can have his head far back when the next strike counts: 3 of 191 clean hits counted without touching (worst a jab 31 cm
   short), #19 alone 1 of 203 (12 fights each). It shows in `check_true_contact` fights with `FIGHT_SEED=2`.
 
@@ -888,7 +891,7 @@ rattled or gassed. It shortens the waiting and makes `_follow_up` add a punch be
 **Rig (`FighterRig._roll_on`):** once a landed punch has sat on him for `ROLL_HOLD` ticks and the next one is queued, the body is drawn on its way into that one, through the impact freeze. Look only: `_look` is a
 copy of the state with the next strike in it, `_join_at` runs it into the real one so that both reach the contact frames together. Not after a miss (it swings through first), not into an awkward pair.
 
-**After a knockout (`FightSim._after_ko_punches`):** the result is set the moment the blow lands, as before. For `AFTER_KO_FRAMES` (longer if he is out on his feet) the winner's own punches still start: at most
+**After a knockout (`FightSim._after_ko_punches`, now `_follow_punches`, see "Going down"):** the result is set the moment the blow lands, as before. For `AFTER_KO_FRAMES` (longer if he is out on his feet) the winner's own punches still start: at most
 `AFTER_KO_PUNCHES`, none in the last `AFTER_KO_LAST_START`, none from too far away. No stamina, no stats, no rolls, never `_check_hit`; `state.frame` and the RNG stand still. `after_ko` / `after_punches` are in the
 state and the checksum. The event is `after_strike`, never `hit`. The rig (`_after_*`) aims at head or chest where the ragdoll will be, goes in and bends down after him, pulls the punch short if he is out of
 reach or lower than `AFTER_LOWEST`, and on contact gives that part a capped push (`after_blow`). The arms don't sweep the ragdoll aside (`let_arms_through`).
@@ -941,6 +944,86 @@ the fence gives 0.026 without) and `check_head_movement` fights (one head 36.4 c
 
 **Left:** in the CPU's own fights it is still slower than the best stretch of the videos (17 frames against 10-12, both men in it a quarter of the time). Going further costs balance: see the Amateur above.
 
+## Going down, and walking away from it (Fixlist #48, 24 Dec 2026, uncommitted on `main`, `sim/` and `world/`, no version bump)
+
+Owner's brief "Knockdown, Knockout & Corner Transition Overhaul": slower knockouts with room for a few more punches, punches at a man who is falling but not out, and a man who
+doesn't spin round and march off the moment the other one drops.
+
+- **The sim owns the fall (`fall_t`, `fall_total`):** `_fall_frames` gives 42-54 frames for a knockout, 42-62 for a knockdown (harder shot = quicker; `FALL_*`). The rig times the ragdoll by it
+  (`_stumble_dur`, `FALL_KO_HOLDS`, `FALL_KD_HOLDS`), so what can still be hit is what is seen. Reduced motion no longer shortens these.
+- **A knockout sinks (`_gives`, `GIVES_*`, in `_drive_stumble`):** hips come down along a curve, held by at most his own weight, legs, arms and neck slack, tipping the way the shot sent him. Before, he stood
+  and then dropped flat with his hips still up. Delayed knockouts (`_drive_ko`), knee knockdowns and sweeps are as they were.
+- **Punches at a falling man (`_follow_punches`, was `_after_ko_punches`):** one function, two cases. Knocked out (`counts` false): as before, free, `after_strike`, changes nothing. Knocked down (`counts`): own
+  presses only, punches only, at most `KD_FOLLOW_PUNCHES` (3), within reach, cost stamina, and must arrive while `fall_t` runs: `fall_strike` with `damage`. That is `KD_CHIP_PERMILLE` (20%) of the punch,
+  never more than `KD_CHIP_MAX` (40) a fall. It goes on the damage stat, never through `_check_hit`: no counter, no roll, no second knockdown, no finish.
+  `_recover_from_knockdown` lowers its health floor by `kd_chip`, so it costs exactly that also when he was at 0. Knee knockdowns (kd_kind 1) can't be followed up.
+- **The one left standing:** his strike is no longer cut off by the knockdown. He keeps his feet (not into the falling man) until `fall_t` <= `KD_SEEN_FRAMES`, gives a man at his feet a little room, looks for
+  `react_t` frames (`_react_frames`: longer after a combination or tired, shorter from far off, the rest from `_chance_of`, a hash of the fight that does not touch the RNG), then walks. `_walk_to` keeps a
+  velocity (`walk_vx/vy`, change capped by `CORNER_WALK_STEER_VEL`), so he moves out of whatever he was doing, and goes straight on to his mark if the other one gets up while he is walking.
+- **Drawn (`CornerWalk`):** `watching` = hands come down some of the way (differs per man), chin down at him; `unhurried` = the walk after a knockdown: slower turn and arms, and no spin at the mark
+  before the restart (`EASY_READY`; it reached 740 deg/s). The walk between rounds is as it was. `_after_look` turns him to where the ragdoll lies and back without a step; `_after_in` goes over into `_stray`.
+- **CPU:** follows up a knockdown now and then (`AFTER_KD_MORE`, at most 2), through the same `_after_knockout`.
+- New fields, all in `copy_from` / `to_ints`: `walk_vx, walk_vy, fall_t, fall_total, kd_chip, react_t`.
+
+**Numbers, before / after (from the end of the impact freeze, medians):** knocked out, head on the canvas 0.45 / 0.72 s, follow-ups that touch him 1 / 2. Knocked down 0.78 / 0.80 s. The standing man sets off
+0.02 / 0.92-1.48 s, not always the same; turns at 401 (up to 740 at the mark) / 304 deg/s at most. 14 CPU fights a step on both versions: knockdowns a fight 3.6 / 3.5, the follow-ups cost 2-6 health a knockdown;
+14 fights are too few to say anything finer about the level steps.
+
+**Tests:** 6 new sim tests ("a man going down"), 294 in all, all pass. New `test/check_fall.gd` (60 fps, 49 checks; parts: env `FALL_PART` = ko | ko_after | ko_far | kd | kd_after | kd_fence; `FALL_TRACE=1`).
+Changed because the behaviour was asked for: `test_neutral_corner_during_count` gives him until just before the count is over; `check_knees` waits for a knee that dropped him to finish before it looks for the foot.
+Full list otherwise as without this work: `check_guard_cover` 148 of 150 (#28), `check_footwork` "left", `check_gloves` fights (wrist, trunk), `check_true_contact` fights2. Only with this work, by another
+fight on the same seed: `check_gloves` fights "into the other's head" (3 frames in about 44,000 looks, plain close fighting at 656 mm, nobody down) and `check_true_contact` fights1 (the same two kicks as before, out
+of 20 strikes instead of 54).
+
+**Left:** the third punch at a knocked out man is often pulled because he is down by then. About 3 in 23 punches that cost a falling man something are not quite seen to touch him. Delayed knockouts that fall late or
+stay up on the fence (#32) were not touched. Not played by a person yet: whether the fall is too long or too short is `FALL_KO_FRAMES`, how long he looks is `KD_REACT_*`.
+
+## Open bugs of the Fixlist (24 Dec 2026, on top of #45 and #48, `sim/`, `world/` and tests, no version bump)
+
+- **A kicker's head goes back with his kick (#26, #40):** he is drawn 13 to 78 cm further back while he kicks (push kicks most, and most close in), and the rules did not know: 45 of 165 punches that
+  counted on a man in mid-kick stopped 3 to 29 cm short of him. Now `HeadMove.kick_back` says how far (table `KICK_BACK_MM`, every 3 frames, at 750 and at 950 mm) and `kicked_away` whether a punch or a knee
+  still gets there; `_check_hit` and the rig's `_strike_plan` ask the same function, so what counts is what is drawn. Not for a man held by the leg, and body shots only against a high push kick.
+  After: 2 of 402 short, the worst 8 cm.
+- **The table is measured off the drawn fighter.** Change how a kick is drawn and it is wrong: `check_kick_back` (60 fps, parts: env `KICK_PART` = 0 .. 7, one kick each) goes red when it is more than 9 cm off.
+- **Cage control (#41)** is measured to the nearest side of the octagon (`Cage.gap`), not from the middle of the cage.
+- **A man taken to a knee (#42)** kept `_ko_long` from an earlier delayed KO; `_start_kneel_ragdoll` clears it.
+- **Knocked out and wedged (#32):** with his back on the fence, or sat on his own heels, friction at knees, hands and heels held him up. `_slides_down` (after `_seat_comes_down`): while his chest is still propped up once
+  he is due down, nothing of him grips, his feet slide out from under him and he tips over along the fence. Only while his trunk is upright: face down over his knees it stood him on his head. 56 delayed KOs by the
+  fence: 13 late and 10 never down before, 0 and 0 now; 28 in the middle: 3 late, now 1. The same KO can come out differently from run to run: judge over many.
+- **Checks (#34, #44):** `check_menu_buttons` waits for pictures as well as physics steps; `check_corner_walk` asks one step less of a short walk; `check_reach` refuses to run without a fixed rate (exit 2):
+  in real time its numbers meant nothing.
+- **Gloves (#30, #39):** Godot's `Geometry3D.get_closest_points_between_segments` is up to 5 cm wrong for lines as short as a glove (it takes them for parallel): use `SolidContact.nearest`. `_gloves_apart` / `make_room`
+  have a last look at the gloves as they are drawn; the hand that isn't punching gives way. A fist's roll is an angle from the bend of the elbow, and the elbow swings right round chest to chest as it lands:
+  `_place_glove` goes on from how the fist was drawn last (`_thumb_at`).
+- **The Amateur doesn't punch at a falling man (`AFTER_KD_AMATEUR` 0):** a beginner beat it in 61% of 384 fights before the kick rule, 54% with it, 61% with both. The test now plays 72 fights and wants 37: 24 were too few
+  (11 to 19 wins from one set of seeds to the next).
+- **Checks that measured something else:** a knee that meets the leg he is bringing up to kick, or a fist that meets his glove or arm, is on him (`check_kick_back`); the trunk in `check_ko_stumble` needs about 40 falls, 8 or 20 say nothing.
+- **Open:** both men kicking at the same moment, a push kick can count while it is up to 23 cm short of him. **Open:** put down in the middle of a head kick or a lead body kick, a kneecap can be turned 61 to 66 degrees
+  (limits 62 out, 45 in): #48 alone does it too, `check_ragdoll_legs` never hit the timing before. **Open (#28):** `check_guard_cover` 147 of 150 (148 before: the left body kick stands taller now, and the same fault shows at a second distance): `_over_the_leg` swings the arm up from a standstill, and the shin slides
+  off the forearm faster than the arm gives way.
+
+## Planted strikes stay put, push kicks glide, new low kicks (Fixlist #54, 24 Dec 2026, on top of #45, #48 and the open bugs, uncommitted, `sim/`, `world/` and tests, no version bump)
+
+- **What was wrong:** the step-in of a strike (`lunge_mm`, and `move_step` behind the punch before it) moved his feet whether he was walking or not: 6 cm for a planted cross, 15 for a hook, 22 to 24 for an uppercut. The momentum
+  teep did the opposite: it braked him dead in 5 frames and then pushed him 12 cm, his standing foot stuck and then dragged after him.
+- **The rule now:** his feet only make a step-in while he walks forward into the strike (`HeadMove.walks_in`: a punch by his speed right now, anything else by the speed he threw it at). Planted he does not move a millimetre;
+  his body goes in over his feet by as much instead and comes back (`HeadMove.press`, drawn by `FighterRig._press_over`). `HeadMove.between` is the distance that counts, for both men: `_check_hit` and `_strike_plan`
+  both ask it, so range, timing and damage are what they were. `FighterState.move_gone` = how much of the step-in his feet have made (in `copy_from` and `to_ints`).
+  In a combination he goes on from where the last one left his body (`_punch_chain_step`, `over`), but his feet stay: planted at 760 mm, three clean ones in a row knock the other man out of reach (blocked ones push him less). Hold forward to stay on him.
+  **A strike that should reach further gets it from `range_mm` or `lunge_mm`, never from moving him.**
+- **Momentum teep:** he walks on through it at punch-walking speed, stick or no stick, until it lands or is past him (`FightSim._teep_glides`). He covers ground while it can land too: `_strike_plan` counts those ticks, or the drawn leg stops short of one that counts. `MOMENTUM_TEEP_LUNGE_MM` is gone. A round kick thrown walking in finishes its step
+  (`KICK_WALK_BRAKE`). On a back-leg kick the foot he stands on goes along with him (`FighterRig._glides_on`); under a left kick the back foot steps up by itself.
+- **Far in over his feet (uppercuts)** the back foot trails along on its toes from the start (`OVER_TRAIL`) and is put back in one step afterwards (`OVER_HOLDS`): without that it took a step in and a step out again.
+- **Low kicks (`StrikePoses`, both legs):** he sinks and winds the shoulders back, the heel stays behind the knee, the hips turn right over, the trunk folds over it a little and tips away, the kicking side's arm is thrown down past
+  the hip and the other glove comes across his chin, the leg folds before it goes down. The hips go on over the leg after it lands (`LOW_TURN_ON`); into a raised shin they don't (`LOW_CHECKED`: with the full turn the hip limit
+  `THIGH_BACK_MAX` held the leg down and let it go in one frame).
+- **No two alike:** `StrikePoses.low_kick_style` sets each one between chopped (knee high, more lean) and whipped flat, with more or less hip, an earlier or later release and more or less follow-through. The same leg again is shorter and
+  flatter, out of punches quicker, walking in it has more behind it. Worked out from the strike's number and the situation, no randomness. All of it is nil at the impact, so contact does not move.
+- **With his other leg in one hand** (#22) a low kick keeps the old short chop (`StrikePoses.LOW_HOLDING`): with the new hip turn the hand came 25 to 32 cm off the leg it holds.
+- **Set-ups that changed with it:** a test that pins two men in place every tick used to wipe the step-in, so hooks fell short there; now they land (`_cpu_after_jabs` keeps the CPU's own strikes out). CPU v CPU they no longer
+  creep into each other: closer than 75 cm for about 1.3% of the time (was 10%), so it pushes off about once in eight fights (was once in two and a half); hits and knockouts are about the same (48 fights).
+- **Tests:** sim `test_a_planted_strike_stays_where_it_is` (18 strikes, hit and miss, combinations, and the exact distance each lands from), `test_a_walking_strike_carries_the_walk`; rig `check_planted_strikes` (60 fps, 22 checks).
+  `test_punches_keep_the_feet_moving` wants 0 mm from a standing cross now (was its 60 mm step-in); `check_momentum_teep` starts further out, as he covers more ground.
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).

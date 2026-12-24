@@ -118,6 +118,15 @@ static func _capsule_gap_cm(att: Node3D, dfn: Node3D, part: String, side: String
 
 
 func _init() -> void:
+	# In real time the pictures fall where they like between the ticks, and the same kick is 5 cm in or 4 cm short.
+	for i in 3: await process_frame
+	var rate: float = root.get_process_delta_time()
+	for i in 6:
+		await process_frame
+		if not is_equal_approx(rate, root.get_process_delta_time()):
+			print("check_reach only measures the same thing twice at a fixed rate: add --fixed-fps 60")
+			quit(2)
+			return
 	var scene: Node = (load("res://world/DebugArena.tscn") as PackedScene).instantiate()
 	root.add_child(scene)
 	for i in 4: await physics_frame

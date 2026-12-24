@@ -119,6 +119,10 @@ func _throw(kn: Array, dist: int, held: int, p2: int, weights: Array, start: int
 	r["thrown"] = lunged
 	scene.p1_override = 0
 	scene.p2_override = 0
+	for k in 60: # (one that drops him runs out like any other)
+		if scene.sim.fighter(0).move_id == MoveDB.NONE:
+			break
+		await physics_frame
 	for k in 14:
 		await physics_frame
 	r["home"] = ((leg_world(a, kn[2])[2] as Vector3).y - 0.07) * 100.0

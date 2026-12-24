@@ -34,6 +34,7 @@ const VEL_SCALE: int = 16
 const ACCEL: int = 48          # speeding up: full walking speed in ~0.2 s
 const BRAKE: int = 64          # slowing down / changing direction: ~0.15 s to stop
 const STRIKE_BRAKE: int = 80   # feet plant quickly when throwing
+const KICK_WALK_BRAKE: int = 50 # ...a round kick thrown walking forward: the step he is in is finished into the kick
 const HIT_BRAKE: int = 36      # getting hit: you slide a little
 # Stepping into a strike hits harder; moving away as it lands softens it (per-mille per mm/frame).
 const MOMENTUM_DAMAGE_PER_MM: int = 7
@@ -71,7 +72,7 @@ const MOMENTUM_TEEP_PUSH_CAP_MM: int = 900     # 2x the lead teep's push: the re
 # Knockback slides out at most this fast (mm per frame, 50 = 3 m/s): a big shove is a quick
 # backward shuffle the feet can keep up with, not a 7 m/s glide. Small pushes are unaffected.
 const PUSH_SLIDE_MAX_MM: int = 50
-const MOMENTUM_TEEP_LUNGE_MM: int = 120        # extra step-in during the wind-up
+# He keeps walking through it (PUNCH_WALK_PERMILLE, as a punch does) until it lands: no step-in of its own any more.
 # ...and the leg goes out straight with the hips behind it: lands from this much further than a standing teep
 # [left leg, right leg] for [Light, Middle, Heavy]: the right hip turns through, so that foot gets further, and a light
 # man's legs are shorter. As far as the DRAWN foot really gets (test/check_momentum_teep.gd holds it to that).
@@ -149,6 +150,24 @@ const HEAD_HOLD_COST: int = 9         # ...and per frame at full depth
 const HEAD_WALK_LOSS_PERMILLE: int = 300 # walks up to 30% slower with the head all the way out
 const LEAN_BACK_MM: int = 200         # a full lean back takes the chin this much further away...
 const LEAN_BACK_REACH_MM: int = 110   # ...and his own fists this much
+# How far his own kick takes his head back (mm, the middle build), every 3 frames of the move: [with the other man 750 mm away,
+# with him 950 mm away]. Close in, the hips go back to make room for the leg. Measured off the drawn fighter: a kick that is
+# drawn another way needs these again (test/check_kick_back.gd).
+const KICK_BACK_MM: Dictionary = {
+	5: [[0, 110, 210, 420, 610, 650, 620, 380, 160, 60, 40], [0, 100, 170, 280, 440, 470, 390, 190, 90, 50, 40]],
+	16: [[0, 50, 80, 240, 460, 640, 670, 610, 390, 200, 70, 40], [0, 40, 60, 150, 320, 470, 460, 330, 210, 120, 60, 40]],
+	18: [[0, 80, 160, 230, 390, 570, 610, 510, 340, 230, 150, 100, 70], [0, 80, 120, 170, 250, 350, 390, 290, 260, 210, 150, 100, 70]],
+	19: [[0, 0, 0, 40, 180, 390, 550, 590, 480, 360, 230, 120, 90, 60], [0, 0, 0, 0, 60, 230, 350, 390, 260, 200, 150, 120, 90, 60]],
+	11: [[0, 0, 0, 0, 40, 180, 360, 430, 470, 460, 450, 310, 170, 90], [0, 0, 0, 0, 0, 140, 320, 390, 430, 400, 370, 250, 130, 50]],
+	15: [[0, 110, 160, 190, 260, 380, 440, 480, 440, 380, 250, 140, 90, 60], [0, 90, 140, 150, 200, 320, 380, 420, 360, 320, 210, 120, 70, 40]],
+	12: [[0, 0, 0, 20, 90, 230, 270, 300, 250, 180, 110, 70], [0, 0, 0, 10, 70, 170, 170, 170, 80, 0]],
+	14: [[0, 80, 130, 160, 220, 220, 310, 260, 230, 180, 130, 70], [0, 70, 110, 130, 180, 170, 170, 100, 50, 30]],
+}
+const KICK_BACK_BUILD: Array[int] = [900, 1000, 1180] # per mille of it: longer legs need more room
+const KICK_BACK_BODY_PERMILLE: int = 800 # the ribs, on a high push kick
+const KICK_BACK_KNEE_MM: int = 50     # a knee in the last bit of its range falls short of a man this far back...
+const KICK_BACK_KNEE_END_MM: int = 70 # ...this is how long that last bit is
+const KICK_BACK_SPARE_MM: int = 100   # a punch still gets this much past its range by leaning in after him
 # Quick slip: a flick of the stick (or a tap on the keyboard).
 const EVADE_COST: int = 380
 const QUICK_SPEED: int = 260          # clear of a punch after 2 frames, all the way out after 4
@@ -456,6 +475,7 @@ const KNOCKDOWN_KNEE_FRAMES: int = 150 # a knee knockdown is a shorter count tha
 const NEUTRAL_CORNER_PERMILLE: int = 650 # of the ring radius
 const CORNER_WALK_MM: int = 30           # per frame at most (1.8 m/s: a brisk walk, he has somewhere to be)
 const CORNER_WALK_TURN_FRAMES: int = 18  # he turns round first (this long for a full about-turn)...
+const CORNER_WALK_STEER_VEL: int = 48    # (his way and pace change by this much a frame at most, 1/16 mm: no kink, no dead stop)
 const CORNER_WALK_BRAKE_MM: int = 560    # ...and slows down over the last bit
 const CORNER_WALK_SLOW_MM: int = 7       # to this
 const CORNER_PASS_MM: int = 1500         # two men walking at each other go round each other from here
@@ -574,6 +594,34 @@ const RECENT_DAMAGE_FADE: int = 60      # every 10 frames recent damage loses 1/
 const KD_RECOVER_PERMILLE: int = 400    # 40% of the recent damage comes back on getting up...
 const KD_RECOVER_MIN: int = 60          # ...at least this much...
 const KD_RECOVER_MAX: int = 260         # ...and at most this much (head and body each)
+# Going down (fall_t): from the end of the impact freeze until his head and chest are out of a punch's way. The harder the
+# shot, the sooner. The picture goes by the same number (FighterRig), so what can be hit is what is seen.
+const FALL_KO_FRAMES: int = 42          # knocked out: his legs give bit by bit (0.7 s)...
+const FALL_KO_SPREAD: int = 12          # ...up to this much longer
+const FALL_KD_FRAMES: int = 42          # a knockdown: he fights it for a moment
+const FALL_KD_SPREAD: int = 20
+const FALL_HARD_FROM: int = 60          # damage of the shot that did it: from here on he goes sooner...
+const FALL_HARD_FULL: int = 170         # ...as soon as it gets here
+# Punches at a man on his way down (not out: this is the fight, not the show of AFTER_KO_*). Each does a little, never more
+# than KD_CHIP_MAX for one knockdown, and nothing else: no knockdown, no knockout, no stun. It comes off what he gets up with.
+const KD_FOLLOW_PUNCHES: int = 3        # at most
+const KD_FOLLOW_LAST_START: int = 12    # none is started with less of his fall left than this
+const KD_FOLLOW_LAST_HIT: int = 2       # ...and none of them gets to him with less than this
+const KD_FOLLOW_REACH_MM: int = 160     # started at a man up to this far out of reach: he goes in behind it...
+const KD_FOLLOW_SLACK_MM: int = 60      # ...and has to be this near to it when it gets there
+const KD_CHIP_PERMILLE: int = 200       # of what the punch does to a man on his feet
+const KD_CHIP_MAX: int = 40             # head and body together
+# The man still standing: he finishes what he is doing, sees that the other one is down, and only then turns to walk off.
+const KD_SEEN_FRAMES: int = 14          # that one has this little of his fall left before it sinks in
+const KD_REACT_FRAMES: int = 18         # then he takes this long over it...
+const KD_REACT_SPREAD: int = 26         # ...up to this much longer, one time and another
+const KD_REACT_COMBO: int = 8           # longer still when he was in the middle of a combination (3 and more)
+const KD_REACT_TIRED: int = 12          # ...and up to this much when he is worn out
+const KD_REACT_FAR_MM: int = 1250       # from this far off he has seen it all: sooner
+const KD_REACT_SOONER: int = 8
+const KD_ROOM_MM: int = 940             # standing nearer than this he takes a small step back meanwhile...
+const KD_ROOM_WALK_MM: int = 8          # ...this fast (mm a frame)
+const KD_WALK_TURN_FRAMES: int = 32     # he comes round in his own time: this long for a full about-turn
 const KD_PROTECT_FRAMES: int = 90       # then 1.5 s of regaining footing:
 const KD_PROTECT_DAMAGE_PERMILLE: int = 750 # clean hits do 75%, no flash knockdowns,
 const KD_PROTECT_BALANCE_PERMILLE: int = 1300 # and 30% more balance (still knockdownable)
@@ -601,9 +649,10 @@ const KNEEL_PROTECT_FRAMES: int = 45
 # only how long he stays up. Rolled with the sim RNG, so replays match. Not from a knee.
 # After a knockout (AGENT_NOTES "Punching flow"): the man still standing may get a few more off before he sees it is
 # over. For show: the result stands, nothing of it hurts, costs or counts, and only he has any say in it.
-const AFTER_KO_FRAMES: int = 52         # from the end of the impact freeze until his hands are his own no more
+const AFTER_KO_HOME: int = 22           # his hands are his own no more this long after the other one is down...
+const AFTER_KO_FRAMES: int = FALL_KO_FRAMES + FALL_KO_SPREAD + AFTER_KO_HOME # ...so at most this long after the impact freeze
 const AFTER_KO_STANDING: int = 45       # ...and up to this much longer when the other one is out on his feet (ko_stumble)
-const AFTER_KO_LAST_START: int = 30     # no new punch with fewer than this left: he is too far down, and the last one is home when it ends
+const AFTER_KO_LAST_START: int = AFTER_KO_HOME + 11 # no new punch with fewer than this left: he is too far down, and the last one is home when it ends
 const AFTER_KO_PUNCHES: int = 4         # at most
 const AFTER_KO_REACH_MM: int = 320      # nothing is thrown at a man further out of reach than this
 const AFTER_KO_STEP_MM: int = 14        # a frame, going in after him behind a punch...

@@ -33,7 +33,7 @@ var cards: Array[int] = Scoring.new_cards()  # judges' round scores
 var rounds_scored: int = 0
 var decision: int = 0                        # Scoring.DEC_* when it went to the judges
 var after_ko: int = 0           # > 0 just after a knockout: the winner may still be punching (Cfg.AFTER_KO_FRAMES)
-var after_punches: int = 0      # how many he has thrown since
+var after_punches: int = 0      # how many he has thrown since (or since the last knockdown: Cfg.KD_FOLLOW_PUNCHES)
 
 
 func setup(seed_value: int) -> void:

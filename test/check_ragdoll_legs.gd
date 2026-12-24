@@ -23,10 +23,10 @@ const FALLS: Dictionary = {
 	"high teep": [FightInput.HIGH_TEEP_CHORD, 0, 1000, 420, 1, 1, 0],
 	"cross, caught in a leg kick": [FightInput.REAR, FightInput.KICK_REAR, 850, 425, 1, 1, 2],
 	"cross, caught in a body kick": [FightInput.REAR, FightInput.KICK_REAR | FightInput.MOD_BODY, 850, 425, 1, 1, 6],
-	"jab, caught in a head kick": [FightInput.LEAD, REAR_HEAD, 850, 425, 1, 1, 6],
-	"jab, caught in a lead head kick": [FightInput.LEAD, LEAD_HEAD, 850, 425, 1, 1, 4],
+	"body cross, caught in a head kick": [FightInput.REAR | FightInput.MOD_BODY, REAR_HEAD, 850, 425, 1, 1, 6],
+	"body cross, caught in a lead head kick": [FightInput.REAR | FightInput.MOD_BODY, LEAD_HEAD, 850, 425, 1, 1, 4],
 	"cross, caught in a lead body kick": [FightInput.REAR, FightInput.KICK_LEAD | FightInput.MOD_BODY, 850, 425, 1, 1, 4],
-	"jab, caught in a head kick on the fence": [FightInput.LEAD, REAR_HEAD, 850, 3200, 1, 1, 6],
+	"body cross, caught in a head kick on the fence": [FightInput.REAR | FightInput.MOD_BODY, REAR_HEAD, 850, 3200, 1, 1, 6],
 }
 
 var scene: Node

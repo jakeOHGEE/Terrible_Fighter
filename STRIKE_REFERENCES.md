@@ -34,7 +34,10 @@ it is a picture he sent in chat, so its content is written out below.
   swing the arm behind: the sheet wins, so the game stays close to it.
 - **Rear body kick:** the same turn, but the trunk stays much more upright: "do not lean back" ([Samart][samart]). Lead hand measures, rear arm swings down.
 - **Lead body kick:** the back foot steps up under the hips and gives the drive; both gloves home.
-- **Low kicks:** step out to the side, long leg, shin across the side of the thigh ([Tiger Muay Thai][tiger]). Hips sit lower and there is hardly any lean.
+- **Low kicks:** step out to the side, long leg, shin across the side of the thigh ([Tiger Muay Thai][tiger]). Hips sit lower than in the other kicks, the trunk tips a little to the front side.
+  A small step out and across, hips and shoulders turning over together on the ball of the standing foot, the rear arm thrown back for balance, the leg recoiled at once ([Rajadamnern][raja]). Chopped down like an
+  axe, with head, shoulder and body going down behind it and the other hand kept up ([Muay Thai Guy, low kicks][lowk]), or with the shin cutting slightly upward (Rajadamnern): the two ends `low_kick_style` moves between.
+  The lead arm swung against a lead-leg kick gives it more but opens the guard, so the rear glove comes across the chin ([Evolve, switch kick][switch]). How far the trunk tips is in none of them: judged by eye.
   Up close the shin lands higher up its length; just out of range the leg folds a little and passes in front.
 - **Standing foot on every round kick:** turns out on the ball of the foot as the hips come over ([Evolve][evolve], [Breaking Muscle][bm]; study: [PLoS ONE][plos]).
   The turn is made BEFORE the leg opens (`stand_envelope`), about 75 degrees for a low kick, 85 for the body and 95 for the head; the heel goes round
@@ -56,3 +59,6 @@ it is a picture he sent in chat, so its content is written out below.
 [nate]: https://www.youtube.com/watch?v=PluXoB4QI_E
 [samart]: https://www.youtube.com/watch?v=Y6KQl6WQKQw
 [tiger]: https://www.youtube.com/watch?v=D-6nyJRor28
+[raja]: https://rajadamnern.com/blog/low-kick-boxing-techniques/
+[lowk]: https://www.muay-thai-guy.com/blog/elite-low-kicks
+[switch]: https://evolve-mma.com/blog/how-to-throw-a-powerful-lead-switch-kick/

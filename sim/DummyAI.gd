@@ -202,6 +202,8 @@ const APPETITE_TANK_FROM_PM: int = 300 # with this much left in the tank none at
 const APPETITE_TANK_FULL_PM: int = 700 # ...and from here on all of it
 const AFTER_KO_MORE: int = 560      # he is out: chance (per mille) that it throws one more before it sees that...
 const AFTER_KO_LESS: int = 160      # ...and this much less for each one after that
+const AFTER_KD_MORE: int = 330      # the same for a man it has only knocked down
+const AFTER_KD_AMATEUR: int = 0      # ...but the Amateur leaves him be: with them a beginner beat it 54% of 384 fights, without 61%
 const LOAD_UP: int = 25              # % of its follow-ups it sits down on for a beat: slower, and all of its weight in it
 const FOLLOW_FADE_PM: int = 890      # every strike in a combination makes one more this much as likely
 const FOLLOW_STEP_MM: int = 90       # a follow-up reaches this much further: the feet go with it
@@ -377,6 +379,8 @@ func think(st: Object, me: int, mode: int) -> int:
 		return FightInput.BLOCK
 	if st.winner != -1:
 		return _after_knockout(st, me)
+	if st.kd_reset > 0 and o.kd_timer > 0 and o.fall_t > 0 and st.fighters[me].kd_timer == 0:
+		return _after_knockout(st, me) # (he is only knocked down, but on his way down all the same)
 	_after = -1
 	_feinting_now = false
 	var out: int = _spar(st, me)
@@ -1004,16 +1008,18 @@ func _start_plan(buttons: Array, timeout: int) -> void:
 # =========================================================================== brawling
 
 ## He is out on his feet or on his way down, and it takes it a moment to see that: 0 to 3 more, by how hot it was.
+## The same for a man who is knocked down and still falling, only less often: that one gets up again.
 func _after_knockout(st: Object, me: int) -> int:
-	if st.winner != me or st.after_ko == 0:
+	var out: bool = st.winner != -1
+	if out and (st.winner != me or st.after_ko == 0):
 		return 0
 	var f: Object = st.fighters[me]
 	var o: Object = st.fighters[1 - me]
 	var d: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y))
 	if _after < 0:
-		var p: int = AFTER_KO_MORE + _heat / 4 + (_lv("flurry") - 45) * 3
+		var p: int = (AFTER_KO_MORE if out else AFTER_KD_MORE) + _heat / 4 + (_lv("flurry") - 45) * 3
 		_after = 0
-		while _after < 3 and _roll(1000) < p:
+		while _after < (3 if out else (AFTER_KD_AMATEUR if level == LEVEL_AMATEUR else 2)) and _roll(1000) < p:
 			_after += 1
 			p -= AFTER_KO_LESS
 		if _conserving or f.is_gassed():

@@ -38,6 +38,12 @@ func _counter_ko(sd: int, shot: int = FightInput.LEAD, caught: int = FightInput.
 	s.fighter(0).pos_y = 425
 	s.fighter(1).pos_x = 0
 	s.fighter(1).pos_y = -425
+	if _ko_at != Vector2.ZERO:
+		var me: Vector2 = _ko_at - _ko_at.normalized() * 850.0
+		s.fighter(0).pos_x = int(me.x)
+		s.fighter(0).pos_y = int(me.y)
+		s.fighter(1).pos_x = int(_ko_at.x)
+		s.fighter(1).pos_y = int(_ko_at.y)
 	scene._snap_fighters()
 	await _frames(20)
 	s.fighter(1).hp_head = 30
@@ -57,6 +63,7 @@ func _counter_ko(sd: int, shot: int = FightInput.LEAD, caught: int = FightInput.
 	return -1
 
 
+var _ko_at: Vector2 = Vector2.ZERO # mm: where the man who is knocked out stands (zero: as in part 1)
 var _last_ko_delay: int = -1 # frames on his feet, read when ko_started fires
 
 
@@ -156,7 +163,7 @@ func _init() -> void:
 	# 4. Whatever he was throwing when he was caught, he stands there on both feet: the kicking leg comes
 	# down (it used to hang in the air for seconds) and his legs hold him up until they go.
 	for c: Array in [["a leg kick", FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR],
-			["a head kick", FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_HOOK],
+			["a head kick", FightInput.REAR, FightInput.KICK_REAR | FightInput.MOD_HOOK], # (a hook is too short: that kick leans him back)
 			["a cross", FightInput.LEAD, FightInput.REAR]]:
 		var up: int = await _counter_ko(delayed_seed, c[1], c[2])
 		if up <= 0 or not rig.is_ragdolled():
@@ -175,6 +182,7 @@ func _init() -> void:
 			c[0], raised * 100 / n, int(hips * 100.0)])
 
 	await _the_struggle(delayed_seed)
+	await _by_the_fence(delayed_seed)
 
 	print("%d / %d KO stumble checks passed" % [checks - fails, checks])
 	quit(1 if fails > 0 else 0)
@@ -197,6 +205,34 @@ func _long_ko(sd: int, shot: int, caught: int, frames: int, style: int = -1) -> 
 	return true
 
 
+## 6. Out on his feet with the fence behind him he goes down on time too: not stuck on it, nor sat up against it.
+func _by_the_fence(sd: int) -> void:
+	var n: int = 0
+	var late: int = 0
+	var up: int = 0
+	var worst: float = 0.0
+	for i: int in 14:
+		_ko_at = Vector2.UP.rotated(TAU * float(i) / 16.0) * [3160.0, 2800.0, 3350.0][i % 3]
+		var c: Array = [[FightInput.LEAD, FightInput.KICK_REAR], [FightInput.REAR, FightInput.KICK_REAR], [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR],
+			[FightInput.LEAD, FightInput.REAR]][i % 4]
+		var frames: int = 92 + (i * 37) % 86
+		if not await _long_ko(sd, c[0], c[1], frames):
+			continue
+		n += 1
+		var chest: Node3D = rig.get("_rag_bodies")["chest"]
+		var t: int = 0
+		while chest.global_position.y > 0.35 and t < frames + 120:
+			await _frames(1)
+			t += 1
+		worst = maxf(worst, float(t - frames) / 60.0)
+		late += 1 if t > frames + 30 else 0
+		up += 1 if t >= frames + 120 else 0
+	_ko_at = Vector2.ZERO
+	print("    %d delayed KOs by the fence: %d late, %d never down, the last one %.2f s after his time was up" % [n, late, up, worst])
+	_check(n >= 10 and up == 0, "by the fence he never stays propped up on it")
+	_check(late <= 1, "...and is on the canvas on time")
+
+
 ## 5. He fights to stay up, and loses it bit by bit; and not always the same way.
 func _the_struggle(sd: int) -> void:
 	var hands: Array[float] = [0.0, 0.0]
@@ -206,11 +242,13 @@ func _the_struggle(sd: int) -> void:
 	var steps: Array[int] = [0, 0]
 	var seen: Dictionary = {}
 	var n: int = 0
-	for c: Array in [[FightInput.LEAD, FightInput.KICK_REAR, 98], [FightInput.REAR, FightInput.KICK_REAR, 124],
-			[FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR, 150], [FightInput.REAR, FightInput.KICK_REAR, 172],
-			[FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.KICK_REAR, 137], [FightInput.LEAD, FightInput.REAR, 160],
-			[FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR | FightInput.MOD_HOOK, 111], [FightInput.LEAD, FightInput.REAR, 145]]:
-		if not await _long_ko(sd, c[0], c[1], c[2]):
+	var tried: int = 0
+	var shots: Array = [[FightInput.LEAD, FightInput.KICK_REAR], [FightInput.REAR, FightInput.KICK_REAR], [FightInput.LEAD | FightInput.MOD_HOOK, FightInput.KICK_REAR],
+		[FightInput.LEAD | FightInput.MOD_CLOSE, FightInput.KICK_REAR], [FightInput.LEAD, FightInput.REAR], [FightInput.REAR, FightInput.KICK_REAR | FightInput.MOD_HOOK]]
+	for i: int in 42: # (8 were too few for his trunk: 1.05 to 1.4 times, one version to the next, with nothing changed; 1.45 over 112)
+		var c: Array = [shots[i % 6][0], shots[i % 6][1], 92 + (i * 37) % 86]
+		tried += 1
+		if not await _long_ko(sd + tried * 3, c[0], c[1], c[2]): # (another roll of the dice each: with the same one they were the same fall over and over)
 			continue
 		n += 1
 		var bodies: Dictionary = rig.get("_rag_bodies")
@@ -218,10 +256,10 @@ func _the_struggle(sd: int) -> void:
 		var ko: Variant = rig.get("_ko_fight")
 		if ko != null:
 			seen[ko.STYLE_NAMES[ko.style]] = int(seen.get(ko.STYLE_NAMES[ko.style], 0)) + 1
-		for i: int in int(c[2]):
+		for at_frame: int in int(c[2]):
 			await _frames(1)
-			var u: float = float(i) / float(c[2])
-			if i < 9 or (u > 1.0 / 3.0 and u < 0.6) or chest.global_position.y < 0.95:
+			var u: float = float(at_frame) / float(c[2])
+			if at_frame < 9 or (u > 1.0 / 3.0 and u < 0.6) or chest.global_position.y < 0.95:
 				continue
 			var k: int = 0 if u < 0.5 else 1
 			counted[k] += 1

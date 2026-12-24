@@ -253,6 +253,72 @@ static func lean_mm(hy: int) -> int:
 	return maxi(0, -hy) * Cfg.LEAN_BACK_MM / 1000
 
 
+## How far back (mm) d's head is because of the kick he is throwing, `dist` mm from the other man, `ahead` frames from now.
+static func kick_back(d: Object, dist: int, ahead: int = 0) -> int:
+	if d.move_id == MoveDB.NONE or d.caught_leg > 0 or not Cfg.KICK_BACK_MM.has(d.move_id): # (held by the leg he stays where he is)
+		return 0
+	var at: Array[int] = [0, 0]
+	for k: int in 2:
+		var row: Array = Cfg.KICK_BACK_MM[d.move_id][k]
+		var fr: int = d.move_frame + ahead
+		var i: int = fr / 3
+		if i >= row.size():
+			continue
+		var next: int = int(row[i + 1]) if i + 1 < row.size() else 0
+		at[k] = int(row[i]) + (next - int(row[i])) * (fr % 3) / 3
+	var near: int = clampi((950 - dist) * 1000 / 200, 0, 1000)
+	return (at[1] + (at[0] - at[1]) * near / 1000) * Cfg.KICK_BACK_BUILD[d.weight_class] / 1000
+
+
+## A punch or a knee at a man in the middle of his own kick: how many mm he has taken himself out of its reach (0 = he hasn't).
+## (The ribs stay in reach, except when he leans right back to kick high.)
+static func kicked_away(move_id: int, dist: int, reach: int, d: Object, ahead: int = 0) -> int:
+	if not MoveDB.is_punch(move_id) and not MoveDB.is_knee(move_id):
+		return 0
+	var back: int = kick_back(d, dist, ahead)
+	if MoveDB.is_knee(move_id) and back >= Cfg.KICK_BACK_KNEE_MM and dist > reach - Cfg.KICK_BACK_KNEE_END_MM:
+		return maxi(1, dist + back - reach) # (nothing leans in after him behind a knee that only just gets there)
+	if int(MoveDB.get_move(move_id)["zone"]) != MoveDB.ZONE_HEAD:
+		back = back * Cfg.KICK_BACK_BODY_PERMILLE / 1000 if MoveDB.is_high_teep(d.move_id) else 0
+	return maxi(0, dist + back - maxi(reach, dist) - Cfg.KICK_BACK_SPARE_MM) if back > 0 else 0
+
+
+## Walking forward into the strike he is throwing? A punch goes by his feet right now, anything else by how he came into it.
+static func walks_in(f: Object) -> bool:
+	return (f.vel_fwd if MoveDB.is_punch(f.move_id) else f.move_momentum) >= Cfg.PLANT_SPEED
+
+
+## The step-in of the strike he is throwing, mm a tick, and how many ticks it takes.
+static func step_in(f: Object) -> Array[int]:
+	var ticks: int = maxi(1, int(MoveDB.get_move(f.move_id)["windup"]) * f.move_windup_pm / 1000)
+	return [maxi(0, int(MoveDB.get_move(f.move_id)["lunge_mm"]) + f.move_step) / ticks, ticks]
+
+
+## How far (mm) his body is in over his planted feet behind his own strike, `ahead` ticks from now: the part of the step-in
+## that his feet didn't make. All of it by the time it can land, gone again when the strike is over. Where he stands is not touched.
+static func press(f: Object, ahead: int = 0) -> int:
+	if f.move_id == MoveDB.NONE or f.hitstun > 0 or f.kd_timer > 0 or f.caught_leg > 0:
+		return 0
+	var m: Dictionary = MoveDB.get_move(f.move_id)
+	var by: Array[int] = step_in(f)
+	if by[0] == 0:
+		return 0
+	var walks: bool = walks_in(f)
+	var to_go: int = maxi(0, by[1] - f.move_ticks)
+	if to_go > 0 and f.move_frame < int(m["windup"]):
+		if walks:
+			return maxi(0, by[0] * f.move_ticks - f.move_gone) # (the rest of it his feet will make)
+		return maxi(0, by[0] * mini(by[1], f.move_ticks + ahead) - f.move_gone)
+	var most: int = maxi(0, by[0] * by[1] - f.move_gone)
+	var out: int = f.move_frame + ahead - int(m["windup"]) - int(m["active"])
+	return most if MoveDB.is_committed(f.move_id, f.move_frame) else most * maxi(0, int(m["recovery"]) - out) / int(m["recovery"])
+
+
+## The distance that counts between them, their feet being `dist` apart: both may be leaning in behind a strike.
+static func between(a: Object, d: Object, dist: int, ahead: int = 0) -> int:
+	return maxi(mini(dist, Cfg.MIN_SEPARATION_MM), dist - press(a, ahead) - press(d, ahead))
+
+
 ## A strike's range from where the attacker's own body is: leaning back, his fists start further away.
 static func reach_of(a: Object, move_id: int) -> int:
 	var r: int = int(MoveDB.get_move(move_id)["range_mm"])

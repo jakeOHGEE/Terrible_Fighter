@@ -17,6 +17,7 @@ const DummyAI := preload("res://sim/DummyAI.gd")
 const GloveMesh := preload("res://world/GloveMesh.gd")
 const Rig := preload("res://world/FighterRig.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
+const SolidContact := preload("res://world/SolidContact.gd")
 
 const PUNCHES: Array = [["jab", FI.LEAD], ["cross", FI.REAR], ["lead hook", FI.LEAD | FI.MOD_HOOK], ["rear hook", FI.REAR | FI.MOD_HOOK],
 	["lead upper", FI.LEAD | FI.MOD_CLOSE], ["rear upper", FI.REAR | FI.MOD_CLOSE], ["body jab", FI.LEAD | FI.MOD_BODY], ["body cross", FI.REAR | FI.MOD_BODY]]
@@ -99,7 +100,7 @@ static func trunk_gap(rig: Node3D, glove: Array) -> float:
 
 
 static func gap(a: Array, b: Array) -> float:
-	var p: PackedVector3Array = Geometry3D.get_closest_points_between_segments(a[0], a[1], b[0], b[1])
+	var p: PackedVector3Array = SolidContact.nearest(a[0], a[1], b[0], b[1])
 	return p[0].distance_to(p[1]) - float(a[2]) - float(b[2])
 
 
