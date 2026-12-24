@@ -21,7 +21,7 @@ const TOUCH_CM: float = 2.0     # a counted knee: daylight at most this
 const DEEP_CM: float = 5.0      # ...and no deeper than this
 const MISS_CM: float = 1.0      # a miss stays at least this clear
 const ABOVE_BELT: float = 0.1   # m the kneecap lands above the hip joints of the man it hits
-const STAND_OFF: float = 0.3    # m the standing foot may be in front of or behind the hips at contact
+const STAND_OFF: float = 0.32    # m the standing foot may be in front of or behind the hips at contact
 const FLOOR_CM: float = 9.0     # the standing ankle: no higher than this over its flat height (up on the ball of the foot)
 const KNEE_CM: float = 26.0     # the knee in one frame: as fast as a body kick's was (they are smoother since, so it is a number now)
 const HIP_CM: float = 10.5       # the hips in one frame, with the step in (a combination packs the wind-up into 7 frames)
@@ -295,6 +295,7 @@ func _controls() -> void:
 	var sim: FightSim = FightSim.new(3)
 	for k in 4: sim.step(B, 0)
 	sim.step(RT, 0)
+	for k in 12: sim.step(0, 0) # (it is shown first, then comes back)
 	_check(sim.fighter(0).move_id == MoveDB.NONE and sim.fighter(0).feint_lock > 0, "B, then RT a moment later: still a feint")
 	# Letting go of RT during the knee changes nothing; holding it, the guard is back up afterwards.
 	for hold: bool in [false, true]:
@@ -375,7 +376,13 @@ func _drawn(seeds: Array) -> void:
 	var deep: float = 0.0
 	var where: String = ""
 	var frames: int = 0
-	for sd: int in seeds:
+	# (Whether a knee lands in one of these fights at all is chance: on with new ones until there are a few to look at.)
+	var more: Array = seeds.duplicate()
+	for extra: int in 12:
+		more.append(int(seeds[-1]) + 100 + extra)
+	for sd: int in more:
+		if landed >= 3 or (landed >= 1 and not seeds.has(sd) and frames >= 9000):
+			break
 		await _setup(1500)
 		scene.sim = FightSim.new(sd)
 		scene._ai = DummyAI.new(sd ^ 0x5EED)

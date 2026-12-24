@@ -1,7 +1,8 @@
 ## Leg sweeps (reaction phase 4) in the real scene: the knee outcome drops him to a knee under the
 ## active ragdoll (quicker and shorter than a body-shot kneel, lead glove reaching down, not clutching),
 ## the stumble outcome dips him hard but keeps him on his feet, and a real leg kick on a full sweep
-## meter sweeps him and sends the rig's leg_swept signal with the sim's outcome.
+## meter sweeps him and sends the rig's leg_swept signal with the sim's outcome. And a leg kick from the man who
+## holds a caught kick (Fixlist #22): the shin meets the leg he stands on, not the held one, he goes down and gets up.
 ## Run: godot --headless --fixed-fps 60 --path . -s res://test/check_sweep.gd
 extends SceneTree
 
@@ -9,6 +10,8 @@ const FightInput := preload("res://sim/FightInput.gd")
 const Cfg := preload("res://sim/FightConfig.gd")
 const FightSim := preload("res://sim/FightSim.gd")
 const SimRng := preload("res://sim/SimRng.gd")
+const MoveDB := preload("res://sim/MoveDB.gd")
+const Touch := preload("res://test/SkinTouch.gd")
 
 var scene: Node
 var rig: Node3D
@@ -164,8 +167,105 @@ func _init() -> void:
 	await _frames(3)
 	_check(not rig.is_ragdolled() and scene.sim.fighter(1).kneel_sweep == 0, "a restart clears a sweep")
 
+	# 5. A leg kick at the leg he stands on while the other one is held.
+	await _held_sweeps()
+
 	print("%d / %d sweep checks passed" % [checks - fails, checks])
 	quit(1 if fails > 0 else 0)
+
+
+## P2 catches P1's kick, then kicks the leg P1 stands on.
+func _held_sweeps() -> void:
+	print("Caught, and the other leg kicked away:")
+	rig = scene._rigs[0]
+	var him: Node3D = scene._rigs[1]
+	var downs: Array = []
+	rig.swept.connect(func(_f: int) -> void: downs.append(true))
+	var cases: Array = []
+	for c: Array in [["left body kick", FightInput.KICK_LEAD | FightInput.MOD_BODY], ["right body kick", FightInput.KICK_REAR | FightInput.MOD_BODY],
+			["left teep", FightInput.TEEP_CHORD], ["right teep", FightInput.REAR_TEEP_CHORD]]:
+		for w: Array in [[1, 1], [0, 2], [2, 0]]:
+			for k: int in [FightInput.KICK_LEAD, FightInput.KICK_REAR]:
+				if w == [1, 1] or c[0].ends_with("body kick"): # (the hold is the same for a teep)
+					cases.append([c[0], c[1], w, k])
+	for c: Array in cases:
+		scene._set_weight(0, c[2][0])
+		scene._set_weight(1, c[2][1])
+		await _fresh(1050)
+		downs.clear()
+		var f: Variant = scene.sim.fighter(0)
+		var g: Variant = scene.sim.fighter(1)
+		var held: String = "lead" if int(MoveDB.get_move(FightInput.strike_from(c[1], c[1]))["limb"]) == MoveDB.LIMB_LEAD_LEG else "rear"
+		var stand: String = "rear" if held == "lead" else "lead"
+		var side: String = "lead" if c[3] == FightInput.KICK_LEAD else "rear"
+		var gaps: Array = [99.0, 99.0, 99.0] # (to the leg he stands on: when it counts, and the two frames before)
+		var deep: float = 0.0
+		var other: float = 0.0
+		var hold_gap: float = 0.0
+		var pressed: bool = false
+		var fell: bool = false
+		var low_head: float = 9.0
+		var low_hips: float = 9.0
+		var foot_from: Vector3 = Vector3.ZERO
+		var foot_went: float = 0.0
+		var up_at: int = -1
+		for k: int in range(1, 330):
+			var b2: int = 0
+			if f.move_id != MoveDB.NONE and f.caught_age == 0 and int(MoveDB.get_move(f.move_id)["windup"]) - f.move_frame <= 3:
+				b2 = FightInput.BLOCK | FightInput.MOD_BODY
+			elif f.caught_age > 20 and not pressed:
+				pressed = true
+				b2 = c[3]
+			scene.p1_override = c[1] if k == 2 else 0
+			scene.p2_override = b2
+			await physics_frame # (before the next tick: the fight and the picture are the same moment)
+			if f.slip_timer == 0 and not fell and g.move_id != MoveDB.NONE and g.move_frame >= int(MoveDB.get_move(g.move_id)["windup"]) - 2 or f.slip_timer > 0 and not fell:
+				var limb: PackedVector3Array = Touch.limb(him, "shin", side, 2)
+				var mid: Vector3 = Vector3.ZERO
+				for p: Vector3 in limb:
+					mid += p / limb.size()
+				for leg: String in [stand, held]:
+					var skin: Array = Touch.skin(rig, mid, 0.42, [leg + "_thigh", leg + "_shin", leg + "_foot"])
+					var r: Dictionary = Touch.measure(limb, skin, "leg") if (skin[0] as PackedVector3Array).size() > 0 else {}
+					var inside: float = float((r.get("in", {}) as Dictionary).get("leg", 0.0)) * 100.0
+					if leg == stand:
+						gaps = [gaps[1], gaps[2], float(r.get("gap", 0.99)) * 100.0]
+					if f.slip_timer > 0:
+						continue # (falling already: the leg is on its way with the shin)
+					if leg == stand:
+						deep = maxf(deep, inside)
+					else:
+						other = maxf(other, inside)
+				if f.slip_timer == 0:
+					var shin: Array = rig.get("ik_debug")[held + "_leg"]
+					var hand: Vector3 = (him.get("_parts")[("rear" if held == "lead" else "lead") + "_glove"] as Node3D).global_position
+					var b: Node3D = rig.get("_body")
+					hold_gap = maxf(hold_gap, hand.distance_to(Geometry3D.get_closest_point_to_segment(hand, b.to_global(shin[1]), b.to_global(shin[2]))) * 100.0)
+			if f.slip_timer > 0:
+				if not fell:
+					fell = true
+					foot_from = (rig.part_node(stand + "_foot") as Node3D).global_position
+				if f.slip_timer > Cfg.SLIP_FRAMES - 30:
+					foot_went = maxf(foot_went, foot_from.distance_to((rig.part_node(stand + "_foot") as Node3D).global_position) * 100.0)
+				if rig.is_ragdolled():
+					low_head = minf(low_head, _ry("head"))
+					low_hips = minf(low_hips, _ry("pelvis"))
+			elif fell and up_at < 0 and not rig.is_ragdolled() and _head() > 1.35 * rig.get("_body").scale.y:
+				up_at = k
+				break
+		var name: String = "%-15s %s leg kick, %s v %s:" % [c[0], "left " if side == "lead" else "right", "LMH"[c[2][0]], "LMH"[c[2][1]]]
+		# (A big thigh a hand's breadth from a small man: a plain leg kick from there goes in 7 cm as well.)
+		var gives: float = 4.5 if c[2] == [1, 1] else 10.0
+		_check(fell and float(gaps.min()) < 2.5 and deep < gives and other < gives,
+			"%s on the leg he stands on (%.1f cm off, %.1f deep), clear of the held one (%.1f)" % [name, gaps.min(), deep, other])
+		# (Glove and shin are 11 cm thick between them. As the right leg swings round, the right hand slips down to the ankle.)
+		_check(hold_gap < 21.0, "%s the hand has the other leg until then (%.1f cm from the bone)" % [name, hold_gap])
+		_check(downs.size() == 1 and low_head < 0.4 and low_hips < 0.35 and foot_went > 25.0 and foot_went < 160.0,
+			"%s off his feet, onto the canvas (head %.2f m, hips %.2f m, that foot goes %.0f cm)" % [name, low_head, low_hips, foot_went])
+		_check(up_at > 0 and f.knockdowns == 0 and f.is_free(), "%s and up again, no knockdown" % name)
+	scene._set_weight(0, 1)
+	scene._set_weight(1, 1)
+	rig = scene._rigs[1]
 
 
 func _has_swept(outcome: int) -> bool:

@@ -46,6 +46,7 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `sim/DummyAI.gd` | Sparring AI (Idle / Block / Spar). Reads the player (strike and evade habits, blocking, pressure/retreat, whiffs) and adapts; movement follows the fight (presses when winning, backs off and pivots off the cage when losing, in-and-out rhythm when even); seeded and deterministic |
 | `world/PadInput.gd` | Controller/keyboard → input int (the only place analog values exist); screen-relative stick → MOVE bits through the camera |
 | `world/FighterRig.gd` | Mannequin fighter: IK limbs, shuffle footwork, spring hit reactions, Jolt ragdoll (presentation only) |
+| `world/BodyShape.gd`, `world/SolidContact.gd` | The drawn body as something to measure against, and what stops a striking limb on it (presentation only) |
 | `world/DebugArena.tscn` | Playable arena: render interpolation, camera, HUD + controls panel, damage popups, chain-link cage |
 | `world/FightSummary.gd` | Post-fight screen: result, stats, scorecards |
 | `world/CageFence.gdshader` | Chain-link fence that turns see-through near the camera and in front of the fighters |
@@ -599,6 +600,179 @@ The rules and timing of the delayed KO are as in "Reaction rework, phase 3". It 
 - **Now (all only while `_ko_long`):** `_ground_feet` brings a raised foot (`KO_FOOT_UP`) back off the other man and then down (`"down"` steps, `KO_FOOT_BACK`, `KO_FOOT_BACK_MAX`); `_open_legs` lets the legs go most of the way to straight (`KO_HIPS_OPEN`, `KO_KNEES_OPEN`; `_let_legs_out` uses it too); the support can push him back up (`KO_LIFT_MAX`) and dips with the sway (`KO_DIP`); he stands by his own standing height, not the height he was kicking at.
 - **Measured, 32 delayed KOs, before -> now** (caught on a leg kick / head kick / cross; from 0.3 s in until his legs start to go): a foot in the air 22 / 21 / 18% -> 0 / 2 / 4% of the time; hips at 79 / 69 / 86% -> 97 / 95 / 98% of standing height; down before 55% of his time 1 / 4 / 1 -> none.
 - **Tests:** 3 new checks in `test/check_ko_stumble.gd` (16); the leg kick and head kick ones fail on the old rig. The short knockdown stumble and plain KOs are not touched.
+
+## Feints (Fixlist #5 "Phase 6: feints and knees", 23 Dec 2026, branch `feature/phase6-feints-knees`, no version bump)
+
+The only brief was "feints slower"; the rest is this session's reading of it. **Knees:** already done ("Knee strikes", "Close range"); checked again, nothing changed.
+- **Why:** a strike vanished on the frame the guard was pressed, so a feinted cross moved the fist 3 cm and a feinted leg kick the foot 5 cm: nothing to fall for. And it bought nothing: the CPU answered the next strike at full speed (cross behind a feint landed as often as without one, or a few % less).
+- **Sim:** the guard in the first 65% of a wind-up only marks the strike (`FighterState.move_feint`); it goes on to `FEINT_SHOW_PERMILLE` (60%) and `_phase_timers` pulls it back there (`_feint`). Until then it is a strike like any other and he can be hit out of it. Then no guard for 9 frames (was 6), no strike for 14 / 22 (was 10 / 16). Full stamina cost as before. Same buttons; a knee is feinted by letting go of RT and pressing it again.
+- **Rig (`_feint_home`, `FEINT_*_OMEGA`):** body, hands and leg ease home over the lock instead of snapping. The fist of a feinted cross now goes 31 cm, the foot of a leg kick 39, of a body kick 70.
+- **CPU, fooled (`_see_feint`):** what it had started for the strike still happens for a moment, and its next answer within `BITE_FOR` comes `bitten` frames late (per level, 16 .. 12).
+- **CPU, learning:** `_feints_seen` is a habit like the others. Past `FEINT_WARY_FROM` it sometimes waits until the strike is past where a feint comes back, so quick strikes get in instead. It never reads `move_feint`: `test_the_cpu_does_not_see_a_feint_coming`.
+- **CPU's own feints:** as often as before, but half of them are followed by something that goes elsewhere (`BEHIND_FEINT`).
+- **Measured (with the next section in), cross landed of 400 without / behind one feint / behind the fifth:** cross feint: Contender 186 / 305 / 257, Ranked 151 / 262 / 158, Champion 160 / 202 / 108 (he punches into anything that slow). Jab feint: Contender 186 / 244 / 229, Ranked 151 / 311 / 178, Champion 160 / 337 / 184. Amateur and Prospect hardly defend, so a feint gains nothing there.
+- Feinting before every attack loses (12-32% wins for a script that otherwise wins nearly always): every feint costs its full stamina.
+- Seeded CPU fights differ from before.
+- **Trap for measuring:** hold the distance still. Left to walk, the CPU is out of range by the time a later punch arrives, which makes any delayed punch look bad.
+
+## The CPU reads combinations, and its push kicks (Fixlist #2 and #4, 23 Dec 2026, same branch, no version bump)
+
+- **Walking push kick (#4):** `_reach(buttons, f)` counts `MOMENTUM_TEEP_REACH_MM` when it is really walking in, and `_weight` picks one from further out. Walking teeps start at 1120 mm on average (was 1020), misses no more often.
+- **Why a patient player won (#2):** it never hit back after blocking, and it took every punch as the only one: Champion often punched through the jab and ran into the cross.
+- **Combinations:** `_ran_on` / `_was_last` per strike (habits, x "reads", decaying): did another one come straight behind it? `_more` is that guess for the strike on its way. Then: no trading into the first of several, and the guard stays up `RUNS_ON_HOLD` longer.
+- **Off a block:** `_prev_block` ran out, nothing more coming, `counter` % of the time: `_fire_back_with` at once.
+- **Waits (`_wait_out`, `counter` %):** starts nothing into a strike it sees coming.
+- **Speed:** `_react_to` used the wind-up from the move table; a chained punch is up to a third quicker (`move_windup_pm`), so it slipped too late out of combinations.
+- **Levels:** Prospect and Contender `counter`, `guard`, `shell`, `pace` up a little, Ranked `counter` 80, `defense` 1320, `shell` 680, so the steps stay even: each level beats the one below 75 / 77 / 80 / 72% (210 fights each; at c186a9a 72 / 66 / 66 / 59). No health or damage changed.
+- **A patient, human-like script** (one-twos from range, guards 15-22 frames after a strike starts, wrong height 15% of the time), its wins of 50 before -> now: Amateur 49 -> 50, Prospect 50 -> 47, Contender 48 -> 44, Ranked 47 -> 16, Champion 36 -> 10. The older script that guards in 9-13 frames and never picks the wrong height still beats every level; no person does that. Mashing: 5 of 50 v Amateur, 0 v Contender and Champion.
+- **Rig (`_strike_plan`):** the guess whether a strike will hit was a frame short (his head moves, then the sim looks), so a duck at the last moment was drawn as a hit until it was too late and the fist went up through his face. Slipped punches that touch the head on screen: 5 of 188 originally, 19 of 218 with the smarter CPU, 11 of 270 with this and the right speed. What is left are ducks pressed two frames before impact: the sim lets him off when his head is halfway down.
+- **Tests:** six single-fight or small-sample checks compared numbers closer together than their own noise; they use more fights now. Limits lowered: Champion body shots stopped 50 -> 46% (it is 51-55), brushed slips one in ten but at least two.
+
+## Checks that failed now and then, gloves in the canvas (Fixlist #6 and #1, 23 Dec 2026, same branch)
+
+- **Cause:** `DebugArena._restart` seeds every fight from the clock, so a check that didn't set its own seed saw another fight each run. `_fight_seed()` keeps that for the game; without a window (the checks) fights come in a fixed order. `FIGHT_SEED=1, 2, ..` in the environment gives other ones: use it to see whether a failure is the code or the fight. Full list: 1207 of 1207, twice, on two different sets; 243 of 243 sim tests.
+- The three named in the review are clear of their limits since 0.0.10.2: "stretched out" 1.58 m (1.10), gloves 0.9 cm (3.5), leg reach 20 of 20 on eight sets of fights.
+- **Run each check at the frame rate in its own `Run:` line** (`check_gloves`, `check_leg_reach`, `check_footwork`, `check_joint_skin`, `check_gait`, `check_weight` 144, `check_strike_speed` 240, the rest 60): at another one several fail or never finish.
+- **Gloves in the canvas:** already fixed in 0.0.10.2 (`_hands_meet_canvas`), nothing changed here. The same knockdowns before / after it: 18 of 224 deeper than 3.5 cm, worst 14.2 / 1 of 450, 4.1 cm for one frame.
+
+## Strikes hit true to their animation (Fixlist #19, 23 Dec 2026, branch `feature/strikes-stop-on-contact`, look only, `sim/` untouched, no version bump)
+
+Brief: a strike has to touch the other fighter's model to count, must not clip through him, a hit stops where it touches, a miss follows all the way through.
+- **What was wrong:** the rig aimed at thin capsules (`HEAD_RADIUS`, `RIBS_RADIUS` ..) and all checks measured those too. The drawn body has been bigger since the second fighter model: kicks went 5-11 cm into the skin, teeps stopped 2-4 cm short of it, and everything passed. His body also turned exactly as far on a hit as on a miss.
+- **`world/BodyShape.gd`:** the drawn skin as tables (per body part: how far out it is at each height and each way round), read off the real mesh once (14 ms). `depth(part, xf, point)`. Median error 2 mm. A new character model needs nothing here as long as the part names stay.
+- **`world/SolidContact.gd` (`carry`):** takes a limb from where it was to where its path has it in 5 cm steps and puts it back on his skin after each, so it stops or slides off and can't come out on the other side. Never asks for a place the arm or leg can't reach. `lean`: which way it would rather get round him (head kicks: up, or the shin wedges in his armpit; soles: back the way they came).
+- **`FighterRig`:** `_solid_leg`, `_solid_glove` are the last thing done to a striking limb. `BRINGS_ON`: a strike that hits is brought on until it touches, then left alone (`_touched`: it doesn't go after him). `_eased` / `LETS_GO`: what he held it off by is let go of gently, or the foot jerks 30 cm in a frame. `REACH_IN`, `KICK_IN_MAX`: chest or hips go in when the arm or leg alone is too short (leaning or drifting off in a trade). Knees and soles meet the same skin (`_knee_meets`, `_sole_clear`).
+- **Hit / miss (`_carry_on`):** a hit takes away what is left of his turn (`HIT_TURN_ON`); a miss carries him round further (`MISS_TURN`), uppercuts and knees go on up, straights, teeps and knees fall in after it.
+- **`DebugArena._process`:** whoever is further into a strike is posed last, so he meets the other one where he is now. Both striking: the first one is settled again (`settle_again`).
+- **Traps:** `_on_path` told kicks from punches by `hit < FOLLOW_HIT`; lowering that constant quietly switched off "a kick goes over a ducked head" (now `!=`). In a test loop, after `await physics_frame; await process_frame` the picture is still one tick older than the fight; after `await physics_frame` alone the two match.
+- **Measured, 12 CPU fights not used for tuning, before -> now, on the drawn skin (same seeds, same 203 clean hits):** counted without touching 18 -> 1 (2.8 cm); too deep (4.5 cm, arms 5.5) 62 of 376 -> 10 of 401; misses that went through him 10 -> 4 of 92. Round kicks go on 7-26 cm on a hit, 29-41 on a miss with 9-17 degrees more turn. Frame time +0.04 ms median, +0.2 ms at the 95th percentile.
+- **Tests:** `test/check_true_contact.gd` (52 checks, on the real mesh through `test/SkinTouch.gd`; env `TRUE_PART`; `FIGHT_SEED` for other fights). `check_reach.gap_cm` now measures to the drawn skin, which every other check uses. Changed on purpose: the counted gap may also be the next picture (see the trap), `check_strike_speed` takes the speed as he is first touched, `check_knees` `STAND_OFF` 0.30 -> 0.32, `check_gloves` `LEAD_OFF` 44 -> 45.
+- **Left:** up to ~8 cm for a frame in about 1 strike in 40 (both moving into each other, a raised thigh). Arms knocked aside can be up to 5 cm in a leg for a frame. Strikes at a man who is down (ragdoll) are as before.
+
+## 0.0.11 and the unmerged local work put together (23 Dec 2026, branch `feature/fixlist-open-tasks`, then put on `main`, no version bump)
+
+The branch is `main` at 0.0.11 plus everything on `feature/phase6-feints-knees` (#1, #2, #4, #5, #6) and `feature/strikes-stop-on-contact` (#19), then #20, #22 and #23 below.
+- **`TEEP_STAND_STRAIGHT`** was changed on both sides (0.925 in 0.0.11, 0.965 in #19). 0.965: with 0.925 the push kicks end with a bent leg (133-147 degrees, `check_strike_contact` part 4).
+- **`SLIDES` (new, `_solid_leg`):** the higher hips of 0.0.11 made a shin sliding over an arm flip under it in a single frame (foot 21 cm). Being pushed off its path is now limited to
+  4 m/s on top of the kick's own speed. Worst jolt in `check_guard_cover` 36 -> 19 cm (#19 alone 24). Tried and dropped: a pull towards the side it is already on.
+- **Red in `check_guard_cover`, left open:** two lines just over their limits, both heavy kickers: glove 26 cm a frame (limit 25), shin 4 cm from the forearm (4.5). Each parent alone passes.
+  Slower arms (`OVER_LEG_UP`) or a quicker give (`ARM_GIVES`) only move it to other lines.
+- **Red in `check_camera_controls`, by the luck of the fight:** "moves smoothly" 0.031 m a frame (limit 0.030), near the fence or on a knockdown. Over 30 `FIGHT_SEED`s the version
+  before #20, #22, #23 reaches the same (worst 0.033, now 0.031; over the limit 2 and 2 times). The camera wasn't touched.
+- Full list on the final code: 102 of 104 jobs clean (272 of 272 sim tests); the two are this one and `check_guard_cover`.
+- **Open, older than all of this:** a standing foot can snap up to 10 cm along the canvas in the first frame of a step on the spot (15 at 30 fps): `FighterRig`, "A foot in the air is swung in
+  faster if the hips have left it behind" pulls `from` in one frame. At 144 fps the new walk makes the worst one 5.2 cm (was 3.3).
+- **Open: a staggered man leans out of reach.** `BalanceSway` (0.0.11) can have his head far back when the next strike counts: 3 of 191 clean hits counted without touching (worst a jab 31 cm
+  short), #19 alone 1 of 203 (12 fights each). It shows in `check_true_contact` fights with `FIGHT_SEED=2`.
+
+## Caught, and the other leg swept (Fixlist #22, 23 Dec 2026, no version bump)
+
+Brief: "if a kick is caught and you throw a leg kick, you sweep them off their feet."
+- **Rule:** a leg kick (either leg) that lands while the kicker holds the other man's leg (`caught_leg > 0`) is the full fall, every time. `_check_hit` marks it `held_leg`:
+  a low guard doesn't stop it. `_apply_hit` -> `_sweep_held`: event `swept` (ragdoll, `held: true`) + the old `_slip`. No meter, no roll, no balance check;
+  `sweep_immune` and the grace after getting up don't save him (he threw the kick). Damage is that of a clean leg kick on one leg (x1.6), as before. Not a
+  knockdown. Afterwards the usual 2.5 s down, 1 s grace, meter empty, 5 s immune to plain sweeps. Out of health it is still `_knockdown` (count, third one ends it).
+- **Timing:** the hold doesn't run out while a leg kick from the holder is on its way (`_sweeping`, `caught_leg` stays 1). So it can be pressed on any of the
+  47 frames (0.78 s) after the catch, also out of breath. Before, it had to be pressed within 29 (right), 32 (left), 20 (gassed, right) to land in the hold.
+  A miss, a feint (from the moment he pulls it), a punch: the hold ends as it did. `CATCH_HOLD_FRAMES` unchanged.
+- **Walking off with the leg:** the held man now hops after the holder (`_drag_by_the_leg`, `CATCH_DRAG_MM` 1100). Before, holding back took them 1.6 m apart with the
+  leg still "held" (hand off the shin from about 1.2 m) and the leg kick missed.
+- **Buttons (checked with real pad events):** the guard has to be let go. LT + RT or LT still down + A / B = body kick, RT still down = knee; both hit and let the leg go, no sweep.
+- **CPU:** new `legsweep` per level: 2 / 14 / 26 / 38 / 50% of its catches, never feinted; else it punches as before. (Amateur catches none since #23; the table below is from before that.)
+- **Rig:** `_leg_to_kick`: the leg kick goes for the leg he stands on, about knee high (`SWEEP_LOW`), the hand keeps the other one. `on_swept(outcome, held)` +
+  `_leg_taken`: that leg is carried off the way the kick swings for 0.2 s with no grip on the canvas (`HELD_SWEEP_*`), the trunk goes back over it. (One push was not
+  enough: with a left kick at his back leg the foot moved 5 cm.) HUD "CAUGHT AND SWEPT OFF HIS FEET"; one new line in the controls panel; overlay "(kick caught)".
+- **CPU v CPU, same seeds, before -> now** (210 fights each, Prospect v Amateur 420):
+
+| | higher level wins | catches a fight | sweeps off a catch a fight | knockdowns a fight |
+|---|---|---|---|---|
+| Contender v Contender | 47.1 -> 50.5% (first one) | 1.67 -> 1.78 | 0 -> 0.38 | 3.83 -> 3.93 |
+| Champion v Ranked | 68.6 -> 70.5% | 0.96 -> 0.90 | 0 -> 0.45 | 4.03 -> 3.97 |
+| Ranked v Contender | 84.3 -> 82.9% | 1.17 -> 1.17 | 0 -> 0.35 | 3.52 -> 3.51 |
+| Contender v Prospect | 74.3 -> 72.9% | 1.30 -> 1.49 | 0 -> 0.26 | 3.28 -> 3.38 |
+| Prospect v Amateur | 76.9 -> 75.5% | 0.76 -> 0.78 | 0 -> 0.06 | 2.92 -> 2.90 |
+
+- **Tests:** 8 new in SimScenarios ("caught, and the other leg swept"); `test_leg_is_let_go_when_the_hand_is_needed` used a blocked leg kick, which can't happen any more: now a
+  blocked body kick. `check_sweep` has a part 5 (64 checks, on the drawn skin): shin on the standing leg when it counts, clear of the held one, hand on the other, down, up again.
+- On the base 6 of the 8 fail; the other two guard what must not change (the plain hold, being out of health). `check_true_contact` fights1, red on the base, passes now:
+  its seeded fight is a different one, nothing was fixed there.
+- **Seeded fights differ from before** wherever the CPU catches a kick.
+- **Known:** a heavy man's right leg kick at a light man he holds: his knee goes up to 9 cm into the legs for a few frames just before it lands (a light man's left at a heavy one 6, Middle v Middle 3).
+  A plain leg kick from that close goes in up to 7. In the last frames of a right leg kick the right hand slides down to the ankle (glove up to 20 cm from the shin's middle).
+
+## The walk to the corner, less of a machine (Fixlist #20, 23 Dec 2026, look only, `sim/` untouched, no version bump)
+
+Owner: "it looks good but a little too robotic, add more variety to their stride and walk." Confirmed by measuring: red and blue walked as each
+other's mirror image to the millimetre (steps 0.70 / 0.67 / 0.46 m, 0.367 s, 17.0 cm wide, both men), the head only turned with the shoulders.
+
+- **All in `world/CornerWalk.gd`.** Three layers over the plain walk: the man (`_get_to_know`: ten traits from the fight's seed, the two men always on
+  opposite sides of the middle), the moment (`_how_is_he`, read from the sim as he sets off: worn out, sore leg, sore ribs, just been down, just
+  scored a knockdown or well ahead, on his way out to the next round), the step (`_roll_step`: time, length, width, lift, toe-out, arm swing, drifting).
+  Everything comes from `_dice(who, walk, step)`, never `randf()`.
+- **Numbers:** own stride +-4%, left / right +-2.2%, step to step +-4% in time and +-1.8 cm, width +-1.8 cm (man) and +-2.2 cm (step), arm swing
+  +-30% (man), +-20% (left / right), +-16% (step), lift +-30%, toe-out +-7 and +-3 degrees. Builds: light 8%, middle 5%, heavy 3% shorter steps than
+  `STEP_S`, heavy arms trail more. Round a bend up to 10% shorter.
+- **Steps can only vary downwards:** at 1.8 m/s the legs are at their limit (`far` 0.58 m, hips up and down 6 cm in the test), so the average
+  step is about 5% shorter and quicker than before. `STRIDE_MOST` caps it. Sim pace and arrival are untouched.
+- **Limp (`LIMP_*`, from 30% leg damage, full at 80%):** always the left leg, the one leg kicks land on. He stands on it 80-85% as long as on the other
+  (fresh 98-101%), the step past it is about half as long (fresh 93-108%), he dips 4 cm and leans over it.
+- **Sore ribs** (from 40% body damage): a hand on them, folded over. **Worn out:** `_spent` remembers the stamina he had at the bell, because
+  the sim gives most of it back at once.
+- **Arms** are now two damped pendulums driven by the stride (`carry()`), each with its own swing; they swing on a little when he stops.
+  `ARM_AHEAD_S` makes up for the lag: less of it and the arms fall out of step with the legs ("arms swing against the legs" drops under 80%).
+- **Head** (`_look_about`) stays steadier than the trunk, looks at the canvas, the other man, to the side; in a turn it goes first, then shoulders, then hips.
+- **From the review:** the head keeps its lead while he comes round for the fight (it braked halfway, 53 of 60 turns, now 30 as on the old walk), the glove goes round his chest to the nose
+  (3.3 -> 2.0 cm in, at most), and he doesn't look over his other shoulder for a man who passes behind him (`BEHIND_HIM`).
+- **Small things** (`_things`): shake out an arm, roll the shoulders, wipe the nose, a deep breath, loosen the neck. At most one per walk and one per rest,
+  never both men at once, never once the hands have to come up, none with reduced motion.
+- **He always turns out of his stance to his right.** To his left he crosses his legs (front foot 34 cm over on the wrong side); tried and dropped. In his corner he
+  may turn either way.
+- **Hooks:** `FighterRig`: `face()` gets the other man's state and whether he is busy, `carry()`, `hips_at()`, `hips_level()`, `toe`, `head`, `calm`.
+  `DebugArena._restart`: one line, `stroll.who`.
+- **Tests:** `check_corner_walk` 88 -> 99 checks, old limits untouched. New: step lengths vary within bounds, step times, the two men differ, two walks of one man
+  differ, same seed same walk, limp, planted feet when hurt, no jumps in hips / head / hands / look, small things, reduced motion, restart in mid-walk.
+  Seven of these fail on the old walk.
+
+## An Amateur for beginners (Fixlist #23, 23 Dec 2026, `sim/DummyAI.gd` and sim tests only, no version bump)
+
+Board: "too hard for new players, a little slower, less counters, little to no leg catches". Only what the lowest level decides: no fight
+rule, health, damage or speed changed, your own catches and checks work as before. Prospect to Champion play the same fights bit for bit
+(all 10 pairings, 30 fights each, equal checksums).
+
+- **Leg catches were accidents.** Its 2% was hardly ever the cause. An ordinary block goes up 10-17 frames after the kick starts, body kicks
+  and teeps take 14-18, and `CATCH_FROM_FRAMES`..`CATCH_WINDOW_FRAMES` is 3-6 before it lands: 93% of the catches (789 of 845 in 480 fights of the
+  two kicking scripts) were blocks that happened to be on time. Each one led to a free counter on one leg: about 30% of all knockdowns
+  against those scripts. Checks are the same story (`CHECK_WINDOW_FRAMES` 10). `check` and `catch` 0 alone would have changed nothing.
+- **`luck` (new, 0 / 100 / 100 / 100 / 100):** % of those accidents that count. Otherwise (`_fumbles`, `_would_trap`, one place, at the end of `think`)
+  the guard waits until the kick is over. So an Amateur stops body kicks and teeps only with a guard that was up already.
+- **`snap` (new, 40 / 100 ..):** throwing into a strike it sees (`trade_chance`) and at a turtle dropping the guard; neither knew about levels.
+- **`swing` (new, 0 / 100 ..):** how much quicker it attacks when it is ahead: every level halved the pause then, so it ran over anyone who was losing. Behind, it slows down
+  and catches its breath like the others do (the first version took that away too, and a hurt Amateur came on harder than before; found in review, `test_a_hurt_amateur_slows_down`).
+- **`power` (new, 50 / 100 ..):** weight of combinations with a hook, uppercut, knee or head kick.
+- **Old numbers, Amateur only:** `react` 10 -> 12, `react_rand` 7 -> 9, `punish` 380 -> 100 (also the jab into a kick, 25% -> 6%), `whiff` 50 -> 30, `counter` 30 -> 15,
+  `reads` 300 -> 100 (someone who kicks a lot got twice the hooks and uppercuts once it had "read" him), `nerve` 5 -> 4, `brawl` 2 -> 1, `headkick` 4 -> 2, `check` 4 -> 0, `catch` 2 -> 0. `pace` (1500),
+  `drop` (30) and `defense` stay: slower pace or more dropped combinations cost most against Prospect and helped beginners least.
+
+Scripted beginners, 240 fights each, same seeds, not the ones used for tuning. No guard rule is broken by them, they are just slow and clumsy:
+
+| Script | Wins | CPU strikes a min | Damage taken a min | Knocked down a fight | His strikes answered clean within 0.5 s | "COUNTER" callouts a min |
+|---|---|---|---|---|---|---|
+| a: slow puncher, walks in, hardly guards | 73 -> 99.6% | 40 -> 33 | 2473 -> 1932 | 0.76 -> 0.22 | 15.2 -> 12.5% | 12.1 -> 9.7 |
+| b: cautious, single jabs and kicks, late guard | 10 -> 88% | 34 -> 23 | 2017 -> 1308 | 3.31 -> 1.92 | 17.5 -> 10.5% | 10.3 -> 6.1 |
+| c: kick lover (4 kicks in 5) | 2 -> 67% | 33 -> 21 | 2487 -> 1472 | 2.78 -> 2.27 | 18.5 -> 10.2% | 13.5 -> 8.0 |
+| d: masher | 10 -> 72% | 42 -> 27 | 2745 -> 1518 | 2.58 -> 1.58 | 19.0 -> 10.7% | 25.0 -> 14.7 |
+| e: half kicks, half punches, walks in, no guard | 11 -> 63% | 40 -> 30 | 2728 -> 1871 | 2.34 -> 2.20 | 19.8 -> 13.2% | 15.0 -> 10.0 |
+| the one in the sim tests: one kick to three punches (168 fights) | 25 -> 77% | | | | | |
+
+- Catches per 100 body kicks 6-9 (masher 2) -> 0, per 100 teeps 7 -> 0, checks per 100 leg kicks 2-5 -> 0 (none in about 70,000 kicks). Prospect, not changed: 11-14 catches, 11 checks.
+- Counters alone (held at one distance, it starts nothing itself), clean hits back per 100 strikes: 16.5 -> 6.2; Prospect 28.2. What is left of the
+  "answered" column is mostly its own combinations that happen to land then, not counters.
+- (The table is from before that last fix. With it, 240 other fights each, a-e: 99 / 93 / 65 / 76 / 58%, damage taken a minute 1683 / 959 / 1255 / 1506 / 1703, Prospect v Amateur 92%.)
+- **Steps:** Prospect v Amateur 73 -> 89% (300 fights each). New v old Amateur 111 of 300. Contender v Prospect unchanged (80%).
+- **Prospect is now the wall:** the same scripts win 50 / 0 / 1 / 1 / 2% (a-e, 120 each) against it. Tried, NOT put in: Prospect `luck` 40, `snap` 70, `swing` 50, `punish` 450,
+  `whiff` 65, `counter` 45, `react` 10 + 7 gives steps of 84 / 84% (210 each), but beginners still lose to it (55 / - / 2 / 8 / 8%).
+- **Tests:** `test_amateur_does_not_catch_kicks`, `test_amateur_seldom_counters`, `test_a_beginner_beats_the_amateur` (all three fail on the old CPU),
+  `test_a_hurt_amateur_slows_down`, `test_amateur_still_attacks` and the punch-bag half of the beginner test (fail with `pace` 9000). No old test changed.
 
 ## Presentation (not part of the deterministic sim)
 

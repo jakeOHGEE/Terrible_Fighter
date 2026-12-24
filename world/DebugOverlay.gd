@@ -57,7 +57,7 @@ func on_event(e: Dictionary, st: FightState) -> void:
 	match String(e["type"]):
 		"swept":
 			_count("sweep")
-			line = "P%d swept: %s" % [int(e["fighter"]) + 1, String(e["outcome_name"])]
+			line = "P%d swept: %s%s" % [int(e["fighter"]) + 1, String(e["outcome_name"]), " (kick caught)" if bool(e.get("held", false)) else ""]
 		"kneel":
 			if bool(e.get("sweep", false)):
 				return # the sweep line already says so

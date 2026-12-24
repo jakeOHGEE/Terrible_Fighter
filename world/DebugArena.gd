@@ -82,6 +82,7 @@ var _show_face: Vector3
 var _show_attr: CameraAttributesPractical
 var _demo_ai: Array[DummyAI] = []
 var _demo_end: int = 0
+var _checked_fights: int = 0 # fights started without a window: see _fight_seed
 var _fade: ColorRect
 var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and demos)
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
@@ -252,7 +253,7 @@ func start_fight() -> void:
 func _start_demo() -> void:
 	_restart()
 	_demo_ai.clear()
-	var s: int = int(Time.get_ticks_msec()) & 0x7FFFFFFF
+	var s: int = _fight_seed()
 	for i: int in 2:
 		var a: DummyAI = DummyAI.new(s ^ (0xD3A0 + i * 7919))
 		a.level = DEMO_LEVEL
@@ -367,8 +368,18 @@ func resume_from_menu() -> void:
 	set_paused(false)
 
 
+## Every fight is a new one, seeded from the clock. Without a window (the automated checks) they come in a fixed order
+## instead: the same check sees the same fights every time, or it passes and fails by the moment it was started.
+## FIGHT_SEED=1, 2, .. in the environment gives it other ones.
+func _fight_seed() -> int:
+	if DisplayServer.get_name() != "headless":
+		return int(Time.get_ticks_msec()) & 0x7FFFFFFF
+	_checked_fights += 1
+	return 1000 + _checked_fights * 7919 + int(OS.get_environment("FIGHT_SEED")) * 1000003
+
+
 func _restart() -> void:
-	var seed_value: int = int(Time.get_ticks_msec()) & 0x7FFFFFFF
+	var seed_value: int = _fight_seed()
 	sim = FightSim.new(seed_value)
 	_ai = DummyAI.new(seed_value ^ 0x5EED)
 	_ai.level = ai_level
@@ -376,6 +387,7 @@ func _restart() -> void:
 	_ai1.level = ai_level
 	for i: int in 2:
 		sim.fighter(i).weight_class = weight_classes[i]
+		_rigs[i].stroll.who = seed_value * 2 + i # (his way of walking, for this fight)
 	_snap_fighters()
 	if _summary != null:
 		_summary.queue_free()
@@ -502,13 +514,17 @@ func _process(delta: float) -> void:
 		_show_rig.update_visual(_show_state, _show_pos, _show_face, 1.0, delta, false)
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
-	for i: int in 2:
+	# (Whoever is striking is posed last: his limb stops on the other one where he is now, not where he was a frame ago.)
+	var first: int = 1 if _strike_near(0) > _strike_near(1) else 0
+	for i: int in [first, 1 - first]:
 		var st: FightState = sim.state
 		_rigs[i].stroll.resting = st.winner == -1 and (st.break_frames_left > 0 or (st.kd_reset > 0 and st.kd_reset_ready < 12))
 		_rigs[i].stroll.ready_soon = st.kd_reset_ready > 0 or st.break_walk == 0 and st.break_frames_left > 0 and st.break_frames_left <= GUARD_UP_FRAMES
 		_rigs[i].reduced_motion = reduced_motion
 		_rigs[i].update_visual(sim.fighter(i), _render_pos[i], _render_pos[1 - i], alpha, delta,
 			_flash[i] > 0, frozen and i == _last_defender)
+	if _strike_near(first) > -999 and _strike_near(1 - first) > -999:
+		_rigs[first].settle_again()
 	if _blood != null:
 		_blood.state = sim.state
 		_blood.paused = paused
@@ -518,6 +534,12 @@ func _process(delta: float) -> void:
 	_debug.visible = debug_on and _hud_layer.visible and not ui_hidden
 	_debug.refresh(sim, [_ai1 if p1_cpu else null,
 		_ai if _p2_pad < 0 and ai_mode == DummyAI.MODE_SPAR else null])
+
+
+## How far along his strike is: frames past the end of its wind-up (negative: still to go), very low when there is none.
+func _strike_near(i: int) -> int:
+	var f: FighterState = sim.fighter(i)
+	return -999 if f.move_id == MoveDB.NONE else f.move_frame - int(MoveDB.get_move(f.move_id)["windup"])
 
 
 ## True while any button on a pad is held. Sticks and triggers are left out on purpose: some
@@ -683,10 +705,10 @@ func _on_event(e: Dictionary) -> void:
 			else:
 				_message("STUMBLES", Color(0.9, 0.75, 0.5), 25)
 		"swept":
-			_rigs[int(e["fighter"])].on_swept(int(e["outcome"]))
+			_rigs[int(e["fighter"])].on_swept(int(e["outcome"]), bool(e.get("held", false)))
 			_kick_camera(int(e["fighter"]), 0.6)
 		"slipped_down":
-			_message("SWEPT OFF HIS FEET\nSweep - not a knockdown", Color(1, 0.8, 0.4), 75)
+			_message("%s\nSweep - not a knockdown" % ("CAUGHT AND SWEPT OFF HIS FEET" if bool(e.get("held", false)) else "SWEPT OFF HIS FEET"), Color(1, 0.8, 0.4), 75)
 			_drop(int(e["fighter"]))
 		"fight_resumed":
 			if sim.state.winner == -1:
@@ -1416,6 +1438,7 @@ const CONTROLS: Array = [
 		["RT + LT", "Space + E", "Low guard (body, legs)"],
 		["RT + LT (tap)", "Space + E (tap)", "Check a leg kick (tap as it lands)"],
 		["Guard as it lands", "Guard as it lands", "Catch a body kick / teep, then punch"],
+		["A / B with it caught", "K / L with it caught", "Sweep him (let go of the guard)"],
 		["RT mid-combo", "Space mid-combo", "Cancel the queued strikes"],
 		["RT early in a strike", "Space early in a strike", "Feint (pull it back)"],
 	]],

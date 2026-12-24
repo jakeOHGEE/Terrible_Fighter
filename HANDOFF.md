@@ -124,8 +124,8 @@ tests, bugs, unfinished work, a recommendation and how to test it in the game.
 - Delayed KO on both feet (done, uncommitted on `main`, 23 Dec 2026): caught mid-kick he no longer hangs on one leg; he stands loose, rocks, then falls.
   Not yet played by the owner. See AGENT_NOTES "Delayed KO, standing on both feet".
 Remaining phases, in order:
-- **Phase 6, feints, knees (camera-relative movement already done):** only "feints slower" is known - ask the
-  owner for the rest of the Phase 6 text before starting it.
+- **Phase 6, feints, knees:** done on branch `feature/phase6-feints-knees` (23 Dec 2026), from "feints slower" alone: feints are shown, slower, and fool
+  the CPU. Not yet played by the owner. If he has more text for Phase 6, it is still open. See AGENT_NOTES "Feints".
 
 ## Review of the whole game (22 Dec 2026, at c186a9a / v0.2.37)
 Everything up to "Brawling, phase 2" and the second fighter model is on `main` and pushed; older "uncommitted" / "not merged" /
@@ -144,6 +144,8 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
 - **The CPU guards its body more (done, uncommitted on `main`, 22 Dec 2026, asked for by the owner, not yet played):** see AGENT_NOTES "The CPU guards its body".
   Full test list on everything together (L3 / teep, guard, CPU, light, this): 64 of 66 runs clean. Left: `check_ragdoll_weight` "stretched out" (1.09 m, limit 1.10)
   and `check_gloves` fights "gloves rest on the canvas" (comes and goes by chance, 1 run in 5 or so). The glove flip when he is hit while covering up (from the guard rework) is fixed.
+- **Fixlist #2 and #4 (done on branch `feature/phase6-feints-knees`, 23 Dec 2026, not yet played by a person):** the CPU reads combinations, counters off a block and uses the
+  walking push kick's reach. See AGENT_NOTES "The CPU reads combinations". The next point is what it was like before.
 - **Open, found in phase 4, older than it:** a script that keeps its distance, throws one-twos and guards on time beat Amateur 231 of 240 and
   Contender 207 of 240 (before phase 4: 158 and 150 of 160). A steady, patient player may find the CPU easy whatever the level steps say.
 - **Momentum teep** had the same reach as a standing one (1150 mm). Fixed since, see "Push-off on L3" below.
@@ -154,16 +156,22 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
   Tested with the L3 / teep work and the light fix together (22 Dec 2026, 12:10): 1,321 of 1,324 checks pass. The three that fail are down to the
   moment they pick: `check_ragdoll_weight` "stretched out" (1.09 m, limit 1.10), `check_gloves` fights "gloves rest on the canvas", `check_leg_reach`
   fight. Over 168 knockdowns from many moments, before / after the guard work: gloves over 3.5 cm into the canvas 10 / 12 times, head to feet
-  1.16 / 1.16 m. The glove dip itself is a real, older fault in about 1 knockdown in 15 (worst seen 12 cm), not fixed.
+  1.16 / 1.16 m. The glove dip itself was a real, older fault in about 1 knockdown in 15 (worst seen 12 cm), fixed in 0.0.10.2.
   Then the body blocks were made much bigger at the owner's request (whole body folds over the blow). Full list again: 1,326 pass, 3 fail (the first two
   above, and one CPU fight push-off in `check_close_range` fights1 that did not come back in 4 repeats). Not yet seen by the owner.
 - **Push-off on L3 and a momentum teep that reaches out (done, uncommitted on `main`, 22 Dec 2026, not yet felt on a real pad by the owner):** L3 / F
   pushes, RT + LB + X no longer does (owner's choice). A teep thrown walking in lands from 1380 mm (left) / 1450 mm (right) with a straight leg,
   standing teep still 1150. The CPU doesn't use the extra reach yet: it still throws from its old distance. See AGENT_NOTES "Push-off on L3".
+- **Fixlist #19, strikes hit true to their animation (done on branch `feature/strikes-stop-on-contact`, look only, 23 Dec 2026, not yet played by a person):** limbs stop on the
+  body as it is drawn, what counts really touches him, a hit stops and a miss carries him on through. See AGENT_NOTES "Strikes hit true to their animation".
+- **Fixlist #20, #22, #23 (done on branch `feature/fixlist-open-tasks`, 23 Dec 2026, then put on `main`, not yet played by a person):** a leg kick while you hold his caught leg sweeps
+  him every time, the walk to the corner varies from man to man and step to step, Amateur is easier. The branch also holds 0.0.11 and all the unmerged work of the two branches above.
+  Two lines of `check_guard_cover` and one of `check_camera_controls` are just over their limits there. See AGENT_NOTES "0.0.11 and the unmerged local work put together" and the three sections after it.
+- **Open, needs the owner's decision:** Prospect is now a big step up from Amateur (wins about 90%, was 73%). Numbers for easing it are in AGENT_NOTES "An Amateur for beginners".
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (242 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (272 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
@@ -179,9 +187,10 @@ Also `check_momentum_teep.gd` (`--fixed-fps 60`; env `SURGE_PART` = 1 Middle | 2
 `check_close_range.gd` (`--fixed-fps 60`; env `CLOSE_PART` = heads | knees | holds | teeps | push | l3 | fights0 | fights1 | fights2 | fps).
 Also `check_fighter_mesh.gd` (`--fixed-fps 60`, 12 checks).
 Also `check_guard_break.gd` (`--fixed-fps 60`, 20 checks).
+Also `check_true_contact.gd` (`--fixed-fps 60`, 52 checks; parts: env `TRUE_PART` = throws0 .. throws4 | through0 | through1 | fights0 .. fights3).
 Also `check_guard.gd` (`--fixed-fps 60`, 61 checks; parts: env `GUARD_PART` = blocks | idle | shape | fight).
 Also `check_ragdoll_joints.gd` (parts: env `RAG_PART` = mid | cage | light | heavy | up | up_cage) and `check_hit_weight.gd`, any frame rate.
-`check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). Also parse-check every script (`--check-only`): the sim tests never load
+`check_menu_buttons` "pad 0 is player 1" fails headless (known, predates phase 3). (No longer: it passes at 60 fps.) The checks see the same fights every run; `FIGHT_SEED=1, 2, ..` gives other ones. Also parse-check every script (`--check-only`): the sim tests never load
 `world/`. Test PvCPU and CPUvCPU; check the exported exe too, not only the editor.
 
 ## Main menu showcase + pad select / back (branch `feature/menu-showcase`, not merged, no version bump)

@@ -62,6 +62,9 @@ func _throw(input: int, dist: int, late: int, hurt: int = 0) -> Dictionary:
 		was = now
 		if not (scene._last_hit[0] as Dictionary).is_empty() and bool(scene._last_hit[0].get("absorbed", false)):
 			res["absorbed"] = true
+		if bool(res["landed"]) and not res.has("drawn"): # (the picture is a tick behind the fight here: this one shows the hit)
+			res["drawn"] = true
+			res["gap"] = minf(float(res["gap"]), Reach.gap_cm(a, d, "glove", side, int(MoveDB.get_move(move_id)["zone"])))
 		if not bool(res["landed"]) and not (scene._last_hit[1] as Dictionary).is_empty():
 			res["landed"] = true
 			res["gap"] = Reach.gap_cm(a, d, "glove", side, int(MoveDB.get_move(move_id)["zone"]))

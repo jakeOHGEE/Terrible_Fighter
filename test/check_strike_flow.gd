@@ -74,12 +74,16 @@ func _play(dist: int, script: Dictionary, held: int, frames: int, held_until: in
 		rec["active"].append(f.move_id != MoveDB.NONE and f.move_frame >= int(MoveDB.get_move(f.move_id)["windup"]) - 1)
 		rec["speed"].append(Vector2(f.vel_fwd, f.vel_side).length())
 		var total: int = o.hp_head + o.hp_body + o.hp_legs
+		if not rec["hits"].is_empty() and rec["hits"][-1].size() == 3: # (the picture is a tick behind the fight here: this one shows the hit)
+			var h: Array = rec["hits"][-1]
+			h[1] = minf(h[1], Reach.gap_cm(a, d, h[2][0], h[2][1], h[2][2]))
+			h.resize(2)
 		if hp >= 0 and total < hp and f.move_id != MoveDB.NONE:
 			for s: Array in Reach.STRIKES:
 				if FI.strike_from(int(s[1]), int(s[1])) == f.move_id:
 					var m: Dictionary = MoveDB.get_move(f.move_id)
 					var side: String = "lead" if int(m["limb"]) in [MoveDB.LIMB_LEAD_HAND, MoveDB.LIMB_LEAD_LEG] else "rear"
-					rec["hits"].append([s[0], Reach.gap_cm(a, d, s[2], side, int(m["zone"]))])
+					rec["hits"].append([s[0], Reach.gap_cm(a, d, s[2], side, int(m["zone"])), [s[2], side, int(m["zone"])]])
 		hp = total
 		for side: String in ["lead", "rear"]:
 			var planted: bool = float((a.get("_feet")[side] as Dictionary)["t"]) < 0.0 and not (a.get("_kick") as Dictionary).has(side)
