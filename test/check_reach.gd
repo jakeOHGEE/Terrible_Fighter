@@ -7,6 +7,8 @@ extends SceneTree
 
 const FI := preload("res://sim/FightInput.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
+const BodyShape := preload("res://world/BodyShape.gd")
+const GloveMesh := preload("res://world/GloveMesh.gd")
 const TOUCH_CM: float = 3.0 # contact surface within 3 cm of the target surface = touching
 
 const STRIKES: Array = [
@@ -45,8 +47,54 @@ static func target_capsule(dfn: Node3D, zone: int) -> Array:
 	return [t.global_position - up3, t.global_position + up3, 0.08]
 
 
-## Gap in cm between the striking part's surface and the target's surface (negative = sinking in).
+const ZONE_PARTS: Array = [["head", "neck"], ["chest", "pelvis"], ["lead_thigh", "rear_thigh", "lead_shin", "rear_shin"]]
+const FAR: float = 0.14 # m from his skin up to which the drawn body is asked; further off the simple shapes do
+
+
+## Gap in cm between the striking part's surface and the target's surface (negative = sinking in). Close to him it is his skin as it is
+## drawn (world/BodyShape.gd, what the rig stops a limb on), further off the simple shape of the target.
 static func gap_cm(att: Node3D, dfn: Node3D, part: String, side: String, zone: int) -> float:
+	var rough: float = _capsule_gap_cm(att, dfn, part, side, zone)
+	BodyShape.read(att.get("_human"))
+	if not BodyShape.ready() or dfn.call("is_ragdolled") or rough > 25.0:
+		return rough
+	var body: Node3D = att.get("_body")
+	var k: float = body.scale.x
+	var pts: Array = [] # [point, radius]
+	if part == "glove":
+		var g: Transform3D = (att.get("_parts")[side + "_glove"] as Node3D).global_transform
+		var up: Vector3 = g.basis.y.normalized() * (GloveMesh.HALF_LEN - GloveMesh.RADIUS) * k
+		pts = [[g.origin + up, GloveMesh.RADIUS * k], [g.origin, GloveMesh.RADIUS * k], [g.origin - up, GloveMesh.RADIUS * k]]
+	else:
+		var leg: Array = att.get("ik_debug")[side + "_leg"]
+		var knee: Vector3 = body.to_global(leg[1])
+		var ankle: Vector3 = body.to_global(leg[2])
+		if part == "knee":
+			pts = [[knee, 0.07 * k]]
+		elif part == "sole":
+			var ft: MeshInstance3D = att.get("_parts")[side + "_foot"]
+			var up_f: Vector3 = ft.global_transform.basis.y * ((ft.mesh as CapsuleMesh).height * 0.5 - (ft.mesh as CapsuleMesh).radius)
+			for e: float in [-0.8, -0.1, 0.6]:
+				pts.append([ft.global_position + up_f * e, 0.042 * k])
+		else:
+			for s: Array in [[0.33, 0.062], [0.5, 0.056], [0.66, 0.05], [0.83, 0.042], [1.0, 0.04]]:
+				pts.append([knee.lerp(ankle, s[0]), float(s[1]) * k])
+			var ft: MeshInstance3D = att.get("_parts")[side + "_foot"] # (and the foot, where it is drawn)
+			var up_f: Vector3 = ft.global_transform.basis.y * ((ft.mesh as CapsuleMesh).height * 0.5 - (ft.mesh as CapsuleMesh).radius)
+			for e: float in [-0.8, -0.1, 0.6]:
+				pts.append([ft.global_position + up_f * e, 0.042 * k])
+	var near: float = -INF
+	for his: String in ZONE_PARTS[zone]:
+		var xf: Transform3D = (dfn.get("_parts")[his] as Node3D).global_transform
+		for p: Array in pts:
+			var d: Array = BodyShape.depth(his, xf, p[0], FAR)
+			if not d.is_empty():
+				near = maxf(near, float(d[0]) + float(p[1]))
+	return -near * 100.0 if near > -FAR else maxf(rough, 0.0)
+
+
+## The same against the simple shapes only.
+static func _capsule_gap_cm(att: Node3D, dfn: Node3D, part: String, side: String, zone: int) -> float:
 	var tc: Array = target_capsule(dfn, zone)
 	var body: Node3D = att.get("_body")
 	if part == "glove":
@@ -96,6 +144,7 @@ func _init() -> void:
 			var a: Node3D = scene._rigs[0]
 			var d: Node3D = scene._rigs[1]
 			var hit: bool = false
+			var drawn: bool = false
 			var at_hit: float = 99.0
 			var best: float = 99.0
 			for k in range(1, 60):
@@ -109,6 +158,9 @@ func _init() -> void:
 				var gp: float = gap_cm(a, d, s[2], side, zone)
 				if MoveDB.is_active(f.move_id, f.move_frame):
 					best = minf(best, gp)
+				if hit and at_hit != 99.0 and not drawn: # (the picture is a tick behind the fight here: this one shows the hit)
+					drawn = true
+					at_hit = minf(at_hit, gp)
 				if scene.sim.fighter(1).hitstun > 0 and not hit:
 					hit = true
 					at_hit = gp

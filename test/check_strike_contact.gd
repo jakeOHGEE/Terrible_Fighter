@@ -122,6 +122,9 @@ func _throw(input: int, part: String, dist: int, p2_input: int = 0, p2_at: int =
 				res["decided"] = true
 				res["at_hit"] = gp
 				res["guard_at"] = _glove_gap_to_guard(a, d, part, _side(move_id))
+		elif not res.has("drawn"): # (the picture is a tick behind the fight here: this one shows the hit)
+			res["drawn"] = true
+			res["at_hit"] = minf(float(res["at_hit"]), gp)
 		if ended:
 			break
 	res["move"] = move_id

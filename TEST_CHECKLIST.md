@@ -150,3 +150,53 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] Tap RT + LT just before his leg kick lands: "CHECKED", and he favours the leg. Tap a little earlier and it is worse for him ("THAT HURT HIS SHIN"). Do it four times in a fight: his legs suffer.
 - [ ] Jab him while he stands or walks in: the head snaps back a little, the hands stay up. A cross and a hook still move all of him.
 - [ ] Look at the hips in kicks, knees, blocks and ducks: no notch between the shorts and the belly, no skin through the shorts.
+
+## Feints (Fixlist #5)
+- [ ] CPU on "You vs CPU", idle dummy. Press Y, then RT straight away: the punch starts, you can see it, and it comes back. "FEINT" shows. The same with X, A, B and LT + B (the knee comes up, then the leg goes down again).
+- [ ] It comes back calmly, no jerk, and your next strike comes out as soon as you are back.
+- [ ] Knee: hold RT, press B, let go of RT and press it again quickly: the knee is pulled back.
+- [ ] CPU on Ranked, fighting. Feint a jab, then throw a cross: he covers up or slips for the jab, and the cross gets in much more often.
+- [ ] Do the same thing five times in a row: he stops falling for it. Now a plain jab gets in more easily.
+- [ ] Feint right in front of him while he is punching: you get hit. A feint is a risk up close.
+- [ ] CPU on Champion: now and then he feints one strike and throws another one.
+
+## CPU against a patient player (Fixlist #2, #4)
+- [ ] CPU on Ranked. Keep your distance, throw jab-cross, step back, guard, repeat. After a few he covers up for the cross as well, and hits back when he has blocked it.
+- [ ] Now throw only the jab a few times, then a jab and a cross: the cross gets in again.
+- [ ] Champion: throw while he stands in front of you. He lets it go by and comes back at you, instead of punching into it all the time.
+- [ ] Contender: harder than before, but beatable. Amateur: see "Amateur for beginners" below.
+- [ ] Stand at the edge of kicking range and let him walk in: now and then the push kick comes a step earlier, and really touches you.
+- [ ] Let him punch and duck at the last moment: the fist goes over your head, not through it.
+
+## Strikes hit true to their animation (Fixlist #19)
+- [ ] CPU on "You vs CPU", idle dummy. Throw every punch and kick from close and from the end of its range: it stops on him, nothing goes through his body, and it never counts with daylight in between.
+- [ ] Head kicks (LB + A / B) from close in: the leg comes over his shoulder and arms, not through them.
+- [ ] Push kicks (LT + RB + A / B): the whole sole is on his stomach.
+- [ ] Land a body kick, then step back and miss with the same one: the hit stops dead on his ribs, the miss swings past and turns you a good bit further round. The same with hooks and head kicks.
+- [ ] Miss with a cross, an uppercut and a knee: the weight goes on after it, then you come back. It doesn't feel slower than before (it isn't: same frames).
+- [ ] CPU vs CPU for a round (V), up close: arms and legs in a scramble don't jerk or flip.
+- [ ] Heavy against light, both ways round: the same.
+
+## Caught, and the other leg swept (Fixlist #22)
+- [ ] Catch a body kick or a push kick (tap the guard just as it lands), let go of the guard, press A or B: he goes down on his back, every time. Try both buttons.
+- [ ] The same, but take your time: as long as you still hold his leg when you press, it should work. Does the time feel fair?
+- [ ] The same while walking backwards: he should hop after you and still go down.
+- [ ] Keep the guard held and press A or B: you get a body kick or a knee instead, no sweep. Is that confusing in a real fight?
+- [ ] Look at the fall: your shin hits the leg he stands on, your hand lets the other one go, he falls back and gets up again. The message says CAUGHT AND SWEPT OFF HIS FEET, no count.
+- [ ] Let the CPU catch your kicks: on Champion it should sweep you about every other time it catches one. Amateur does not catch kicks any more (#23).
+
+## The walk to the corner (Fixlist #20)
+- [ ] End of a round: the two men don't walk alike. One carries his hands higher, swings his arms more or takes longer steps than the other.
+- [ ] Watch one man over several rounds: he is recognisably the same walker, but no two walks are quite the same.
+- [ ] Kick one man's legs until the bar is mostly gone, then let the round end: he limps on his left leg. With a ruined body bar he holds his ribs.
+- [ ] After a knockdown: the man who scored it walks a bit taller and looks over at the other one; the one who got up is a little more slumped, with less swing in his arms.
+- [ ] In the corners: now and then one of them (never both at once) wipes his nose, rolls his shoulders or shakes out an arm. Hands are up again before the round starts.
+- [ ] Feet never slide, nothing twitches, and the walk doesn't look like a comedy walk. Does it feel too hurried?
+
+## Amateur for beginners (Fixlist #23)
+- [ ] Give the pad to someone new, Amateur, no tips. They should win some fights, without it feeling like it lets them.
+- [ ] Throw 20 body kicks and push kicks at it. "CAUGHT THE KICK" should never come up, and it should not check your leg kicks.
+- [ ] Throw single jabs and crosses, also a few that miss. It should hit back now and then, not every time.
+- [ ] Let it hit you a few times in a row. It should keep the same pace, not suddenly swarm you.
+- [ ] Stand still. It should still walk up to you and hit you. Tell us if it looks asleep.
+- [ ] Then play Prospect. Tell us if the jump is too big.

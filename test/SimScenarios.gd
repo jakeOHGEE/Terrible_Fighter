@@ -560,7 +560,7 @@ static func test_knees_from_the_guard() -> String:
 			return "%s should throw %s, got %d" % [c[3], MoveDB.get_move(int(c[2]))["name"], sim.fighter(0).move_id]
 	# The guard pressed after a kick has started is still a feint.
 	var sim2: FightSim = make_sim(1000)
-	run(sim2, 5, {1: FightInput.KICK_REAR, 5: FightInput.BLOCK}, {})
+	run(sim2, 14, {1: FightInput.KICK_REAR, 5: FightInput.BLOCK}, {})
 	if sim2.fighter(0).move_id != MoveDB.NONE or sim2.fighter(0).feint_lock == 0:
 		return "RT after B should still feint the kick"
 	return ""
@@ -915,6 +915,30 @@ static func test_momentum_teep_reaches_out() -> String:
 		return "Light should reach less than Middle, the left leg less than the right"
 	return ""
 
+## The CPU knows it: walking in it throws the push kick from beyond a standing one's reach, and that lands.
+static func test_cpu_uses_the_momentum_teeps_reach() -> String:
+	for leg: Array in [[FightInput.TEEP_CHORD, MoveDB.TEEP], [FightInput.REAR_TEEP_CHORD, MoveDB.REAR_TEEP]]:
+		for wc: int in 3:
+			var sim: FightSim = make_sim(1750)
+			var ai: DummyAI = DummyAI.new(5)
+			var f: FighterState = sim.fighter(1)
+			f.weight_class = wc
+			ai._start_plan([leg[0]], 150)
+			ai._idle = 400
+			var from: int = 0
+			var ev: Array[Dictionary] = []
+			for k: int in 90:
+				ev.append_array(sim.step(0, ai.think(sim.state, 1, DummyAI.MODE_SPAR)))
+				if from == 0 and f.move_id == int(leg[1]):
+					from = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, sim.fighter(0).pos_x, sim.fighter(0).pos_y))
+			var plain: int = int(MoveDB.get_move(leg[1])["range_mm"])
+			if from <= plain:
+				return "weight %d: threw the walking %s from %d mm, a standing one reaches %d" % [wc, MoveDB.get_move(leg[1])["name"], from, plain]
+			if find(ev, "hit").is_empty():
+				return "weight %d: the %s it threw from %d mm missed" % [wc, MoveDB.get_move(leg[1])["name"], from]
+	return ""
+
+
 static func test_momentum_teep_with_the_buttons_held() -> String:
 	# LT and RB go down before the button: they cost him no speed, it is a momentum teep all the same.
 	var plain: int = _teep_push(14, 1450)
@@ -1201,8 +1225,17 @@ static func test_feint_pulls_the_strike_back() -> String:
 	var f: FighterState = sim.fighter(0)
 	var full: int = f.stamina
 	var ev: Array[Dictionary] = run(sim, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
+	# It has to be seen: it goes on to FEINT_SHOW_PERMILLE of the wind-up before it comes back.
+	if not find(ev, "feint").is_empty() or f.move_id != MoveDB.CROSS:
+		return "a feint should show the strike before it comes back"
+	var shown: int = 0
+	while f.move_id == MoveDB.CROSS and shown < 20:
+		shown = f.move_frame
+		ev = run(sim, 1, {}, {})
 	if find(ev, "feint").is_empty() or f.move_id != MoveDB.NONE:
 		return "the guard early in the cross's wind-up should pull it back"
+	if (shown + 1) * 1000 < int(MoveDB.get_move(MoveDB.CROSS)["windup"]) * Cfg.FEINT_SHOW_PERMILLE:
+		return "the cross came back after %d frames, too soon to be seen" % shown
 	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
 	# Phase 4: paid in full when the strike started, nothing back for pulling it.
 	if full - f.stamina < cost:
@@ -1230,8 +1263,10 @@ static func test_feint_limits() -> String:
 	# The guard comes back only after FEINT_GUARD_FRAMES.
 	var g: FightSim = make_sim(850)
 	run(g, 3, {1: FightInput.REAR}, {})
-	run(g, 2, {}, {}, FightInput.BLOCK)
-	if g.fighter(0).blocking != 0:
+	for k: int in 12: # (held from here on: the strike shows, and comes back)
+		if g.fighter(0).move_id != MoveDB.NONE:
+			run(g, 1, {}, {}, FightInput.BLOCK)
+	if g.fighter(0).move_id != MoveDB.NONE or g.fighter(0).blocking != 0:
 		return "no guard right after a feint"
 	run(g, Cfg.FEINT_GUARD_FRAMES + 1, {}, {}, FightInput.BLOCK)
 	if g.fighter(0).blocking == 0:
@@ -1241,7 +1276,7 @@ static func test_feint_limits() -> String:
 	var f: FighterState = sp.fighter(0)
 	run(sp, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
 	var s1: int = f.stamina
-	run(sp, Cfg.FEINT_LOCK_HAND_FRAMES + 2, {}, {})
+	run(sp, Cfg.FEINT_LOCK_HAND_FRAMES + 12, {}, {})
 	var s2: int = f.stamina
 	run(sp, 4, {1: FightInput.REAR, 4: FightInput.BLOCK}, {})
 	var cost: int = int(MoveDB.get_move(MoveDB.CROSS)["stamina_cost"])
@@ -1249,6 +1284,128 @@ static func test_feint_limits() -> String:
 		return "a second feint inside a second should cost the full strike (%d of %d)" % [s2 - f.stamina, cost]
 	if s2 < s1:
 		return "setup: stamina should recover between the feints"
+	return ""
+
+
+## However early the guard comes, every strike that can be feinted is shown as far as FEINT_SHOW_PERMILLE, never
+## lands, and keeps him busy longer than it did (feints slower).
+static func test_every_feint_is_shown_and_slow() -> String:
+	if Cfg.FEINT_SHOW_PERMILLE >= Cfg.FEINT_WINDOW_PERMILLE:
+		return "a feint pressed at the last moment must not be past the point it comes back from"
+	var rt: int = FightInput.BLOCK
+	for b: int in [FightInput.LEAD, FightInput.REAR, FightInput.LEAD | FightInput.MOD_HOOK, FightInput.REAR | FightInput.MOD_CLOSE,
+			FightInput.KICK_REAR, FightInput.KICK_REAR | FightInput.MOD_BODY, FightInput.KICK_LEAD | FightInput.MOD_HOOK,
+			FightInput.TEEP_CHORD, FightInput.LEAD_KNEE_CHORD, FightInput.REAR_KNEE_CHORD]:
+		var sim: FightSim = make_sim(1250 if b == (FightInput.KICK_LEAD | FightInput.MOD_HOOK) else 850)
+		var id: int = FightInput.strike_from(b, b)
+		var nm: String = MoveDB.get_move(id)["name"]
+		var f: FighterState = sim.fighter(0)
+		# (A knee is thrown with the guard held: let go of it and press it again.)
+		var ev: Array[Dictionary] = run(sim, 3, {1: b, 3: rt}, {})
+		var last: int = 0
+		var busy: int = 3
+		while (f.move_id != MoveDB.NONE or f.feint_lock > 0) and busy < 60:
+			if f.move_id != MoveDB.NONE:
+				last = f.move_frame
+			ev.append_array(run(sim, 1, {}, {}))
+			busy += 1
+		if find(ev, "feint").is_empty() or not find(ev, "hit").is_empty() or not find(ev, "whiff").is_empty():
+			return "%s: the guard on frame 3 should feint it" % nm
+		if (last + 1) * 1000 < int(MoveDB.get_move(id)["windup"]) * Cfg.FEINT_SHOW_PERMILLE:
+			return "%s: came back after %d frames, too soon to be seen" % [nm, last]
+		var old: int = 3 + (16 if MoveDB.is_kick(id) else 10)
+		if busy <= old:
+			return "%s: a feint should take longer than it used to (%d, was %d)" % [nm, busy, old]
+	return ""
+
+
+## Showing it is a risk: a punch that arrives meanwhile catches him in the middle of a strike.
+static func test_a_feint_can_be_hit() -> String:
+	var sim: FightSim = make_sim(850)
+	var ev: Array[Dictionary] = run(sim, 30, {1: FightInput.KICK_REAR | FightInput.MOD_BODY, 3: FightInput.BLOCK}, {1: FightInput.LEAD})
+	var hit: Dictionary = find(ev, "hit")
+	if hit.is_empty() or int(hit["attacker"]) != 1:
+		return "his jab should land while the kick is being shown"
+	if not find(ev, "feint").is_empty() or sim.fighter(0).feint_lock != 0:
+		return "hit out of it, there is nothing left to pull back"
+	# And the next strike he throws is a real one again.
+	ev = run(sim, 60, {40: FightInput.LEAD}, {})
+	if find(ev, "strike_start").is_empty() or not find(ev, "feint").is_empty():
+		return "a feint he was hit out of must not stick to his next strike"
+	return ""
+
+
+## The CPU against feints, over many seeds: `feints` strikes (`b`) pulled back one after another, then the real one.
+## Returns [landed, times it fell for the last feint] of `n`. The two are held at 850 mm and it never attacks by itself.
+static func _cpu_against_feints(level: int, feints: int, n: int, b: int = FightInput.REAR) -> Array[int]:
+	# The cross is pressed a frame or two after the last feint is over.
+	var gap: int = int(MoveDB.get_move(FightInput.strike_from(b, b))["windup"]) * Cfg.FEINT_SHOW_PERMILLE / 1000 + Cfg.FEINT_LOCK_HAND_FRAMES + 3
+	var landed: int = 0
+	var fell: int = 0
+	for t: int in n:
+		var sim: FightSim = FightSim.new(400 + t)
+		var ai: DummyAI = DummyAI.new(90 + t * 13)
+		ai.level = level
+		var real_at: int = 25
+		var script: Dictionary = {}
+		for k: int in feints:
+			script[real_at] = b
+			script[real_at + 3] = FightInput.BLOCK
+			real_at += gap if k == feints - 1 else 90
+		script[real_at] = FightInput.REAR
+		for k: int in real_at + 20:
+			for i: int in 2:
+				sim.fighter(i).pos_x = 0
+				sim.fighter(i).pos_y = 425 - 850 * i
+				sim.fighter(i).stamina = sim.fighter(i).max_stamina
+			ai._idle = 60
+			var hit: Dictionary = find(sim.step(int(script.get(k, 0)), ai.think(sim.state, 1, DummyAI.MODE_SPAR)), "hit")
+			if k == real_at and ai._bitten_until > sim.state.frame:
+				fell += 1
+			if k > real_at and not hit.is_empty() and int(hit["attacker"]) == 0:
+				landed += 1
+				break
+	return [landed, fell]
+
+
+## A feint is worth something against the levels that defend: the cross behind one lands clearly more often.
+## (Against the Champion a quick one: he punches into anything as slow as a cross while it is being shown.)
+static func test_a_feint_opens_the_cpu() -> String:
+	for lv: int in [DummyAI.LEVEL_CONTENDER, DummyAI.LEVEL_RANKED, DummyAI.LEVEL_CHAMPION]:
+		var plain: Array[int] = _cpu_against_feints(lv, 0, 80)
+		var after: Array[int] = _cpu_against_feints(lv, 1, 80, FightInput.LEAD if lv == DummyAI.LEVEL_CHAMPION else FightInput.REAR)
+		if after[0] < plain[0] + 8:
+			return "%s: the cross landed %d of 80 behind a feint, %d without" % [DummyAI.LEVEL_NAMES[lv], after[0], plain[0]]
+	return ""
+
+
+## ...but not for ever: the good ones stop falling for it.
+static func test_the_cpu_learns_feints() -> String:
+	for lv: int in [DummyAI.LEVEL_RANKED, DummyAI.LEVEL_CHAMPION]:
+		var first: Array[int] = _cpu_against_feints(lv, 1, 80)
+		var fifth: Array[int] = _cpu_against_feints(lv, 5, 80)
+		if fifth[1] * 10 > first[1] * 8:
+			return "%s fell for the first feint %d times of 80 and for the fifth %d" % [DummyAI.LEVEL_NAMES[lv], first[1], fifth[1]]
+	return ""
+
+
+## It can't tell a feint from the real thing before it comes back: up to then it does exactly the same.
+static func test_the_cpu_does_not_see_a_feint_coming() -> String:
+	for t: int in 40:
+		var a: FightSim = FightSim.new(700 + t)
+		var b: FightSim = FightSim.new(700 + t)
+		var ai_a: DummyAI = DummyAI.new(50 + t)
+		var ai_b: DummyAI = DummyAI.new(50 + t)
+		ai_a.level = DummyAI.LEVEL_CHAMPION
+		ai_b.level = DummyAI.LEVEL_CHAMPION
+		for k: int in 60:
+			var kick: int = FightInput.KICK_REAR | FightInput.MOD_BODY if k == 30 else 0
+			a.step(kick, ai_a.think(a.state, 1, DummyAI.MODE_SPAR))
+			b.step(FightInput.BLOCK if k == 33 else kick, ai_b.think(b.state, 1, DummyAI.MODE_SPAR))
+			if b.fighter(0).move_id == MoveDB.NONE and k > 30:
+				break
+			if ai_a._prev_out != ai_b._prev_out:
+				return "it did something else against a feint %d frames in, before it was pulled back" % (k - 30)
 	return ""
 
 
@@ -1974,9 +2131,9 @@ static func test_ai_is_deterministic() -> String:
 	return ""
 
 
-static func _mood_share(ai_hp: int, p1_aggressive: bool, frames: int) -> Dictionary:
-	var sim: FightSim = FightSim.new(4)
-	var ai: DummyAI = DummyAI.new(4)
+static func _mood_share(ai_hp: int, p1_aggressive: bool, frames: int, seed_value: int = 4) -> Dictionary:
+	var sim: FightSim = FightSim.new(seed_value)
+	var ai: DummyAI = DummyAI.new(seed_value)
 	sim.fighter(1).hp_head = ai_hp
 	sim.fighter(1).cap_head = ai_hp
 	var counts: Dictionary = {-1: 0, 0: 0, 1: 0}
@@ -2004,17 +2161,24 @@ static func test_ai_presses_when_winning() -> String:
 
 
 static func test_ai_backs_off_when_hurt() -> String:
-	var c: Dictionary = _mood_share(320, true, 900)
-	if int(c[-1]) < 300:
-		return "hurt AI under pressure should spend time backing off %s" % str(c)
+	# (57-60% of the time over 60 seeds, 23% in the odd one: it depends on who gets the better of it.)
+	var back: int = 0
+	var all: int = 0
+	for sd: int in range(4, 24):
+		var c: Dictionary = _mood_share(320, true, 900, sd)
+		back += int(c[-1])
+		all += int(c[-1]) + int(c[0]) + int(c[1])
+	if back * 100 < all * 45:
+		return "hurt AI under pressure should spend time backing off (%d of %d frames)" % [back, all]
 	return ""
 
 
-## Summed over seeds 21-32: one 90 s spar is mostly luck (phase 4 check: even before phase 4 the
-## Champion out-landed the Amateur on only 4 of 6 single seeds), twelve of them show the level.
+## Summed over seeds 21-56: one 90 s spar is mostly luck (phase 4 check: even before phase 4 the
+## Champion out-landed the Amateur on only 4 of 6 single seeds). Twelve still turn it round now and then
+## (1 set in 18, any version), three dozen show the level.
 static func _level_stats(level: int) -> Dictionary:
 	var total: Dictionary = {"defended": 0, "landed_on_ai": 0, "ai_landed": 0}
-	for s: int in range(21, 33):
+	for s: int in range(21, 57):
 		var one: Dictionary = _level_stats_seed(level, s)
 		for key: String in total.keys():
 			total[key] = int(total[key]) + int(one[key])
@@ -2060,7 +2224,7 @@ static func test_ai_levels_get_harder() -> String:
 static func test_ai_level_numbers_only_get_better() -> String:
 	# Every difficulty setting must improve (or stay) from one level to the next, so no level
 	# is accidentally easier than the one below it in some respect.
-	var lower_is_harder: Array[String] = ["react", "react_rand", "wrong", "pace", "drop"]
+	var lower_is_harder: Array[String] = ["react", "react_rand", "wrong", "pace", "drop", "bitten"]
 	for lv: int in range(1, DummyAI.LEVELS.size()):
 		var a: Dictionary = DummyAI.LEVELS[lv - 1]
 		var b: Dictionary = DummyAI.LEVELS[lv]
@@ -2136,10 +2300,10 @@ static func test_ai_never_throws_what_it_cant_afford() -> String:
 	return ""
 
 
-## Held at one stamina level against a player who stands there, summed over 6 seeds.
-static func _ai_at_stamina(pm: int, p1_pm: int, level: int, frames: int) -> Dictionary:
+## Held at one stamina level against a player who stands there, summed over `seeds` seeds.
+static func _ai_at_stamina(pm: int, p1_pm: int, level: int, frames: int, seeds: int = 6) -> Dictionary:
 	var r: Dictionary = {"strikes": 0, "cost": 0, "dist": 0, "frames": 0, "noticed": 0, "strafe": 0}
-	for s: int in 6:
+	for s: int in seeds:
 		var sim: FightSim = FightSim.new(60 + s)
 		var ai: DummyAI = DummyAI.new(60 + s)
 		ai.level = level
@@ -2190,8 +2354,8 @@ static func test_tired_ai_backs_off_and_throws_cheap() -> String:
 
 
 static func test_ai_presses_a_tired_player() -> String:
-	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200)
-	var tired: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_RANKED, 1200)
+	var fresh: Dictionary = _ai_at_stamina(900, 900, DummyAI.LEVEL_RANKED, 1200, 36) # (5-12% more: six seeds can hide it)
+	var tired: Dictionary = _ai_at_stamina(900, 200, DummyAI.LEVEL_RANKED, 1200, 36)
 	if int(fresh["noticed"]) > 0:
 		return "it should not think a fresh player is tired"
 	if int(tired["strikes"]) <= int(fresh["strikes"]):
@@ -2202,6 +2366,81 @@ static func test_ai_presses_a_tired_player() -> String:
 		return "a Champion should notice sooner than an Amateur (%d vs %d)" % [ch["noticed"], am["noticed"]]
 	if int(_ai_at_stamina(220, 200, DummyAI.LEVEL_CHAMPION, 300)["noticed"]) > 0:
 		return "it should not go after a tired player while it is saving energy itself"
+	return ""
+
+
+# --------------------------------------------------------------------------- the CPU reads combinations
+
+## [share of the last jabs it expected something behind, clean crosses of the last ten] for a man who throws
+## `behind` after every jab (0 = nothing), against a Champion held at 850 mm.
+static func _cpu_after_jabs(behind: int) -> Array[int]:
+	var expected: int = 0
+	var clean: int = 0
+	var jabs: int = 0
+	for t: int in 8:
+		var sim: FightSim = FightSim.new(300 + t)
+		var ai: DummyAI = DummyAI.new(40 + t * 13)
+		ai.level = DummyAI.LEVEL_CHAMPION
+		for k: int in 20 * 80:
+			for i: int in 2:
+				var f: FighterState = sim.fighter(i)
+				f.pos_x = 0
+				f.pos_y = 425 - 850 * i
+				f.stamina = f.max_stamina
+				f.hp_head = f.cap_head
+				f.burst_head = 0
+				f.stun = 0
+			ai._idle = 60 # (nothing of its own, only answers)
+			var at: int = k % 80
+			var ev: Array[Dictionary] = sim.step(FightInput.LEAD if at == 20 else (behind if at == 25 else 0), ai.think(sim.state, 1, DummyAI.MODE_SPAR))
+			if k < 10 * 80:
+				continue
+			if at == 21 and sim.fighter(0).last_move == MoveDB.JAB:
+				jabs += 1
+				expected += 1 if ai._more else 0
+			var hit: Dictionary = find(ev, "hit")
+			if not hit.is_empty() and int(hit["attacker"]) == 0 and int(hit["move"]) == MoveDB.CROSS:
+				clean += 1
+	return [100 * expected / maxi(1, jabs), clean]
+
+
+static func test_cpu_learns_his_combinations() -> String:
+	var lone: Array[int] = _cpu_after_jabs(0)
+	var twos: Array[int] = _cpu_after_jabs(FightInput.REAR)
+	if lone[0] > 5:
+		return "nothing ever follows his jab, and it still expects something %d%% of the time" % lone[0]
+	if twos[0] < 45:
+		return "ten one-twos and it expects the cross behind only %d%% of the jabs" % twos[0]
+	return ""
+
+
+## Blocked and nothing more coming: the better it is, the more often it hits back at once.
+static func test_cpu_counters_off_a_block() -> String:
+	var share: Array[int] = []
+	for lv: int in [DummyAI.LEVEL_AMATEUR, DummyAI.LEVEL_CONTENDER, DummyAI.LEVEL_CHAMPION]:
+		var blocked: int = 0
+		var back: int = 0
+		for t: int in 60:
+			var sim: FightSim = make_sim(850)
+			var ai: DummyAI = DummyAI.new(500 + t * 7)
+			ai.level = lv
+			var done: int = -1
+			for k: int in 60:
+				ai._idle = 60
+				var b: int = ai.think(sim.state, 1, DummyAI.MODE_SPAR)
+				if done < 0:
+					b = FightInput.BLOCK # (made to block the cross; what it does then is its own idea)
+				var ev: Array[Dictionary] = sim.step(FightInput.REAR if k == 5 else 0, b)
+				if not find(ev, "blocked").is_empty():
+					blocked += 1
+					done = k
+				var st: Dictionary = find(ev, "strike_start")
+				if done >= 0 and not st.is_empty() and int(st["fighter"]) == 1:
+					back += 1
+					break
+		share.append(100 * back / maxi(1, blocked))
+	if share[0] >= share[1] or share[1] >= share[2] or share[2] < 60:
+		return "hit back off a block: Amateur %d%%, Contender %d%%, Champion %d%%" % share
 	return ""
 
 
@@ -4624,10 +4863,12 @@ static func test_cuts_are_rare_and_the_same_every_time() -> String:
 # --------------------------------------------------------------------------- blocking after a caught kick
 
 ## A fight in which P2 has just caught P1's `chord` (the seed is looked for: a catch is a 60% roll).
-static func _caught(chord: int) -> FightSim:
+static func _caught(chord: int, kicker: int = 1, catcher: int = 1) -> FightSim:
 	var windup: int = int(MoveDB.get_move(FightInput.strike_from(chord, chord))["windup"])
 	for sd: int in range(1, 60):
 		var sim: FightSim = FightSim.new(sd)
+		sim.fighter(0).weight_class = kicker
+		sim.fighter(1).weight_class = catcher
 		sim.fighter(0).pos_y = 550
 		sim.fighter(1).pos_y = -550
 		sim.fighter(0).pos_x = 0
@@ -4698,13 +4939,15 @@ static func test_caught_kick_punch_too_early_and_too_late() -> String:
 
 
 static func test_leg_is_let_go_when_the_hand_is_needed() -> String:
-	# The right leg is held in the left hand: a left hook (blocked) lets it go, a right cross doesn't.
-	for c: Array in [[FightInput.LEAD | FightInput.MOD_HOOK, true], [FightInput.REAR, false], [FightInput.KICK_REAR, true]]:
+	# The right leg is held in the left hand: a left hook (blocked) lets it go, a right cross doesn't. A kick does (a leg
+	# kick can't be blocked by a man on one leg: test_leg_kick_sweeps_a_held_man_every_time).
+	var body: int = FightInput.KICK_REAR | FightInput.MOD_BODY
+	for c: Array in [[FightInput.LEAD | FightInput.MOD_HOOK, true], [FightInput.REAR, false], [body, true]]:
 		var sim: FightSim = _caught(FightInput.KICK_REAR | FightInput.MOD_BODY)
 		var ev: Array[Dictionary] = []
 		var after: int = -1
 		for k: int in range(1, 45):
-			ev = sim.step(FightInput.BLOCK if int(c[0]) != FightInput.KICK_REAR else FightInput.BLOCK | FightInput.MOD_BODY,
+			ev = sim.step(FightInput.BLOCK if int(c[0]) != body else FightInput.BLOCK | FightInput.MOD_BODY,
 				int(c[0]) if k == 6 else 0)
 			if not find(ev, "blocked").is_empty():
 				after = sim.fighter(0).caught_leg
@@ -4714,6 +4957,227 @@ static func test_leg_is_let_go_when_the_hand_is_needed() -> String:
 		if (after == 0) != bool(c[1]):
 			return "%d: leg held %d more frames" % [c[0], after]
 	return ""
+
+
+# --------------------------------------------------------------------------- caught, and the other leg swept (Fixlist #22)
+
+const CATCHABLE: Array[int] = [FightInput.KICK_REAR | FightInput.MOD_BODY, FightInput.KICK_LEAD | FightInput.MOD_BODY,
+	FightInput.TEEP_CHORD, FightInput.REAR_TEEP_CHORD]
+
+
+## P2 holds P1's leg and presses `kick` `at` frames after the catch; P1 holds `guard`, P2 `walk`. Everything that happens in `frames`.
+static func _sweep_held(sim: FightSim, kick: int, at: int = 12, guard: int = 0, walk: int = 0, frames: int = 80) -> Array[Dictionary]:
+	return run(sim, frames, {}, {at: kick}, guard, walk)
+
+
+static func _fell(ev: Array[Dictionary]) -> bool:
+	return bool(find(ev, "swept").get("held", false)) and int(find(ev, "swept")["outcome"]) == FightSim.SWEEP_RAGDOLL \
+		and not find(ev, "slipped_down").is_empty()
+
+
+static func test_leg_kick_sweeps_a_held_man_every_time() -> String:
+	# Every kick that can be caught, both leg kicks, all weights, whatever he does with his guard.
+	var falls: int = 0
+	for chord: int in CATCHABLE:
+		for kick: int in [FightInput.KICK_LEAD, FightInput.KICK_REAR]:
+			for kicker: int in 3:
+				for catcher: int in 3:
+					for guard: int in [0, FightInput.BLOCK, LOW_GUARD]:
+						var sim: FightSim = _caught(chord, kicker, catcher)
+						# (Late enough that his guard is back up when it lands.)
+						var ev: Array[Dictionary] = _sweep_held(sim, kick, 12, guard, 0, 40)
+						var a: FighterState = sim.fighter(0)
+						var what: String = "kick %d caught, leg kick %d, weights %d v %d, guard %d" % [chord, kick, kicker, catcher, guard]
+						if not _fell(ev):
+							return "%s: not swept" % what
+						if not find(ev, "blocked").is_empty() or not find(ev, "checked").is_empty() or not find(ev, "knockdown").is_empty() \
+								or not find(ev, "stumble").is_empty() or not find(ev, "kneel").is_empty() or not find(ev, "stagger").is_empty():
+							return "%s: a clean fall and nothing else" % what
+						if a.slip_timer == 0 or Reaction.of(a) != Reaction.State.RAGDOLLED or a.knockdowns != 0 or sim.state.kd_reset != 0:
+							return "%s: on the canvas, not a knockdown" % what
+						if a.caught_leg != 0 or a.caught_age != 0 or a.move_id != MoveDB.NONE or a.blocking != 0 or a.hitstun != 0 \
+								or a.buffered_move != MoveDB.NONE or a.off_bal != 0 or a.sweep_build != 0 or a.sweep_immune != Cfg.SWEEP_IMMUNE_FRAMES:
+							return "%s: nothing of the hold is left" % what
+						falls += 1
+						# Up again after the usual time, with the usual grace, and both can go on.
+						var up: Array[Dictionary] = run(sim, Cfg.SLIP_FRAMES + 5, {}, {})
+						if find(up, "slip_up").is_empty() or a.kd_protect == 0 or not a.is_free() or not sim.fighter(1).is_free():
+							return "%s: back up and free" % what
+	return "" if falls == 4 * 2 * 9 * 3 else "%d falls" % falls
+
+
+static func test_nothing_saves_a_held_man_from_the_sweep() -> String:
+	# Not the immunity after the last sweep, not the grace after getting up, not a lean, not luck; bad legs and an empty tank don't matter either.
+	for kick: int in [FightInput.KICK_LEAD, FightInput.KICK_REAR]:
+		for c: int in 8:
+			for sd: int in range(1, 6):
+				var sim: FightSim = _caught(CATCHABLE[sd % 4])
+				var a: FighterState = sim.fighter(0)
+				sim.state.rng_state = SimRng.next(sd * 7919 + 1)
+				var hold: int = 0
+				match c:
+					0: a.sweep_immune = Cfg.SWEEP_IMMUNE_FRAMES
+					1: a.kd_protect = 200
+					2: hold = FightInput.head_bits(0, -100)
+					3: hold = FightInput.head_bits(100, 0) | FightInput.BLOCK
+					4: a.hp_legs = 0
+					5: a.stamina = 0
+					6: sim.fighter(1).stamina = 0
+					7: a.guard = 1
+				if not _fell(_sweep_held(sim, kick, 10, hold)):
+					return "case %d, leg kick %d: not swept" % [c, kick]
+	return ""
+
+
+static func test_the_leg_is_held_until_the_leg_kick_is_there() -> String:
+	# However late in the hold he presses, it still works: standing still, backing off with the leg, out of breath.
+	var window: Dictionary = {}
+	for kick: int in [FightInput.KICK_LEAD, FightInput.KICK_REAR]:
+		for walk: int in [0, FightInput.MOVE_BACK, FightInput.MOVE_LEFT]:
+			for tired: bool in [false, true]:
+				var last: int = 0
+				for at: int in range(1, 80):
+					var sim: FightSim = _caught(CATCHABLE[at % 4])
+					if tired:
+						sim.fighter(1).stamina = 0
+						sim.fighter(1).exhausted = 90
+					var held: bool = false
+					var ev: Array[Dictionary] = []
+					for k: int in range(1, at + 60):
+						if k == at:
+							held = sim.fighter(0).caught_leg > 0
+						ev.append_array(sim.step(0, walk | (kick if k == at else 0)))
+					if _fell(ev) != held:
+						return "leg kick %d pressed %d frames after the catch (leg %s, walk %d, tired %s): %s" % [kick, at, "held" if held else "free", walk, tired,
+							"swept" if _fell(ev) else "not swept"]
+					if held:
+						last = at
+				window[last] = true
+				if last < 24:
+					return "only %d frames to press it in" % last
+	print("    frames after the catch in which a leg kick can be pressed: ", window.keys())
+	return ""
+
+
+static func test_the_hold_is_no_longer_for_anything_else() -> String:
+	# Only a leg kick on its way keeps the leg: nothing pressed, a feinted leg kick or one that starts too late doesn't.
+	var plain: int = -1
+	var sim: FightSim = _caught(CATCHABLE[0])
+	for k: int in range(1, 90):
+		sim.step(0, 0)
+		if sim.fighter(0).caught_leg == 0:
+			plain = k
+			break
+	if plain != Cfg.CATCH_HOLD_FRAMES + Cfg.HITSTOP_BLOCK - 1: # (the frame it is caught on is one of them)
+		return "the leg is held %d frames" % plain
+	var s2: FightSim = _caught(CATCHABLE[0])
+	var ev: Array[Dictionary] = []
+	for k: int in range(1, plain + 10):
+		# (Early in the wind-up the guard pulls it back.)
+		ev.append_array(s2.step(0, FightInput.KICK_REAR if k == plain - 4 else (FightInput.BLOCK if k == plain - 1 else 0)))
+	if find(ev, "feint").is_empty() or s2.fighter(0).caught_leg != 0:
+		return "a feinted leg kick doesn't keep hold of him (%d)" % s2.fighter(0).caught_leg
+	# (Nor for as long as it is still shown: he lets go when he would have anyway.)
+	for tap: int in [plain - 3, plain - 2, plain - 1]:
+		var s5: FightSim = _caught(CATCHABLE[0])
+		for k: int in range(1, plain + 2):
+			s5.step(0, FightInput.KICK_REAR if k == plain - 4 else (FightInput.BLOCK if k == tap else 0))
+		if s5.fighter(0).caught_leg != 0:
+			return "a leg kick being pulled back holds on to him"
+	# Let go of, it is a leg kick like any other.
+	var s3: FightSim = _caught(CATCHABLE[0])
+	var ev3: Array[Dictionary] = _sweep_held(s3, FightInput.KICK_REAR, plain + 1)
+	if find(ev3, "hit").is_empty() or bool(find(ev3, "swept").get("held", false)) or s3.fighter(0).slip_timer != 0:
+		return "a leg kick after he has let go is a plain one"
+	# With the guard still held the same buttons are a body kick or a knee: they hit him, but take nothing away.
+	for b: Array in [[LOW_GUARD, MoveDB.BODY_KICK], [FightInput.MOD_BODY, MoveDB.BODY_KICK], [FightInput.BLOCK, MoveDB.REAR_KNEE]]:
+		var s4: FightSim = _caught(CATCHABLE[0])
+		var ev4: Array[Dictionary] = _sweep_held(s4, FightInput.KICK_REAR, 12, 0, b[0])
+		if int(find(ev4, "strike_start").get("move", -1)) != int(b[1]) or bool(find(ev4, "swept").get("held", false)) or s4.fighter(0).caught_leg != 0:
+			return "holding %d it is the %s and no sweep" % [b[0], MoveDB.get_move(b[1])["name"]]
+	return ""
+
+
+static func test_he_hops_after_the_man_with_his_leg() -> String:
+	# Walked back with, he stays in reach of the hand (and of the leg kick), without a jump.
+	var sim: FightSim = _caught(CATCHABLE[0])
+	var far: int = 0
+	var step: int = 0
+	var was: int = sim.fighter(0).pos_y
+	for k: int in range(1, 46):
+		sim.step(0, FightInput.MOVE_BACK)
+		far = maxi(far, sim.fighter(0).pos_y - sim.fighter(1).pos_y)
+		if k > 20:
+			step = maxi(step, absi(sim.fighter(0).pos_y - was))
+		was = sim.fighter(0).pos_y
+	if sim.fighter(0).caught_leg == 0 or sim.fighter(1).pos_y > -900 or far > Cfg.CATCH_DRAG_MM + 5 or step > Cfg.CATCH_DRAG_STEP_MM:
+		return "%d mm apart at most, %d mm a frame" % [far, step]
+	return ""
+
+
+static func test_a_held_sweep_does_not_save_a_beaten_man() -> String:
+	# Out of health it is the knockdown it always was, and the third one in a round still ends the fight.
+	var sim: FightSim = _caught(CATCHABLE[0])
+	sim.fighter(0).hp_body = 0
+	sim.fighter(0).cap_body = 0
+	sim.fighter(0).regen_delay = 600
+	var ev: Array[Dictionary] = _sweep_held(sim, FightInput.KICK_REAR)
+	if find(ev, "knockdown").is_empty() or not find(ev, "slipped_down").is_empty() or sim.fighter(0).knockdowns != 1:
+		return "out of health: a counted knockdown, not a sweep"
+	var s2: FightSim = _caught(CATCHABLE[0])
+	s2.fighter(0).hp_body = 0
+	s2.fighter(0).cap_body = 0
+	s2.fighter(0).regen_delay = 600
+	s2.fighter(0).round_knockdowns = Cfg.TKO_KNOCKDOWNS_PER_ROUND - 1
+	if find(_sweep_held(s2, FightInput.KICK_REAR), "tko").is_empty() or s2.state.winner != 1:
+		return "the last knockdown of the round ends the fight"
+	return ""
+
+
+static func test_held_sweep_replays_and_rolls_back() -> String:
+	# From a copy taken with the kick on its way and the hold run out, the same inputs give the same fight.
+	var sim: FightSim = _caught(CATCHABLE[1])
+	run(sim, 44, {}, {38: FightInput.KICK_REAR}, FightInput.BLOCK)
+	var saved: FightState = FightState.new()
+	saved.copy_from(sim.state)
+	var ends: Array = []
+	var fell: Array[bool] = []
+	for pass_n: int in 2:
+		if pass_n == 1:
+			sim.state.copy_from(saved)
+		var ev: Array[Dictionary] = []
+		var inp: PackedInt64Array = random_inputs(77, 400)
+		for k: int in inp.size():
+			ev.append_array(sim.step(inp[k], 0 if k < 14 else inp[inp.size() - 1 - k]))
+		fell.append(_fell(ev))
+		ends.append(sim.state.checksum())
+	if not fell[0] or not fell[1]:
+		return "setup: he should be swept"
+	return "" if ends[0] == ends[1] else "the replay from the saved state differs"
+
+
+static func test_cpu_sweeps_a_caught_kicker_more_by_level() -> String:
+	var share: Array[int] = []
+	for lv: int in DummyAI.LEVELS.size():
+		var falls: int = 0
+		var punches: int = 0
+		for sd: int in 120:
+			var sim: FightSim = _caught(CATCHABLE[sd % 4])
+			var ai: DummyAI = DummyAI.new(sd * 31 + 7)
+			ai.level = lv
+			var ev: Array[Dictionary] = []
+			for k: int in 50:
+				ev.append_array(sim.step(0, ai.think(sim.state, 1, DummyAI.MODE_SPAR)))
+			falls += 1 if _fell(ev) else 0
+			punches += 1 if not find(ev, "hit").is_empty() and MoveDB.is_punch(int(find(ev, "hit")["move"])) else 0
+		share.append(100 * falls / 120)
+		if punches < 30:
+			return "%s: hardly punches a caught man any more (%d of 120)" % [DummyAI.LEVEL_NAMES[lv], punches]
+	print("    caught kicks the CPU answers with the sweep: %d / %d / %d / %d / %d%% by level" % share)
+	for lv: int in range(1, share.size()):
+		if share[lv] <= share[lv - 1]:
+			return "more of them at every level: %s" % str(share)
+	return "" if share[0] <= 7 and share[4] >= 35 else "Amateur next to never, Champion often: %s" % str(share)
 
 
 # --------------------------------------------------------------------------- knees and a lowered head
@@ -4964,6 +5428,174 @@ static func test_cpu_covers_up_when_caught() -> String:
 	return ""
 
 
+# --------------------------------------------------------------------------- the Amateur and a beginner (Fixlist #23)
+
+## Kicks at a CPU held at `range_mm` that starts nothing itself, half of them at one who is hurt and hiding behind
+## its guard: [caught or checked, thrown].
+static func _kicks_trapped(level: int, n: int, range_mm: int = 1050) -> Array[int]:
+	var kicks: Array[int] = [FightInput.KICK_REAR | FightInput.MOD_BODY, FightInput.TEEP_CHORD, FightInput.KICK_REAR,
+		FightInput.KICK_LEAD | FightInput.MOD_BODY, FightInput.REAR_TEEP_CHORD, FightInput.KICK_LEAD]
+	var out: Array[int] = [0, 0]
+	for t: int in n:
+		var sim: FightSim = make_sim(range_mm)
+		var ai: DummyAI = DummyAI.new(300 + t * 11)
+		ai.level = level
+		if (t / kicks.size()) % 2 == 1:
+			sim.fighter(1).hp_head = 300
+		var at: int = 20 + t % 23
+		for k: int in at + 24:
+			for i: int in 2:
+				sim.fighter(i).pos_x = 0
+				sim.fighter(i).pos_y = range_mm / 2 - range_mm * i
+			ai._idle = 60
+			var ev: Array[Dictionary] = sim.step(kicks[t % kicks.size()] if k == at else 0, ai.think(sim.state, 1, DummyAI.MODE_SPAR))
+			out[0] += 0 if find(ev, "caught").is_empty() and find(ev, "checked").is_empty() else 1
+		out[1] += 1
+	return out
+
+
+## A new player's kicks don't get caught or checked: not on purpose, and not because its guard goes up at the right
+## moment by accident either (that was nearly all of them).
+static func test_amateur_does_not_catch_kicks() -> String:
+	var am: Array[int] = _kicks_trapped(DummyAI.LEVEL_AMATEUR, 480)
+	var pro: Array[int] = _kicks_trapped(DummyAI.LEVEL_PROSPECT, 240)
+	print("    kicks caught or checked: Amateur %d of %d, Prospect %d of %d" % [am[0], am[1], pro[0], pro[1]])
+	if am[0] * 100 > am[1]:
+		return "the Amateur caught or checked %d of %d kicks" % am
+	if pro[0] * 100 < pro[1] * 4:
+		return "setup: a Prospect should still catch some (%d of %d)" % pro
+	return ""
+
+
+## Clean hits per 1000 strikes a CPU gives back within half a second. It starts nothing by itself: all of them are counters.
+static func _countered_pm(level: int, n: int) -> int:
+	var strikes: Array[int] = [FightInput.LEAD, FightInput.REAR, FightInput.KICK_REAR, FightInput.LEAD | FightInput.MOD_HOOK,
+		FightInput.KICK_REAR | FightInput.MOD_BODY]
+	var back: int = 0
+	for t: int in n:
+		var sim: FightSim = make_sim(850 if t % 3 > 0 else 1080) # (one in three falls short)
+		var ai: DummyAI = DummyAI.new(700 + t * 11)
+		ai.level = level
+		for k: int in 85:
+			ai._idle = 60
+			var hit: Dictionary = find(sim.step(strikes[t % strikes.size()] if k == 20 else 0, ai.think(sim.state, 1, DummyAI.MODE_SPAR)), "hit")
+			if k > 20 and not hit.is_empty() and int(hit["attacker"]) == 1:
+				back += 1
+				break
+	return back * 1000 / n
+
+
+static func test_amateur_seldom_counters() -> String:
+	var am: int = _countered_pm(DummyAI.LEVEL_AMATEUR, 400)
+	var pro: int = _countered_pm(DummyAI.LEVEL_PROSPECT, 400)
+	print("    strikes countered per 1000: Amateur %d, Prospect %d" % [am, pro])
+	if am * 5 > pro * 2:
+		return "the Amateur countered %d strikes in 1000, a Prospect %d" % [am, pro]
+	return ""
+
+
+## Someone new to the game against a CPU: walks in, misjudges the distance, a strike or a one-two every 0.7 to 1.3 s
+## (one kick to three punches), no guard, and a moment to collect himself when he is hit.
+## {"wins", "landed" (by the CPU), "thrown", "frames"} over `fights` fights.
+static func _beginner_fights(level: int, fights: int, first_seed: int = 1) -> Dictionary:
+	var jab: int = FightInput.LEAD
+	var cross: int = FightInput.REAR
+	var throws: Array = [[jab], [jab, cross], [FightInput.KICK_REAR], [cross], [jab, cross], [jab], [jab | FightInput.MOD_HOOK],
+		[FightInput.KICK_REAR | FightInput.MOD_BODY]]
+	var out: Dictionary = {"wins": 0, "landed": 0, "thrown": 0, "frames": 0}
+	for sd: int in range(first_seed, first_seed + fights):
+		var sim: FightSim = FightSim.new(sd * 31 + 5)
+		var ai: DummyAI = DummyAI.new(sd * 17 + 9)
+		ai.level = level
+		var rng: int = SimRng.next(sd * 7919 + 1)
+		var next: int = 40
+		var second: int = -1 # when the other half of his one-two comes
+		var stop_at: int = 1000
+		var was_hit: int = 0
+		while sim.state.winner == -1 and sim.state.frame < 25000:
+			var k: int = sim.state.frame
+			var f: FighterState = sim.fighter(0)
+			var o: FighterState = sim.fighter(1)
+			var d: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y))
+			rng = SimRng.next(rng)
+			if k % 80 == 0:
+				stop_at = 820 + rng % 440
+			if f.hitstun > was_hit:
+				next = maxi(next, k + 24 + rng % 24)
+				second = -1
+			was_hit = f.hitstun
+			var b: int = FightInput.MOVE_FWD if d > stop_at else 0
+			if k == second:
+				b |= cross
+			elif k >= next and d < 1350:
+				var what: Array = throws[(rng >> 5) % throws.size()]
+				b |= int(what[0])
+				next = k + 40 + rng % 40
+				second = k + 14 if what.size() > 1 else -1
+			for e: Dictionary in sim.step(b, ai.think(sim.state, 1, DummyAI.MODE_SPAR)):
+				if e["type"] == "hit" and int(e["attacker"]) == 1:
+					out["landed"] += 1
+				elif e["type"] == "strike_start" and int(e["fighter"]) == 1:
+					out["thrown"] += 1
+			out["frames"] += 1
+		out["wins"] += 1 if sim.state.winner == 0 else 0
+	return out
+
+
+## The lowest level is for people who are new: they beat it more often than not, and it still comes at them and lands.
+static func test_a_beginner_beats_the_amateur() -> String:
+	var r: Dictionary = _beginner_fights(DummyAI.LEVEL_AMATEUR, 24)
+	var landed: int = int(r["landed"]) * 3600 / int(r["frames"])
+	var thrown: int = int(r["thrown"]) * 3600 / int(r["frames"])
+	print("    a beginner beat the Amateur %d times of 24; it threw %d a minute and landed %d" % [r["wins"], thrown, landed])
+	if int(r["wins"]) < 13: # (14 to 21 in seven sets of seeds; before Fixlist #23 it was 4 to 11)
+		return "a beginner beat the Amateur only %d times of 24" % r["wins"]
+	if thrown < 15 or landed < 12:
+		return "the Amateur is a punch bag: %d strikes a minute, %d land" % [thrown, landed]
+	return ""
+
+
+## Hurt, it backs off: whoever is winning against it gets a rest, not more of it.
+static func test_a_hurt_amateur_slows_down() -> String:
+	var thrown: Array[int] = [0, 0]
+	for hurt: int in 2:
+		for sd: int in 24: # (8 were too few: 40 to 76% from one lot of 8 to the next, 53 to 56% over 80)
+			var sim: FightSim = FightSim.new(sd * 13 + 3)
+			var ai: DummyAI = DummyAI.new(sd * 7 + 21)
+			ai.level = DummyAI.LEVEL_AMATEUR
+			for k: int in 1800:
+				for i: int in 2:
+					sim.fighter(i).hp_head = Cfg.MAX_HP_HEAD if i == 0 or hurt == 0 else 330
+					sim.fighter(i).hp_body = Cfg.MAX_HP_BODY
+				var d: int = CombatMath.isqrt(CombatMath.dist_sq(sim.fighter(0).pos_x, sim.fighter(0).pos_y, sim.fighter(1).pos_x, sim.fighter(1).pos_y))
+				var b: int = FightInput.MOVE_FWD if d > 950 else 0
+				b |= FightInput.LEAD if k % 70 == 0 else (FightInput.REAR if k % 70 == 14 else 0)
+				for e: Dictionary in sim.step(b, ai.think(sim.state, 1, DummyAI.MODE_SPAR)):
+					thrown[hurt] += 1 if e["type"] == "strike_start" and int(e["fighter"]) == 1 else 0
+				if sim.state.winner != -1:
+					break
+	print("    strikes the Amateur threw in 12 minutes: fresh %d, hurt %d" % thrown)
+	# (58% here; 71% if it doesn't slow down when it is behind)
+	return "" if thrown[1] * 20 < thrown[0] * 13 else "hurt it threw %d strikes, fresh %d" % [thrown[1], thrown[0]]
+
+
+## Nobody has to go and find it: it walks up to a man who just stands there and hits him.
+static func test_amateur_still_attacks() -> String:
+	var quiet: int = 0
+	for sd: int in 12:
+		var sim: FightSim = FightSim.new(40 + sd)
+		var ai: DummyAI = DummyAI.new(60 + sd)
+		ai.level = DummyAI.LEVEL_AMATEUR
+		var landed: int = 0
+		for k: int in 1200:
+			for e: Dictionary in sim.step(0, ai.think(sim.state, 1, DummyAI.MODE_SPAR)):
+				landed += 1 if e["type"] == "hit" else 0
+			if sim.state.winner != -1:
+				break
+		quiet += 1 if landed < 5 else 0
+	return "" if quiet <= 1 else "in %d of 12 spars it landed fewer than 5 in 20 seconds on a man who stands there" % quiet
+
+
 ## [stopped, clean] on `zone` out of everything a scripted man lands on the CPU, throwing `presses` in turn.
 static func _cpu_stops(level: int, presses: Array[int], zone: int, fights: int = 6) -> Array[int]:
 	var out: Array[int] = [0, 0]
@@ -4997,10 +5629,10 @@ static func test_cpu_guards_its_body() -> String:
 	var body: Array[int] = [FightInput.LEAD | FightInput.MOD_BODY, FightInput.REAR | FightInput.MOD_BODY, FightInput.KICK_REAR | FightInput.MOD_BODY]
 	var share: Array[int] = []
 	for lv: int in [DummyAI.LEVEL_AMATEUR, DummyAI.LEVEL_CONTENDER, DummyAI.LEVEL_CHAMPION]:
-		var n: Array[int] = _cpu_stops(lv, body, MoveDB.ZONE_BODY, 16) # (six fights swing by 5% either way)
+		var n: Array[int] = _cpu_stops(lv, body, MoveDB.ZONE_BODY, 40) # (16 fights swing by 5% either way)
 		share.append(100 * n[0] / maxi(1, n[0] + n[1]))
 	print("    body shots stopped: Amateur %d%%, Contender %d%%, Champion %d%%" % share)
-	if share[0] >= share[1] or share[1] < 40 or share[2] < 50:
+	if share[0] >= share[1] or share[1] < 40 or share[2] < 46: # (Champion 51-53% over 96 fights)
 		return "body shots stopped: Amateur %d%%, Contender %d%%, Champion %d%%" % share
 	# And it doesn't leave its head open for it when he mixes them up.
 	var mixed: Array[int] = [FightInput.LEAD, FightInput.LEAD | FightInput.MOD_BODY, FightInput.REAR, FightInput.REAR | FightInput.MOD_BODY]

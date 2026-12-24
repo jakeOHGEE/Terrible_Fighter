@@ -205,10 +205,13 @@ const CHAIN_KICK_EXTRA_FRAMES: int = 3      # after a kick the leg has to land b
 const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
 # Feints: pressing the guard early in a strike's wind-up pulls it back (and the guard always
 # clears the strike queue). Not a free escape: the hands/leg need time to come back.
+# However early the guard is pressed, the strike is shown this far before it comes back: a feint nobody
+# can see fools nobody (a cross pulled at once moved the fist 3 cm). He can be hit all the while.
 const FEINT_WINDOW_PERMILLE: int = 650      # only in the first 65% of the wind-up
-const FEINT_GUARD_FRAMES: int = 6           # no guard for this long after pulling it back
-const FEINT_LOCK_HAND_FRAMES: int = 10      # no new strike for this long after a punch feint
-const FEINT_LOCK_KICK_FRAMES: int = 16      # ...or a kick feint (the leg has to come down)
+const FEINT_SHOW_PERMILLE: int = 600        # ...and it goes at least this far (keep it under the window)
+const FEINT_GUARD_FRAMES: int = 9           # no guard for this long after it is pulled back
+const FEINT_LOCK_HAND_FRAMES: int = 14      # no new strike for this long after a punch feint
+const FEINT_LOCK_KICK_FRAMES: int = 22      # ...or a kick feint (the leg has to come down)
 # (Phase 4: no stamina back on a feint any more - a strike pays in full the moment it starts.)
 # Punch -> kick: [natural, ok, awkward(unused)]. Rolls in sooner and winds up quicker than other
 # chains, because the punch has already started the hips turning.
@@ -244,6 +247,10 @@ const CATCH_HOLD_FRAMES: int = 45        # the kicker hops on one leg this long 
 const CATCH_DROP_FRAMES: int = 18        # 0.3 s: his hands fly out for balance, then he can guard again
 const CATCH_HOP_STAMINA: int = 12        # per frame the kicker is held
 const CATCH_PULL_TO_MM: int = 820        # the caught kicker is dragged in to this distance
+const CATCH_DRAG_MM: int = 1100          # and walked back with, he hops after him: never further off than this (his hand
+const CATCH_DRAG_STEP_MM: int = 25       # comes off the leg at about 1.2 m, a leg kick reaches 1.3). mm a frame, over walking pace
+# A leg kick from the man who holds the leg takes the other one: a full fall, every time (FightSim._sweep_held). One thrown
+# before the hold runs out still gets there with the leg in his hand.
 # Where his arms are when a round kick comes at his ribs (sim/GuardCover.gd).
 const ARMS_DOWN_PER_FRAME: int = 160     # low guard: per mille of the way a frame (all the way in 7)
 const ARMS_UP_PER_FRAME: int = 125

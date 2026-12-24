@@ -72,7 +72,8 @@ func _throw(buttons: int, dist: int) -> Dictionary:
 		if at != Vector3.INF:
 			v.append(p.distance_to(at) / dt)
 			var clock: float = float(f.move_frame) + Engine.get_physics_interpolation_fraction()
-			if hit < 0 and clock >= float(m["windup"]) + 1.0:
+			# (He is met where his skin is drawn: it stops there, at the latest as the fight counts it.)
+			if hit < 0 and (clock >= float(m["windup"]) + 1.0 or clock >= float(m["windup"]) - 3.0 and (a.get("strike_debug") as Dictionary).get("on_him", false)):
 				hit = v.size() - 1
 			elif hit >= 0 and scene.sim.state.hitstop == 0:
 				out_v.append(v[-1])

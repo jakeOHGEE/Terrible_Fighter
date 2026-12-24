@@ -91,6 +91,7 @@ var head_regen_delay: int = 0  # head health starts recovering when this reaches
 var guard_age: int = 999       # frames since the guard was last tapped up (checks / catches)
 var arms_low: int = 0          # how far his forearms are down over his ribs, 0 (up) .. 1000 (sim/GuardCover.gd)
 var arm_off: Array[int] = [0, 0] # lead, rear: how far a blocked shot knocked that arm off its spot, 0..1000
+var move_feint: int = 0        # 1 = he means to pull this strike back: it goes as far as FEINT_SHOW_PERMILLE first
 var move_way: int = 0          # how his strike got on against a raised guard (GuardCover.STOPPED ..)
 var walk_t: int = 0            # frames he has been walking to a corner or back out of it (0 = he isn't)
 var walk_x: int = 0            # ...where to
@@ -166,7 +167,7 @@ func copy_from(o: Object) -> void:
 	kneel_timer = o.kneel_timer
 	ko_stumble = o.ko_stumble
 	kneel_sweep = o.kneel_sweep; sweep_build = o.sweep_build; sweep_immune = o.sweep_immune; leg_heat = o.leg_heat
-	feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
+	move_feint = o.move_feint; feint_lock = o.feint_lock; since_feint = o.since_feint; stumble = o.stumble
 	landed_last = o.landed_last
 	off_bal = o.off_bal; off_total = o.off_total; off_sev = o.off_sev; off_x = o.off_x; off_y = o.off_y
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
@@ -197,7 +198,7 @@ func to_ints() -> PackedInt64Array:
 		move_moving_pm, move_surge, kneel_timer, ko_stumble, kneel_sweep, sweep_build, sweep_immune, leg_heat,
 		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
-		arms_low, move_way, walk_t, walk_x, walk_y,
+		arms_low, move_way, walk_t, walk_x, walk_y, move_feint,
 		off_bal, off_total, off_sev, off_x, off_y,
 	])
 	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed]:

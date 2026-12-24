@@ -23,6 +23,8 @@ const GuardMotion := preload("res://world/GuardMotion.gd")
 const BalanceSway := preload("res://world/BalanceSway.gd")
 const GloveMesh := preload("res://world/GloveMesh.gd")
 const DelayedKO := preload("res://world/DelayedKO.gd")
+const BodyShape := preload("res://world/BodyShape.gd")
+const SolidContact := preload("res://world/SolidContact.gd")
 const Reaction := preload("res://sim/Reaction.gd")
 
 # Reaction events (sim/Reaction.gd). Signals: anything (animation, sound, UI) can connect to these
@@ -118,7 +120,7 @@ const ELBOW_AT: float = 0.2         # a half-stopped kick gets the forearm down 
 const ELBOW_UNDER: float = 0.035     # m, from below
 const OVER_LEG: float = 0.135        # m an arm keeps between its bones and a shin that got past it: it lies on the leg
 const OVER_LEG_FROM: float = 0.15    # ...and starts to give this much earlier
-const OVER_LEG_UP: float = 27.0      # rad/s the upper arm is shoved up round the shoulder...
+const OVER_LEG_UP: float = 24.0      # rad/s the upper arm is shoved up round the shoulder...
 const ARM_MEETS: float = 0.03          # m: a kick this little short of the arm goes on until it touches
 const TRUNK_HALF: Vector3 = Vector3(0.165, 0.2, 0.115) # half the width, height and depth of a chest or a pelvis (middleweight)
 const HELD_OFF_MAX: float = 0.3
@@ -265,13 +267,28 @@ const KICK_OMEGA: float = 70.0      # how tightly the kicking foot follows its p
 ## sim's clock to make up for it, so the limb is on its path, at full speed, when the sim lands it.
 const LIMB_AHEAD: float = 1.7
 ## Share of a strike's follow-through that is left once it has met something: the rest went into the target.
-const FOLLOW_HIT: float = 0.4
+const FOLLOW_HIT: float = 0.15
 const FOLLOW_KICK: float = 0.18
 const FOLLOW_BODY_KICK: float = 0.04 # (his arms and ribs stop it)
 const FOLLOW_BLOCK: float = 0.12
+## A strike that lands stops his turn with it; one that meets nothing takes him on through (_carry_on).
+const HIT_TURN_ON: float = 0.25        # share of the turn after the impact that is left when it landed
+const MISS_TURN: Dictionary = {        # rad he is carried round further by a miss
+	MoveDB.JAB: 0.14, MoveDB.CROSS: 0.2, MoveDB.BODY_JAB: 0.12, MoveDB.BODY_CROSS: 0.18, MoveDB.LEAD_HOOK: 0.45, MoveDB.REAR_HOOK: 0.45,
+	MoveDB.LEAD_UPPERCUT: 0.28, MoveDB.REAR_UPPERCUT: 0.3, MoveDB.REAR_LEG_KICK: 0.42, MoveDB.LEAD_LEG_KICK: 0.36, MoveDB.BODY_KICK: 0.5,
+	MoveDB.LEAD_BODY_KICK: 0.44, MoveDB.HEAD_KICK: 0.3, MoveDB.LEAD_HEAD_KICK: 0.3}
+const MISS_FALLS_IN: float = 0.05      # m his weight goes on after a straight punch, a teep or a knee that met nothing
+const MISS_STEPS_IN: float = 0.05      # ...and of a teep or a knee (always less than what the sim says it was short: KICK_SHORT_EXTRA)
+const MISS_KNEE_UP: float = 0.1        # m a knee that met nothing goes on up
+const MISS_RISES: float = 0.2         # m an uppercut goes on up
+const MISS_IN: float = 14.0            # per s
 const KICK_REACH_SHARE: float = 0.98  # a kick aims no further out than this share of the leg
 const SHIN_CONTACT_MAX: float = 0.27   # up close a low kick lands this far up the shin: the leg stays long
 const LEG_KICK_SIDE: float = 1.2       # rad off straight ahead: the side of the thigh a low kick lands on
+const SWEEP_LOW: float = 0.45          # with his other leg in hand it goes lower: this far from the thigh to the shin (the knee, near enough)
+const LOW_OFF_RATE: float = 2.0        # m/s a low kick is eased out onto the skin of his thigh (4 twitches)...
+const LOW_OFF_MAX: float = 0.10        # ...and m it is moved at most
+const LEG_KICK_SINK: float = 0.0       # m the shin is aimed into the thigh
 const LEG_KICK_LOW: float = 0.08       # m under the middle of the thigh
 const PUNCH_REACH_SHARE: float = 0.97
 const STAY_BACK: Dictionary = {MoveDB.JAB: 0.18, MoveDB.CROSS: 0.22} # m the chest waits behind a straight punch at most (_chest_waits)
@@ -279,6 +296,9 @@ const STAY_STRAIGHT: float = 1.0      # ...so that this share of the arm is out 
 const STAY_BIG: float = 0.7           # ...and more for a man bigger than the middleweight (his arms are longer, his range is not)
 const STAY_RATE: float = 3.0          # m/s
 const STAY_CLOSE: float = 0.07        # (up close every punch sits back this far as it is)
+const REACH_IN: float = 0.2             # m the chest goes in after a punch at most when the arm alone is too short for it
+const REACH_IN_RATE: float = 5.0        # m/s
+const REACH_IN_OUT: float = 1.5         # ...and back
 const AIR_HOLD: float = 1.7           # a straight punch that is out of range keeps its arm out until here (2 = last active frame)
 const AIR_STRAIGHT: float = 1.1      # share of the arm it goes out to (a little over: the hand follows its path a frame behind)...
 const AIR_ARC: float = 0.8            # ...and a hook or an uppercut
@@ -289,6 +309,29 @@ const ROUND_WAIT_SPEED: float = 2.5     # ...and move this fast (m/s)
 const STAYS_ON_RIBS: float = 0.1        # ...a shin across his ribs further: he folds over it and takes it with him
 const LEG_KICK_SHORT: float = 0.67     # ... a low kick just out of range folds a little more, so it passes in front of the thigh
 const LIMB_SPEED_MAX: float = 14.0  # m/s, the most a limb carries out of a contact
+# What a striking limb meets, as it is drawn (SolidContact): how thick the shin is on its way down (share of the way from the knee, m),
+# the foot, and how far each may press in.
+const SHIN_SKIN: Array = [[0.2, 0.062], [0.4, 0.062], [0.6, 0.05], [0.8, 0.042], [1.0, 0.04]]
+const FOOT_SKIN: float = 0.042
+const TOE_SKIN: float = 0.03
+const HEAD_KICK_OVER: float = 0.05     # m a head kick comes in higher than the middle of the head
+const OVER_ARMS: Vector3 = Vector3(0, 0.6, 0) # a round kick to the head gets round his arms and shoulder upwards
+const KICK_IN_MAX: float = 0.12        # m the hips go in after a kick at most when the leg alone is too short for it
+const LETS_GO: float = 3.0             # m/s
+const LETS_GO_HAND: float = 8.0
+const BRINGS_ON: float = 0.16          # m a kick that counts is brought on at most, until it touches
+const SLIDES: float = 4.0              # m/s: what he meets moves a kicking foot off its path this fast at most, on top of the kick's own speed
+const LEG_GIVES: float = 0.008
+const GLOVE_GIVES: float = 0.012
+const GLOVE_THUMB: Vector3 = Vector3(-0.064, 0.0, -0.02) # its thickest part (right hand, glove space: GloveMesh.THUMB)
+const GLOVE_THUMB_R: float = 0.024
+const KICK_MEETS: Array[String] = ["head", "neck", "chest", "pelvis", "lead_upper", "rear_upper", "lead_thigh", "rear_thigh", "lead_shin", "rear_shin", "lead_fore", "rear_fore"]
+const ZONE_SKIN: Array = [["head", "neck"], ["chest", "pelvis"], ["lead_thigh", "rear_thigh", "lead_shin", "rear_shin"]]
+const RIBS_KICK_MEETS: Array[String] = ["head", "neck", "chest", "pelvis", "lead_upper", "rear_upper", "lead_thigh", "rear_thigh"] # (his forearm: _shin_off_arm, _over_the_leg)
+const PUNCH_MEETS: Array[String] = ["head", "neck", "chest", "pelvis", "lead_upper", "rear_upper", "lead_fore", "rear_fore", "lead_thigh", "rear_thigh"]
+const SOLE_MEETS: Array[String] = ["head", "neck", "chest", "pelvis", "lead_thigh", "rear_thigh"]
+const KNEE_CLEAR_OF: Array[String] = ["chest", "pelvis"]
+const KNEE_PASSES: Array[String] = ["chest", "pelvis", "lead_thigh", "rear_thigh"] # (on its way up: his front leg is in the way)
 const SHIN_CONTACT_FROM_FOOT: float = 0.14 # round kicks land with the lower shin, this far up from the foot
 const AIM_OVERLAP: float = 0.02     # sink in a touch on contact
 const AIM_CROSS_MAX: float = 0.5    # how far past the centre line an aimed punch may finish
@@ -320,6 +363,9 @@ const KNEE_STEP_LIFT: float = 0.05
 const KNEE_STAND_UNTIL: float = 2.5   # it stays there until the knee is on its way down
 const KNEE_UP_FROM: float = 0.08      # strike clock: the thigh starts to swing
 const KNEE_FOLD_MIN: float = 0.8      # rad between thigh and shin: a knee folds no tighter
+const KNEE_HIPS_RATE: float = 2.6     # m/s the hips follow it at most...
+const KNEE_WAITS: float = 0.3         # m they wait at most for the knee to get past his front leg
+const KNEE_BACK_RATE: float = 6.0     # ...and give way (his head may be coming down on it)
 const KNEE_HIPS_RELEASE: float = 1.6  # m/s: a knee cut short (it dropped him) lets the hips go this fast, not at once
 const KNEE_TOE_DOWN: float = 0.12     # the foot of a raised knee hangs, toes down
 const KICK_SHORT_EXTRA: float = 0.09 # ...a kick a little more (the shin and foot sweep across the target)
@@ -422,6 +468,11 @@ const HELD_SPEED: float = 4.1     # m/s
 var _held_foot: Vector3 = Vector3.INF
 var _held_w: float = 0.0          # kicker: how much the leg is where the hand has it
 var _held_hands: float = 0.0      # ...and his arms do what a man on one leg does with them
+var _other_leg: Dictionary = {}   # catcher: the leg he kicks away while he holds the other one: _leg_to_kick
+var _leg_gone: String = ""        # ...once he is falling, which way and how fast it goes (m/s): _leg_taken
+var _leg_goes: Vector3 = Vector3.ZERO
+var _leg_grip: float = 1.0
+var _stood_on: String = ""        # kicker: that leg, as it goes from under him (on_swept, _launch_ragdoll)
 var _palm: Dictionary = {}        # side -> {"dir", "back", "w", "bend"}: an open hand (pushing, holding a leg)
 const PUSH_WIDE: float = 0.105    # m each palm is off the middle of his chest
 const PUSH_HIGH: float = 0.07     # ...and above it
@@ -445,7 +496,7 @@ const TEEP_ROOM_MAX: float = 0.25     # ...at most this far (m)...
 const TEEP_ROOM_BACK: float = 0.5     # ...the hips may go back this share of the step further...
 const TEEP_SINK_ROOM: float = 0.25    # ...and he sinks less into that knee (all the way back)
 const TEEP_STAND_LEG: float = 0.955   # the standing leg is never longer than this share
-const TEEP_STAND_STRAIGHT: float = 0.925 # ...for a leg this long as the sole touches: the push opens the rest
+const TEEP_STAND_STRAIGHT: float = 0.965 # ...for a leg this long as the sole touches: the push opens the rest
 var _teep_shift: float = 0.0
 var _teep_sinks: float = 0.0
 const SOLE_BALL: float = 0.045    # m: ...the ball of the foot, this far up from the ankle, is what lands
@@ -594,6 +645,12 @@ var _smooth_ready: bool = false
 # instead of snapping (the springs are quick enough that strikes stay sharp).
 const ACTION_OMEGA: float = 50.0
 const KICK_RELEASE_OMEGA: float = 30.0
+# A feint comes back unhurried: the body, hands and leg run on a little, then ease home over its lock.
+const FEINT_ACTION_OMEGA: float = 18.0
+const FEINT_HAND_OMEGA: float = 15.0
+const FEINT_KICK_OMEGA: float = 16.0
+const FEINT_HIP_RATE: float = 5.0    # per second: the hips of a pulled kick turn back in
+const FEINT_EASE: float = 6.0        # frames at the end of the lock in which that wears off
 var _act: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO, "tw": Vector3.ZERO}
 var _act_v: Dictionary = {"rot": Vector3.ZERO, "off": Vector3.ZERO, "ws": Vector3.ZERO, "tw": Vector3.ZERO}
 
@@ -621,6 +678,14 @@ var _wound_in: float = 0.0                # 0..1: how turned / moving the body w
 var _fm_shown: float = 0.0                # the move frame this strike was last drawn at
 var _hips_wait: float = 0.0               # m the hips of a round body kick are held back: ROUND_STRAIGHT
 var _on_arm: Vector3 = Vector3.ZERO       # where a half-stopped kick met his forearm
+var _kick_in: float = 0.0                 # how far they are in, and how far they should be
+var _kick_lacks: float = 0.0
+var _touched: int = -1                    # the strike that has been on him: from there on it does not go after him
+var _low_kick: Dictionary = {}           # side -> that leg is out on a low kick, or on its way home from one
+var _low_off: Dictionary = {}            # ...and how far it is off its path to stay out of his thigh (body space)
+var _again: Dictionary = {}               # what settle_again needs to place this frame's limb once more
+var _through: Dictionary = {}             # a miss that carries him on: _carry_on
+var _solid: Dictionary = {}               # where a striking limb really is, held off his skin: _solid_leg, _solid_glove
 var _met: Dictionary = {}                 # where this strike met him: _plan_target
 var _limb_at: Dictionary = {}             # {"n", "p"}: where the striking limb was put on its path last frame
 var _from: Dictionary = {}
@@ -781,7 +846,15 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_ball = {"lead": 0.0, "rear": 0.0}
 	_strike_id = -1
 	_strike_n = 0
+	_other_leg = {}
+	_leg_gone = ""
+	_stood_on = ""
 	_met = {}
+	_solid = {}
+	_through = {}
+	_touched = -1
+	_kick_in = 0.0
+	_kick_lacks = 0.0
 	_hips_wait = 0.0
 	_limb_at = {}
 	_key_rot = Vector3.ZERO
@@ -839,6 +912,7 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 	_fist_want = {}
 	_palm = {}
 	_guard_backs = {}
+	_again = {}
 	sim_state = f
 	_track_reaction(f)
 	_track_outcome(f)
@@ -858,7 +932,8 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 		_sim_was = world_pos
 	position = world_pos
 	var up: bool = f.is_ko == 0 and f.kd_timer == 0 and f.slip_timer == 0 and f.kneel_timer == 0 and _ragdoll == null and _gu.is_empty()
-	var yaw: float = stroll.face(f, world_pos, opp_pos, _body_yaw(), up, delta)
+	stroll.calm = reduced_motion
+	var yaw: float = stroll.face(f, world_pos, opp_pos, _body_yaw(), up, delta, _opp_state(), opponent != null and opponent.stroll.thing != "")
 	_face(world_pos - Vector3(sin(yaw), 0.0, cos(yaw)))
 	if impact_shake and not reduced_motion:
 		# Tiny tremor on the fighter who got hit while the impact freeze holds.
@@ -951,6 +1026,7 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 			if _human_wait >= 3:
 				_human = HumanBody.new()
 				_human.build(self, _parts, [_skin_mat, _shorts_mat, _leg_mat])
+				BodyShape.read(_human)
 	_colour(f, flash)
 
 
@@ -968,6 +1044,7 @@ func _physics_process(delta: float) -> void:
 			_feet_from_under()
 			_legs_give_like_legs()
 			_seat_comes_down()
+			_leg_taken()
 			_hands_meet_canvas(delta)
 		_ankles(delta)
 	var active: bool = _ragdoll == null and _body.visible
@@ -1346,9 +1423,11 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	var kick_snap_side: String = ""
 	var kick_snap_w: float = 0.0
 	var kick_snap_at: Vector3 = Vector3.ZERO
+	var kick_lands: float = 0.0 # 1 while a kick that hits is on him
+	var past_arms: bool = false # ...its shin is up and they are knocked aside by it (_incoming_punch)
 	var punch_path: Dictionary = {} # the punching hand's keyed path round its impact: see _on_path
 	strike_debug = {}
-	_kick_hip_w = 0.0
+	_kick_hip_w = maxf(0.0, _kick_hip_w - FEINT_HIP_RATE * delta) if _feint_home(f) > 0.0 else 0.0
 	var sole_lands: bool = false
 	var sole_goal: Dictionary = {} # a teep on its way: toes pulled up (see _sole)
 	var knee_drive: Dictionary = {} # a knee strike on its way: see _aim_knee
@@ -1452,6 +1531,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			lead_hand += (cw["lead_hand"] as Vector3) * mir * ww
 			rear_hand += (cw["rear_hand"] as Vector3) * mir * ww
 	# ---- strolling back to his corner, or standing in it
+	stroll.carry(delta)
 	if stroll.arms > 0.0:
 		var hang: float = smoothstep(0.0, 1.0, stroll.arms)
 		lead_hand = lead_hand.lerp(stroll.hand("lead", tw), hang)
@@ -1462,7 +1542,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			_guard_backs = {"lead": stroll.hand_back("lead"), "rear": stroll.hand_back("rear")}
 	if stroll.legs > 0.0:
 		rot += stroll.trunk()
-		off.y += CornerWalk.TALL * smoothstep(0.0, 1.0, stroll.legs)
+		off += stroll.hips_at()
 		walk_hip_y += stroll.hips()
 
 	# ---- stance feet (footwork pass, from the reference video): the rear foot is turned out and
@@ -1475,7 +1555,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	foot_mod_target["rear"] = Vector3((REAR_HEEL_STANCE + REAR_HEEL_PUSH * adv) * heel_k + _idle.heels.y, REAR_TOE_OUT, 0.0)
 	foot_mod_target["lead"] = Vector3(LEAD_HEEL_PUSH * ret * heel_k + _idle.heels.x, LEAD_TOE_IN, 0.0)
 	if stroll.on:
-		foot_mod_target = {"lead": Vector3(0, CornerWalk.TOE_OUT, 0), "rear": Vector3(0, -CornerWalk.TOE_OUT, 0)}
+		foot_mod_target = {"lead": Vector3(0, float(stroll.toe["lead"]), 0), "rear": Vector3(0, float(stroll.toe["rear"]), 0)}
 	var base_foot: Dictionary = foot_mod_target.duplicate()
 
 	# ---- strikes, evaluated at a fractional frame so 144 Hz screens stay smooth
@@ -1599,7 +1679,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			var side_k: String = "lead" if int(m["limb"]) == MoveDB.LIMB_LEAD_LEG else "rear"
 			if kick_foot.has(side_k):
 				var w_k: float = _aim_weight(sl, true)
-				var kept_k: float = FOLLOW_BODY_KICK if MoveDB.is_body_round(id) else FOLLOW_KICK
+				var kept_k: float = FOLLOW_BODY_KICK if MoveDB.is_body_round(id) or MoveDB.is_leg_kick(id) else FOLLOW_KICK
 				var foot_track: Array = StrikePoses.track(id, side_k + "_foot")
 				var foot_rest: Vector3 = FOOT_LEAD if side_k == "lead" else FOOT_REAR
 				var k1_f: Vector3 = StrikePoses.impact(foot_track, foot_rest, reach_z)
@@ -1624,6 +1704,9 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 					kick_snap_at = _on_path(now_f, now_f - k1_f, aim_k, _aim_weight(sc, true), sc, sc, int(plan["mode"]), kept_k)
 					if sole_lands:
 						teep_drive = {"side": side_k, "at": aim_k, "w": w_k if f.caught_leg == 0 else 0.0, "surge": MoveDB.is_teep(id) and f.move_surge != 0, "high": MoveDB.is_high_teep(id), "room": makes_room, "s": sc}
+				past_arms = int(plan["mode"]) != OUT_BLOCK and sc > 0.55
+				if int(plan["mode"]) == OUT_HIT and int(plan["way"]) != GuardCover.PARTIAL: # (that one slides in off his arm: _kick_aim)
+					kick_lands = smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.6, 2.0, sc))
 				# A kick that misses is put on its stop-short / clear point on the contact frames (as
 				# punches are, see CONTACT_SNAP). Not hits or blocks: the shin then cuts through the guard.
 				if int(plan["mode"]) == OUT_SHORT or int(plan["mode"]) == OUT_EVADE \
@@ -1647,6 +1730,28 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		chain.x = StrikePoses.sample(rot_keys, s_hip, Vector3.ZERO, reach_z, _from["rot"], 0.0, tm, _from["rot_v"]).y - key_rot.y
 		chain.y = StrikePoses.sample(rot_keys, s_sh, Vector3.ZERO, reach_z, _from["rot"], 0.0, tm, _from["rot_v"]).y - key_rot.y
 		var vary: float = fposmod(float(_strike_n) * 0.618, 1.0) * 2.0 - 1.0
+		var on: Vector2 = _carry_on(id, int(plan["mode"]), sc, key_rot.y, StrikePoses.impact(rot_keys, Vector3.ZERO, reach_z).y, delta)
+		key_rot.y += on.x
+		if on.x != 0.0 and on.y > 0.0:
+			for side_o: String in kick_foot: # (the leg goes round with him)
+				kick_foot[side_o] = (kick_foot[side_o] as Vector3).rotated(Vector3.UP, on.x)
+				kick_snap_at = kick_snap_at.rotated(Vector3.UP, on.x)
+		if on.y > 0.0:
+			if id == MoveDB.LEAD_UPPERCUT or id == MoveDB.REAR_UPPERCUT:
+				key_off.y += MISS_RISES * 0.4 * on.y
+				if id == MoveDB.LEAD_UPPERCUT:
+					lead_hand.y += MISS_RISES * on.y
+				else:
+					rear_hand.y += MISS_RISES * on.y
+			elif not MISS_TURN.has(id) or MoveDB.is_punch(id) and not MoveDB.is_inside_strike(id):
+				var falls: float = MISS_FALLS_IN if MoveDB.is_punch(id) else MISS_STEPS_IN * (1.6 if MoveDB.is_high_teep(id) else 1.0)
+				key_off.z -= falls * on.y
+				key_rot.x -= MISS_FALLS_IN * on.y
+				for side_o: String in kick_foot: # (a leg pushing out at nobody: on past where he would have been)
+					kick_foot[side_o] = (kick_foot[side_o] as Vector3) - Vector3(0, 0, falls * on.y)
+					kick_snap_at.z -= falls * on.y
+				if not knee_drive.is_empty():
+					knee_drive["on"] = on.y
 		key_rot.y *= 1.0 + VARY_TURN * vary
 		key_rot.z += VARY_TILT * (fposmod(float(_strike_n) * 0.382 + 0.3, 1.0) * 2.0 - 1.0) * env
 		# Travel shows in the strike: see DRIVE_*.
@@ -1863,9 +1968,11 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	g_rot = _guard_trunk["rot"]
 
 	# ---- transitions: blend the action layer (strikes, head movement, guard posture)
-	_follow(_act, _act_v, "rot", rot, ACTION_OMEGA, delta)
-	_follow(_act, _act_v, "off", off, ACTION_OMEGA, delta)
-	_follow(_act, _act_v, "tw", chain, ACTION_OMEGA, delta)
+	var feint_w: float = _feint_home(f)
+	var act_omega: float = lerpf(ACTION_OMEGA, FEINT_ACTION_OMEGA, feint_w)
+	_follow(_act, _act_v, "rot", rot, act_omega, delta)
+	_follow(_act, _act_v, "off", off, act_omega, delta)
+	_follow(_act, _act_v, "tw", chain, act_omega, delta)
 	rot = _act["rot"] + evade_rot + g_rot
 	off = _act["off"] + evade_off + _guard_trunk["off"]
 
@@ -1941,7 +2048,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	_aim_w = {"lead": 0.0, "rear": 0.0}
 	_aim_snap = {}
 	var was_back: float = _chest_back # (eased out over whatever comes next: a knee off a cross)
-	_chest_back = 0.0 if down else move_toward(_chest_back, 0.0, STAY_RATE * delta)
+	_chest_back = 0.0 if down else move_toward(_chest_back, 0.0, (STAY_RATE if _chest_back > 0.0 else REACH_IN_OUT) * delta)
 	off.z += _chest_back
 	if striking and opponent != null and MoveDB.is_push(f.move_id):
 		var both: Dictionary = _push_aim(f, alpha, rot, off)
@@ -1953,7 +2060,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	elif striking and opponent != null and not MoveDB.is_kick(f.move_id):
 		var aim: Dictionary = _punch_aim(f, alpha, rot, off)
 		var waited: float = _chest_back
-		_chest_back = move_toward(was_back, _chest_waits(aim, rot, stay_back), STAY_RATE * delta)
+		var waits: float = _chest_waits(aim, rot, stay_back)
+		_chest_back = move_toward(was_back, waits, (STAY_RATE if waits >= 0.0 else REACH_IN_RATE) * delta)
 		if _chest_back != waited:
 			off.z += _chest_back - waited
 			aim = _punch_aim(f, alpha, rot, off)
@@ -2004,6 +2112,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		omega = 70.0 # fast while striking: no input lag
 	elif _block_kind != GuardPoses.NONE:
 		omega = SHELL_OMEGA if not GuardPoses.is_answer(_block_kind) else KICK_BLOCK_OMEGA if _block_kind == GuardPoses.KICK_HIGH else BLOCK_OMEGA
+	omega = lerpf(omega, minf(omega, FEINT_HAND_OMEGA), feint_w)
 	omega *= 1.0 - 0.55 * _tone
 	var sag: Vector3 = Vector3(0, -0.16, 0.05) * _tone # loose arms drop
 	if _uncross:
@@ -2044,7 +2153,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		_lie_offset = Vector3.ZERO
 
 	if not knee_drive.is_empty():
-		_knee_shift = _aim_knee(knee_drive, rot, off)
+		var knee_to: float = _aim_knee(knee_drive, rot, off)
+		_knee_shift = move_toward(_knee_shift, knee_to, (KNEE_HIPS_RATE if knee_to < _knee_shift else KNEE_BACK_RATE) * delta)
 	else:
 		_knee_shift = 0.0 if down else move_toward(_knee_shift, 0.0, KNEE_HIPS_RELEASE * delta)
 	off.z += _knee_shift
@@ -2053,12 +2163,15 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		hips_to = _teep_stretch("rear" if int(MoveDB.get_move(f.move_id)["limb"]) == MoveDB.LIMB_LEAD_LEG else "lead", rot, off)
 	_teep_shift = 0.0 if down else move_toward(_teep_shift, hips_to, (TEEP_HIPS_RATE if bool(teep_drive.get("surge", false)) else TEEP_STAND_RATE) * delta)
 	off.z += _teep_shift
+	_kick_in = 0.0 if down else move_toward(_kick_in, _kick_lacks, (REACH_IN_RATE if _kick_lacks > _kick_in else TEEP_STAND_RATE * 0.5) * delta)
+	_kick_lacks = 0.0
+	off.z -= _kick_in
 	if not teep_drive.is_empty():
 		_teep_sinks = _teep_sink(teep_drive)
 	off.y -= maxf(0.0, _teep_shift) * _teep_sinks
 	_pivot.rotation = rot
 	_pivot.position = Vector3(0, HIP_Y, 0) + off
-	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3 - evade_rot.x * 0.25 - BACK_CHIN * maxf(0.0, -h.y) * 0.5, -evade_rot.y * 0.8 - (g_rot.y + _idle.rot.y) * GUARD_HEAD_ON, ((_act["rot"] as Vector3).z + evade_rot.z + g_rot.z) * -HEAD_LEVEL + rocked * sin(_time * 2.7) * 0.15)
+	_head_pivot.rotation = _spr_head + Vector3(rot.x * -0.3 - evade_rot.x * 0.25 - BACK_CHIN * maxf(0.0, -h.y) * 0.5, -evade_rot.y * 0.8 - (g_rot.y + _idle.rot.y) * GUARD_HEAD_ON, ((_act["rot"] as Vector3).z + evade_rot.z + g_rot.z) * -HEAD_LEVEL + rocked * sin(_time * 2.7) * 0.15) + stroll.head
 	# ---- hips vs shoulders: the pelvis keeps only its share of the torso's turn (+ the walk swing)
 	_hip_counter = walk_hip_y
 	var hip_share: float = lerpf(HIP_YAW_SHARE, KICK_HIP_SHARE, _kick_hip_w)
@@ -2069,7 +2182,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	# The waist only twists so far: past that the shoulders pull the hips round with them (a hard hook).
 	var wound: float = rot.y + _shoulder_yaw - pelvis_yaw
 	pelvis_yaw += wound - clampf(wound, -WAIST_TWIST_MAX, WAIST_TWIST_MAX)
-	(_parts["pelvis"] as Node3D).rotation = Vector3(0, pelvis_yaw - rot.y, (_roll["r"] as Vector3).x)
+	(_parts["pelvis"] as Node3D).rotation = Vector3(0, pelvis_yaw - rot.y, (_roll["r"] as Vector3).x + stroll.hips_level())
 	(_parts["chest"] as Node3D).rotation = Vector3(0, _shoulder_yaw, 0)
 
 	# ---- elbows and knees turn to a move's direction over a few frames instead of snapping
@@ -2100,7 +2213,12 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		held[side] = (held[side] as Vector3) + (over[side][0] as Vector3)
 	var clear: Dictionary = _clear_hands(held, delta)
 	_posed_at = Engine.get_process_frames()
-	for side: String in ["lead", "rear"]:
+	var punch_lands: float = 0.0 # (only once the punch has got there by itself: what is still missing)
+	if int(_aim_snap.get("mode", -1)) == OUT_HIT:
+		punch_lands = smoothstep(1.0, 1.2, float(punch_path["s"])) * minf(1.0, float(_aim_snap["snap"]) / CONTACT_SNAP)
+	var punching: String = "" if not striking or not MoveDB.is_punch(f.move_id) else "lead" if int(MoveDB.get_move(f.move_id)["limb"]) == MoveDB.LIMB_LEAD_HAND else "rear"
+	var out_there: Vector3 = Vector3.INF # (the punching glove, placed first: the other one makes room for it)
+	for side: String in ["rear", "lead"] if punching == "rear" else ["lead", "rear"]:
 		var sh: Vector3 = Basis(Vector3.UP, _shoulder_yaw) * (SHOULDER_LEAD if side == "lead" else SHOULDER_REAR)
 		# A hook finishing on the chin crosses the centre line; that's allowed only while aimed.
 		var cross_max: float = lerpf(HAND_CROSS_MAX, AIM_CROSS_MAX, float(_aim_w.get(side, 0.0)))
@@ -2109,7 +2227,20 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			# Pull the spring state in too (and kill the outward velocity) so it doesn't fight the limit.
 			_hand[side] = limited_hand - hands_jolt
 			_hand_v[side] = (_hand_v[side] as Vector3) * 0.5
-		_place_arm(side, sh, limited_hand + (over[side][0] as Vector3) + (clear[side] as Vector3), over[side][1], true)
+		var glove_at: Vector3 = limited_hand + (over[side][0] as Vector3) + (clear[side] as Vector3)
+		if side == punching:
+			_again["arm"] = [side, sh, glove_at, over[side][1], int(MoveDB.get_move(f.move_id)["zone"]), punch_lands]
+			glove_at = _solid_glove(side, sh, glove_at, punch_lands, int(MoveDB.get_move(f.move_id)["zone"]))
+		else:
+			_solid.erase(side + "_glove")
+			_solid.erase(side + "_glove_off")
+			glove_at.x = minf(glove_at.x, cross_max) if side == "lead" else maxf(glove_at.x, -cross_max)
+			if out_there != Vector3.INF:
+				var along: Vector3 = (_knuckles[punching] as Vector3) * (GloveMesh.HALF_LEN - GloveMesh.RADIUS)
+				glove_at += _push_out(glove_at, _knuckles[side], out_there - along, out_there + along, GloveMesh.RADIUS - PRESS_MAX * 0.8)
+		if side == punching:
+			out_there = glove_at
+		_place_arm(side, sh, glove_at, over[side][1], true)
 	_update_press(delta)
 
 	# ---- legs: planted shuffle feet unless kicking / down
@@ -2224,7 +2355,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			if MoveDB.is_body_round(f.move_id) and f.caught_leg == 0:
 				if _outcome == OUT_BLOCK:
 					foot_local = _shin_off_arm(f.move_id, side, hip, foot_local, lead_knee if side == "lead" else rear_knee)
-				elif _outcome == OUT_HIT:
+				elif _outcome == OUT_HIT and not BodyShape.ready(): # (_solid_leg keeps it off his skin)
 					var off_him: float = _shin_off_trunk(side, hip, foot_local, lead_knee if side == "lead" else rear_knee)
 					_held_off = move_toward(_held_off, off_him, (HELD_OFF_RISE if off_him > _held_off else HELD_OFF_FALL) * delta)
 					foot_local += _kick_home(side) * _held_off
@@ -2237,7 +2368,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			var target: Vector3 = _body.to_local(_foot_world(side)) + Vector3(0, (_foot_mod[side] as Vector3).x, -(_foot_mod[side] as Vector3).z) + _on_ball(side)
 			var sore: float = _wince_now if _wince.get("side", "") == side else 0.0 # a checked shin: he is slow to put weight on it
 			_follow(_kick, _kick_v, side, target + Vector3(0, WINCE_LIFT, 0.03) * sore,
-				KICK_RELEASE_OMEGA * (smoothstep(-0.03, WINCE_STUCK, float(_wince["t"])) if _wince.get("side", "") == side else 1.0), delta)
+				lerpf(KICK_RELEASE_OMEGA, FEINT_KICK_OMEGA, feint_w) * (smoothstep(-0.03, WINCE_STUCK, float(_wince["t"])) if _wince.get("side", "") == side else 1.0), delta)
 			foot_local = _kick[side]
 			if (foot_local - target).length() < 0.01:
 				_kick.erase(side)
@@ -2304,32 +2435,60 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		var point: float = smoothstep(0.14, 0.4, foot_local.y) if flying and striking and MoveDB.is_kick(f.move_id) and not _with_sole(f.move_id) and not MoveDB.is_knee(f.move_id) and f.caught_age == 0 and kick_foot.has(side) else 0.0
 		_toes[side] = move_toward(float(_toes.get(side, 0.0)), point, TOES_RATE * delta)
 		_sole[side] = move_toward(float(_sole.get(side, 0.0)), float(sole_goal.get(side, 0.0)), delta * 12.0)
-		# Whatever the foot is doing (turning on its ball, coming home from a kick, stepping up), none of it is in the fence.
-		foot_local = _off_the_fence(foot_local, fm2.y, kick_foot.has(side) or _kick.has(side))
-		var knee_was: Array = (_knee_at.get(side, []) as Array).duplicate()
-		_place_leg(side, hip, foot_local, knee_pole, true, fm2.x, fm2.y, float(_sole[side]), float(_toes[side]))
-		if float(_toes[side]) > 0.0:
-			# Pointed toes reach further than a flat foot, and another way: as it is drawn, none of it is in the fence.
-			for _i: int in 5: # (moved, it points a little differently; away from the fence the first look ends it)
-				var past: Vector3 = _drawn_past_fence(side, -global_transform.basis.z)
-				if past.length() < 0.001:
-					break
-				foot_local += _body.global_transform.basis.inverse() * past
+		var in_air: bool = kick_foot.has(side) or _kick.has(side)
+		# (Put back on his thigh all at once a low kick twitched, up to 17 cm in a frame: it is eased there instead, and until the
+		# foot is down again, or it would jump on the way home.)
+		if not in_air:
+			_low_kick.erase(side)
+			_low_off.erase(side)
+		elif striking and kick_foot.has(side):
+			_low_kick[side] = MoveDB.is_leg_kick(f.move_id) and int(_other_leg.get("n", -1)) != _strike_n # (not the sweep off a caught leg)
+		if in_air and not _low_kick.get(side, false) and knee_drive.get("side", "") != side and _held_w <= 0.0 and _check_w <= 0.0 and not (down or getting_up):
+			var lands: float = kick_lands if kick_foot.has(side) else 0.0
+			var zone_k: int = int(MoveDB.get_move(f.move_id)["zone"]) if striking else MoveDB.ZONE_BODY
+			_again["leg"] = [side, hip, foot_local, knee_pole, float(_sole[side]), lands, zone_k, past_arms, fm2.x, fm2.y, float(_toes[side])]
+			foot_local = _solid_leg(side, hip, foot_local, knee_pole, float(_sole[side]), lands, zone_k, past_arms, float(_toes[side]))
+		elif in_air and _low_kick.get(side, false) and _held_w <= 0.0 and _check_w <= 0.0 and not (down or getting_up):
+			var on_skin: Vector3 = _solid_leg(side, hip, foot_local, knee_pole, 0.0, kick_lands if kick_foot.has(side) else 0.0, MoveDB.ZONE_LEGS, past_arms, float(_toes[side]))
+			_low_off[side] = (_low_off.get(side, Vector3.ZERO) as Vector3).move_toward((on_skin - foot_local).limit_length(LOW_OFF_MAX), LOW_OFF_RATE * delta)
+			foot_local += _low_off[side]
+			_solid[side + "_leg"] = foot_local # (goes on from where it is drawn)
+		else:
+			_solid.erase(side + "_leg")
+			_solid.erase(side + "_leg_off")
+			_solid.erase(side + "_leg_to")
+		_place_leg_inside(side, hip, foot_local, knee_pole, fm2.x, fm2.y, float(_sole[side]), float(_toes[side]), in_air)
+
+
+## Puts the leg where it goes, none of the foot in the fence. The last word on it: what stops it on the other man
+## (_solid_leg) comes first, here and in settle_again.
+func _place_leg_inside(side: String, hip: Vector3, foot: Vector3, pole: Vector3, heel: float, pivot: float, sole: float, toes: float, in_air: bool) -> void:
+	# Whatever the foot is doing (turning on its ball, coming home from a kick, stepping up), none of it is in the fence.
+	foot = _off_the_fence(foot, pivot, in_air)
+	var knee_was: Array = (_knee_at.get(side, []) as Array).duplicate()
+	_place_leg(side, hip, foot, pole, true, heel, pivot, sole, toes)
+	if toes > 0.0:
+		# Pointed toes reach further than a flat foot, and another way: as it is drawn, none of it is in the fence.
+		for _i: int in 5: # (moved, it points a little differently; away from the fence the first look ends it)
+			var past: Vector3 = _drawn_past_fence(side, -global_transform.basis.z)
+			if past.length() < 0.001:
+				break
+			foot += _body.global_transform.basis.inverse() * past
+			_knee_at[side] = knee_was.duplicate()
+			_place_leg(side, hip, foot, pole, true, heel, pivot, sole, toes)
+		if _drawn_past_fence(side).length() > 0.001:
+			# In front of him the leg goes where the kick goes: there the toes only point as far as there is room for.
+			var bent: float = 0.0
+			var step: float = toes * 0.5
+			for _i: int in 6:
 				_knee_at[side] = knee_was.duplicate()
-				_place_leg(side, hip, foot_local, knee_pole, true, fm2.x, fm2.y, float(_sole[side]), float(_toes[side]))
-			if _drawn_past_fence(side).length() > 0.001:
-				# In front of him the leg goes where the kick goes: there the toes only point as far as there is room for.
-				var bent: float = 0.0
-				var step: float = float(_toes[side]) * 0.5
-				for _i: int in 6:
-					_knee_at[side] = knee_was.duplicate()
-					_place_leg(side, hip, foot_local, knee_pole, true, fm2.x, fm2.y, float(_sole[side]), bent + step)
-					if _drawn_past_fence(side).length() <= 0.001:
-						bent += step
-					step *= 0.5
-				_knee_at[side] = knee_was.duplicate()
-				_place_leg(side, hip, foot_local, knee_pole, true, fm2.x, fm2.y, float(_sole[side]), bent)
-		_ankle_was[side] = _body.to_global((ik_debug[side + "_leg"] as Array)[2])
+				_place_leg(side, hip, foot, pole, true, heel, pivot, sole, bent + step)
+				if _drawn_past_fence(side).length() <= 0.001:
+					bent += step
+				step *= 0.5
+			_knee_at[side] = knee_was.duplicate()
+			_place_leg(side, hip, foot, pole, true, heel, pivot, sole, bent)
+	_ankle_was[side] = _body.to_global((ik_debug[side + "_leg"] as Array)[2])
 
 
 ## Strikes that land with the sole.
@@ -2348,28 +2507,181 @@ static func _sole_ends(knee: Vector3, ankle: Vector3) -> Array[Vector3]:
 ## no more than SOLE_SINK into his head or trunk - and brought the last centimetres onto it when it lands
 ## (onto, 0..1). Body space.
 func _sole_clear(hip: Vector3, foot: Vector3, pole: Vector3, onto: float, at_head: bool) -> Vector3:
-	if opponent.call("is_ragdolled"):
+	if opponent.call("is_ragdolled") or not BodyShape.ready():
 		return foot
-	var inv: Transform3D = _body.global_transform.affine_inverse()
-	var k: float = _scale_of(opponent) / _scale_of(self)
-	var parts: Dictionary = opponent.get("_parts")
-	var head: Transform3D = inv * (parts["head"] as Node3D).global_transform
-	var chest: Transform3D = inv * (parts["chest"] as Node3D).global_transform
-	var hu: Vector3 = head.basis.y.normalized() * k
-	var cu: Vector3 = chest.basis.y.normalized() * k
-	for _i: int in 4:
-		var knee: Vector3 = _ik(hip, foot, THIGH, SHIN, pole)[0]
-		var ends: Array[Vector3] = _sole_ends(knee, foot)
-		for c: Array in [[head.origin - hu * 0.08, head.origin + hu * 0.08, HEAD_RADIUS * k],
-				[chest.origin - cu * 0.3, chest.origin + cu * 0.17, RIBS_RADIUS * k]]:
-			var near: PackedVector3Array = Geometry3D.get_closest_points_between_segments(foot + ends[0], foot + ends[1], c[0], c[1])
-			var gap: Vector3 = near[0] - near[1]
-			var into: float = float(c[2]) + FOOT_RADIUS - SOLE_SINK - gap.length()
-			if into > 0.0:
-				foot += Vector3(gap.x, gap.y, maxf(gap.z, 0.05)).normalized() * into
-			elif onto > 0.0 and at_head == (c[2] == HEAD_RADIUS * k) and -into < SOLE_REACH:
-				foot += gap.normalized() * into * onto
+	var to: Vector3 = (_body.to_local((_target_point(MoveDB.ZONE_HEAD if at_head else MoveDB.ZONE_BODY)[0] as Vector3)) - foot).normalized()
+	var world: Basis = _body.global_transform.basis
+	var goes: float = 0.0
+	for _i: int in 5:
+		var d: Array = _sole_in(hip, foot, pole)
+		var into: float = float(d[0]) - SOLE_SINK
+		if into > 0.0005:
+			var out: Vector3 = world.inverse() * (d[1] as Vector3)
+			foot += Vector3(out.x, out.y, maxf(out.z, 0.05)).normalized() * into
+		elif onto > 0.0 and into < -0.002 and goes < SOLE_REACH:
+			# (How far off it is can only be told close to him: a little at a time.)
+			var on: float = minf(clampf(-into, 0.004, 0.02), SOLE_REACH - goes) * onto
+			foot += to * on
+			goes += on
+		else:
+			break
 	return foot
+
+
+## How deep the sole is in him with the ankle at `foot` (body space): see SolidContact.deepest.
+func _sole_in(hip: Vector3, foot: Vector3, pole: Vector3) -> Array:
+	var ends: Array[Vector3] = _sole_ends(_ik(hip, foot, THIGH, SHIN, pole)[0], foot)
+	var xf: Transform3D = _body.global_transform
+	var pts: PackedVector3Array = PackedVector3Array()
+	for e: float in [0.1, 0.45, 0.8]:
+		pts.append(xf * (foot + ends[0].lerp(ends[1], e)))
+	var r: float = FOOT_SKIN * _scale_of(self)
+	return SolidContact.deepest(opponent, pts, PackedFloat32Array([r, r, r]), BodyShape.TRUNK)
+
+
+## Where a limb wants to be this frame: on its path (`to`), but what he held it off by last frame is only let go of at LETS_GO, so
+## sliding over a shoulder or coming free of an arm it neither shakes nor leaps.
+func _eased(key: String, to: Vector3) -> Vector3:
+	return to + (_solid.get(key + "_off", Vector3.ZERO) as Vector3).move_toward(Vector3.ZERO, (LETS_GO if key.ends_with("_leg") else LETS_GO_HAND) * _frame_delta)
+
+
+## A kicking leg against his body as it is drawn: the foot goes where its path has it (`foot`, body space) until the shin or the
+## foot meets him, and then no further. See SolidContact.
+## `lands` 0..1: it hits; the last centimetres are closed as well (his head has just moved, his shoulder was in the way).
+func _solid_leg(side: String, hip: Vector3, foot: Vector3, pole: Vector3, sole: float, lands: float, zone: int, past_arms: bool, toes: float = 0.0) -> Vector3:
+	var key: String = side + "_leg"
+	if opponent == null or not BodyShape.ready() or opponent.call("is_ragdolled"):
+		_solid.erase(key)
+		_solid.erase(key + "_to")
+		return foot
+	var striking_zone: int = int(MoveDB.get_move(sim_state.move_id)["zone"]) if sim_state.move_id != MoveDB.NONE else -1
+	var k: float = _scale_of(self)
+	var xf: Transform3D = _body.global_transform
+	var shape: Callable = func(at: Vector3) -> Array:
+		var leg: Array[Vector3] = _ik(hip, at, THIGH, SHIN, pole)
+		var pts: PackedVector3Array = PackedVector3Array()
+		var r: PackedFloat32Array = PackedFloat32Array()
+		var w: PackedFloat32Array = PackedFloat32Array()
+		for s: Array in SHIN_SKIN:
+			pts.append(xf * leg[0].lerp(leg[1], s[0]))
+			r.append(float(s[1]) * k)
+			w.append(s[0])
+		var heel: Vector3 = Vector3(0, -0.03, 0.04)
+		var toe: Vector3 = Vector3(0, -0.05, -0.14)
+		if sole > 0.0:
+			var up: Array[Vector3] = _sole_ends(leg[0], leg[1])
+			var flat: Vector3 = toe - heel
+			heel = heel.lerp(up[0], sole)
+			toe = heel + flat.slerp(up[1] - up[0], sole)
+		if toes > 0.0: # (pointed along the shin, as _place_leg draws them: his front is the way the knee points)
+			var shin_d: Vector3 = (leg[1] - leg[0]).normalized()
+			var t_dir: Vector3 = (shin_d + (pole - shin_d * pole.dot(shin_d)).normalized() * TOES_BENT).normalized()
+			var under: Vector3 = (shin_d - t_dir * shin_d.dot(t_dir)).normalized()
+			var flat_t: Vector3 = toe - heel
+			heel = heel.lerp(under * 0.03 - t_dir * 0.04, toes)
+			toe = heel + flat_t.slerp(under * 0.02 + t_dir * 0.18, toes)
+		for e: float in [0.1, 0.45, 0.8] if sole > 0.5 else [0.1, 0.45, 0.8, 1.1]:
+			pts.append(xf * (leg[1] + heel.lerp(toe, e)))
+			r.append((FOOT_SKIN if e < 1.0 else TOE_SKIN) * k)
+			w.append(1.0)
+		return [pts, r, w]
+	var got: Array = SolidContact.carry(opponent, _solid.get(key, foot), _eased(key, foot), shape, xf.basis,
+		SOLE_MEETS if past_arms and sole > 0.5 else RIBS_KICK_MEETS if past_arms or sim_state.move_id != MoveDB.NONE and MoveDB.is_body_round(sim_state.move_id) else KICK_MEETS, LEG_GIVES, hip, THIGH + SHIN - 0.002,
+		xf.basis * Vector3(0, 0, 0.8) / k if sole > 0.5 else OVER_ARMS if zone == MoveDB.ZONE_HEAD else Vector3.ZERO) # (a sole is held back the way it came, it doesn't slip off him)
+	var at: Vector3 = got[0]
+	if _solid.has(key + "_to") and _frame_delta > 0.0: # (from over his arm to under it he goes in a few frames, not in one)
+		var was: Vector3 = _solid[key]
+		at = was + (at - was).limit_length(foot.distance_to(_solid[key + "_to"]) + SLIDES * _frame_delta)
+	_solid[key + "_to"] = foot
+	if (got[1] or sole > 0.5) and striking_zone >= 0:
+		var here: Array = shape.call(at)
+		strike_debug["on_him"] = float(SolidContact.deepest(opponent, here[0], here[1], ZONE_SKIN[striking_zone])[0]) > -0.005
+	if lands > 0.0 and sole < 0.5 and _touched != _strike_n: # (a sole: _sole_clear has done it)
+		var goes: float = 0.0
+		while goes < BRINGS_ON * lands:
+			var s: Array = shape.call(at)
+			if float(SolidContact.deepest(opponent, s[0], s[1], ZONE_SKIN[zone])[0]) > 0.0:
+				_touched = _strike_n if _outcome == OUT_HIT else -1
+				strike_debug["on_him"] = true
+				break
+			var mid: Vector3 = xf.affine_inverse() * (s[0] as PackedVector3Array)[3] # (low on the shin)
+			var to: Vector3 = _body.to_local(_target_point(zone)[0] as Vector3) - mid
+			at = SolidContact.carry(opponent, at, at + to.normalized() * 0.015, shape, xf.basis, RIBS_KICK_MEETS, LEG_GIVES, hip, THIGH + SHIN - 0.002)[0]
+			goes += 0.015
+		if goes >= BRINGS_ON * lands and at.distance_to(hip) > (THIGH + SHIN) * 0.96:
+			_kick_lacks = minf(_kick_in + 0.05, KICK_IN_MAX) # (the leg is out as far as it goes: the hips have to go after it)
+	if sole > 0.5 and lands > 0.3 and not strike_debug.get("on_him", false) and at.distance_to(hip) > (THIGH + SHIN) * 0.98:
+		_kick_lacks = minf(_kick_in + 0.04, 0.0 if zone == MoveDB.ZONE_HEAD else KICK_IN_MAX * 0.25) # (any more and his standing foot is dragged along)
+	if lands > 0.0:
+		_kick_lacks = maxf(_kick_lacks, _kick_in)
+	_solid[key] = at
+	_solid[key + "_off"] = at - foot # (with what it was brought on by: that is let go of gently too)
+	return at
+
+
+## Both of them were striking and the other one was posed after this one: his limb is put back on where the other one is now.
+func settle_again() -> void:
+	if _ragdoll != null or _again.is_empty():
+		return
+	var was: float = _frame_delta
+	_frame_delta = 0.0 # (nothing else moves on)
+	if _again.has("arm"):
+		var a: Array = _again["arm"]
+		_place_arm(a[0], a[1], _solid_glove(a[0], a[1], a[2], a[5], a[4]), a[3], true)
+	if _again.has("leg"):
+		var l: Array = _again["leg"]
+		_place_leg_inside(l[0], l[1], _solid_leg(l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[10]), l[3], l[8], l[9], l[4], l[10], true)
+	_frame_delta = was
+	if _human != null:
+		_human.sync({})
+
+
+## The same for a punching glove (`hand`: its middle, pivot space). The padding gives: _update_press flattens it by as much.
+func _solid_glove(side: String, sh: Vector3, hand: Vector3, lands: float, zone: int) -> Vector3:
+	var key: String = side + "_glove"
+	if opponent == null or not BodyShape.ready() or opponent.call("is_ragdolled"):
+		_solid.erase(key)
+		return hand
+	var k: float = _scale_of(self)
+	var xf: Transform3D = _pivot.global_transform
+	var arm: Vector3 = (_knuckles[side] as Vector3) * (GloveMesh.HALF_LEN - GloveMesh.RADIUS)
+	# (His gloves too, past what the padding of the two of them takes up.)
+	var his: Array = []
+	var meets: Array = PUNCH_MEETS.duplicate()
+	for s: String in ["lead", "rear"]:
+		if float((opponent.get("_aim_w") as Dictionary).get(s, 0.0)) < 0.5: # (not the one he is hitting with)
+			var g: Transform3D = (opponent.get("_parts")[s + "_glove"] as Node3D).global_transform
+			var long: Vector3 = g.basis.y.normalized() * (GloveMesh.HALF_LEN - GloveMesh.RADIUS)
+			his.append([g.origin - long, g.origin + long, GloveMesh.RADIUS * _scale_of(opponent) - PRESS_MAX * 1.3])
+		else:
+			meets.erase(s + "_fore") # (two arms on their way past each other)
+			meets.erase(s + "_upper")
+	# (The thumb stands out of the fist: as it is turned now.)
+	var thumb: Vector3 = (_parts[side + "_glove"] as Node3D).transform.basis.orthonormalized() * (GLOVE_THUMB * Vector3(1.0 if side == "rear" else -1.0, 1, 1))
+	var r: PackedFloat32Array = [GloveMesh.RADIUS * k, GloveMesh.RADIUS * k, GLOVE_THUMB_R * k]
+	var w: PackedFloat32Array = [1.0, 1.0, 1.0]
+	var shape: Callable = func(at: Vector3) -> Array:
+		return [PackedVector3Array([xf * (at + arm), xf * (at - arm), xf * (at + thumb)]), r, w]
+	# (Remembered in the body's space: the pivot turns a long way under a punch.)
+	var got: Array = SolidContact.carry(opponent, _pivot.transform.affine_inverse() * (_solid[key] as Vector3) if _solid.has(key) else hand,
+		_eased(key, hand), shape, xf.basis, meets, GLOVE_GIVES, sh, UPPER_ARM + FOREARM + GloveMesh.HAND - 0.004, Vector3.ZERO, his)
+	var at: Vector3 = got[0]
+	if got[1]:
+		var here: Array = shape.call(at)
+		strike_debug["on_him"] = float(SolidContact.deepest(opponent, here[0], here[1], ZONE_SKIN[zone])[0]) > -0.015 # (or on the glove he has in front of it)
+	var goes: float = 0.0
+	while goes < BRINGS_ON * lands and _touched != _strike_n: # (as in _solid_leg)
+		var s: Array = shape.call(at)
+		if float(SolidContact.deepest(opponent, s[0], s[1], ZONE_SKIN[zone])[0]) > 0.0:
+			_touched = _strike_n if _outcome == OUT_HIT else -1
+			strike_debug["on_him"] = true
+			break
+		var to: Vector3 = _pivot.to_local(_target_point(zone)[0] as Vector3) - at
+		at = SolidContact.carry(opponent, at, at + to.normalized() * 0.015, shape, xf.basis, meets, GLOVE_GIVES, sh, UPPER_ARM + FOREARM + GloveMesh.HAND - 0.004, Vector3.ZERO, his)[0]
+		goes += 0.015
+	_solid[key] = _pivot.transform * at
+	_solid[key + "_off"] = at - hand
+	return at
 
 
 ## Where the shin of a caught kick lies (world): in front of the catcher on the side it came in, as far as
@@ -2413,6 +2725,30 @@ static func _aim_weight(sc: float, kick: bool = false) -> float:
 	var start: float = KICK_AIM_START if kick else AIM_START
 	var full: float = KICK_AIM_FULL if kick else 1.0
 	return smoothstep(start, full, sc) * (1.0 - smoothstep(2.0, AIM_END, sc))
+
+
+## What the impact, or its absence, does to his turn: x = rad to add to it (the strike has it at `turn`, and had it at `at_impact` when it
+## landed), y = 0..1 how far he is being carried on by a miss.
+func _carry_on(id: int, mode: int, sc: float, turn: float, at_impact: float, delta: float) -> Vector2:
+	var missed: bool = (mode == OUT_SHORT or mode == OUT_EVADE) and sc >= 0.9
+	var way: float = signf(at_impact)
+	if int(_through.get("n", -1)) != _strike_n:
+		_through = {"n": _strike_n, "w": 0.0}
+	_through["w"] = move_toward(float(_through["w"]), 1.0 if missed else 0.0, MISS_IN * delta)
+	var from: float = 1.6 if mode == OUT_EVADE and MoveDB.is_kick(id) else 0.9 # (a kick over a head that has gone: past it first)
+	var w: float = float(_through["w"]) * smoothstep(from, maxf(1.9, from + 0.5), sc) * (1.0 - smoothstep(2.0 if from < 1.0 else 2.2, 2.8, sc))
+	var add: float = way * float(MISS_TURN.get(id, 0.0)) * w
+	if _outcome == OUT_HIT or _outcome == OUT_BLOCK:
+		add -= way * maxf(0.0, (turn - at_impact) * way) * (1.0 - HIT_TURN_ON)
+	return Vector2(add, w)
+
+
+## 1 while a pulled strike is on its way home, easing off as he can strike again. 0 = nothing of the kind, or
+## something else has hold of him (a hit, a guard he has up again).
+func _feint_home(f: FighterState) -> float:
+	if f.feint_lock <= 0 or f.move_id != MoveDB.NONE or f.hitstun > 0 or f.blockstun > 0 or f.blocking != 0:
+		return 0.0
+	return minf(1.0, float(f.feint_lock) / FEINT_EASE)
 
 
 ## Remembers what the sim decided about the current strike (hit, blocked, evaded or whiffed), as
@@ -2488,7 +2824,8 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 	range_mm = float(HeadMove.reach_of(f, f.move_id))
 	# Head movement, asked the way the sim will: his head as it will be then, against where this was thrown.
 	var to_impact: int = maxi(0, wind_ticks + 1 - f.move_ticks) if mode == OUT_PENDING else 0
-	var then: Array[int] = HeadMove.predict(d, to_impact)
+	# (One more than that: in the frame that decides it, his head moves first and is looked at after.)
+	var then: Array[int] = HeadMove.predict(d, to_impact + 1 if mode == OUT_PENDING else 0)
 	var res: int = HeadMove.outcome(f.move_id, int(impact), int(range_mm), f.move_aim_x, f.move_aim_y, then[0], then[1], d, f)
 	var lean: float = float(HeadMove.lean_mm(then[1])) if int(m["zone"]) == MoveDB.ZONE_HEAD else 0.0
 	plan["head"] = Vector3(then[0], then[1], 0) * 0.001
@@ -2647,7 +2984,8 @@ func _arms_where_they_are(block: Dictionary) -> void:
 ## shoved up by it, never through it. Returns [how much further the hand goes, where the elbow points] (pivot space).
 func _over_the_leg(side: String, sh: Vector3, hand: Vector3, pole: Vector3, delta: float) -> Array:
 	var o: FighterState = _opp_state()
-	var on: bool = o != null and MoveDB.is_body_round(o.move_id) and o.move_hit_done == 1 and o.move_connected == 1 \
+	var knee_in: bool = o != null and o.move_id != MoveDB.NONE and MoveDB.is_knee(o.move_id)
+	var on: bool = o != null and (MoveDB.is_body_round(o.move_id) or knee_in) and o.move_hit_done == 1 and o.move_connected == 1 \
 		and o.caught_leg == 0 and int(opponent.get("_outcome")) != OUT_BLOCK and sim_state.move_id == MoveDB.NONE
 	var arm: Array[Vector3] = _ik(sh, hand, UPPER_ARM, FOREARM + GloveMesh.HAND, pole)
 	var goal: float = 0.0
@@ -2666,10 +3004,11 @@ func _over_the_leg(side: String, sh: Vector3, hand: Vector3, pole: Vector3, delt
 			var near: float = INF
 			var at: Vector3 = foot
 			for bone: Array in [[sh, arm[0]], [arm[0], hand]]:
-				var q: PackedVector3Array = Geometry3D.get_closest_points_between_segments(bone[0], bone[1], knee, foot)
-				if q[0].distance_to(q[1]) < near:
-					near = q[0].distance_to(q[1])
-					at = q[1]
+				for his: Array in [[knee, foot], [_pivot.to_local(space.to_global(leg[0])), knee]].slice(0, 2 if knee_in else 1): # (a knee: the thigh behind it too)
+					var q: PackedVector3Array = Geometry3D.get_closest_points_between_segments(bone[0], bone[1], his[0], his[1])
+					if q[0].distance_to(q[1]) < near:
+						near = q[0].distance_to(q[1])
+						at = q[1]
 			var w: float = 1.0 - smoothstep(keep, keep + OVER_LEG_FROM, near)
 			if float(_riding[side]) == 0.0 and near < keep + OVER_LEG_FROM:
 				# (Round this arm, the leg came in behind it: it is on the outside. Otherwise by where the elbow is.)
@@ -2775,8 +3114,20 @@ func _target_point(zone: int) -> Array:
 	if zone == MoveDB.ZONE_BODY:
 		var chest: Node3D = parts["chest"]
 		return [chest.global_position - chest.global_transform.basis.y.normalized() * 0.1, RIBS_RADIUS]
-	var thigh: Node3D = parts["lead_thigh"]
+	var leg: String = _leg_to_kick()
+	var thigh: Node3D = parts[leg + "_thigh"]
+	if int(_other_leg.get("n", -1)) == _strike_n:
+		return [thigh.global_position.lerp((parts[leg + "_shin"] as Node3D).global_position, SWEEP_LOW), THIGH_RADIUS]
 	return [thigh.global_position, THIGH_RADIUS]
+
+
+## Which of his legs a leg kick goes for: the front one, or the one he stands on while this fighter holds the other
+## (all the way through that kick, also once he is falling).
+func _leg_to_kick() -> String:
+	var o: FighterState = _opp_state()
+	if o != null and o.caught_leg > 0 and o.move_id != MoveDB.NONE:
+		_other_leg = {"n": _strike_n, "leg": "rear" if int(MoveDB.get_move(o.move_id)["limb"]) == MoveDB.LIMB_LEAD_LEG else "lead"}
+	return _other_leg["leg"] if int(_other_leg.get("n", -1)) == _strike_n else "lead"
 
 
 ## Where the kicking foot should be (body space) for the kick to land on its target: round kicks
@@ -2847,9 +3198,9 @@ func _kick_aim(id: int, side: String, m: Dictionary, plan: Dictionary) -> Vector
 		# A long leg swung round into the side of the thigh: the shin lies across it and the foot goes on past.
 		var on_l: Vector3 = Vector3(dir.x, 0, dir.z).normalized()
 		var out_l: Vector3 = on_l.cross(Vector3.UP) * (1.0 if side == "rear" else -1.0)
-		var down_l: Vector3 = _body.global_transform.basis.inverse() * (opponent.get("_parts")["lead_thigh"] as Node3D).global_transform.basis.y.normalized()
+		var down_l: Vector3 = _body.global_transform.basis.inverse() * (opponent.get("_parts")[_leg_to_kick() + "_thigh"] as Node3D).global_transform.basis.y.normalized()
 		var meet_l: Vector3 = t - down_l * signf(down_l.y) * LEG_KICK_LOW * (1.0 - _shin_is_up()) \
-			+ (out_l * sin(LEG_KICK_SIDE) - on_l * cos(LEG_KICK_SIDE)) * (float(tp[1]) + SHIN_RADIUS - SIDE_SINK)
+			+ (out_l * sin(LEG_KICK_SIDE) - on_l * cos(LEG_KICK_SIDE)) * (float(tp[1]) + SHIN_RADIUS - LEG_KICK_SINK)
 		var from_l: Vector3 = (ik_debug[side + "_leg"] as Array)[0] if ik_debug.has(side + "_leg") else hip
 		var up_shin: float = clampf((THIGH + SHIN) * 0.97 - (meet_l - from_l).length(), SHIN_CONTACT_FROM_FOOT, SHIN_CONTACT_MAX)
 		var foot_l: Vector3 = meet_l + on_l * up_shin
@@ -2866,6 +3217,8 @@ func _kick_aim(id: int, side: String, m: Dictionary, plan: Dictionary) -> Vector
 		return contact - dir * SOLE_THICK - Vector3(0, SOLE_BALL, 0)
 	# Round kicks sweep across: rear leg toward the lead side (-x), lead leg the other way.
 	var sweep: Vector3 = Vector3(-1, 0, 0) if side == "rear" else Vector3(1, 0, 0)
+	if (id == MoveDB.HEAD_KICK or id == MoveDB.LEAD_HEAD_KICK) and int(plan["mode"]) == OUT_HIT:
+		contact.y += HEAD_KICK_OVER # (over his shoulder, not through it)
 	return contact + sweep * SHIN_CONTACT_FROM_FOOT
 
 
@@ -3036,8 +3389,10 @@ func _aim_knee(drive: Dictionary, rot: Vector3, off: Vector3) -> float:
 		at.z += 0.8
 		for _i: int in 12:
 			at.z -= maxf(0.0, at.distance_to(Geometry3D.get_closest_point_to_segment(at, low, high)) - touch)
+		at.z = _knee_meets(at, KNEE_CLEAR_OF)
 	if short:
-		at.z += float(plan["shortfall"]) + KICK_SHORT_EXTRA
+		at.z += float(plan["shortfall"]) + KICK_SHORT_EXTRA - MISS_STEPS_IN * float(drive.get("on", 0.0))
+		at.y += MISS_KNEE_UP * float(drive.get("on", 0.0))
 	var rise: float = at.y - hip.y
 	var ahead: float = sqrt(THIGH * THIGH - rise * rise - aside * aside)
 	var shift: float = clampf(at.z + ahead - hip.z, 0.0 if short else -KNEE_HIPS_IN, KNEE_HIPS_BACK)
@@ -3073,11 +3428,32 @@ func _aim_knee(drive: Dictionary, rot: Vector3, off: Vector3) -> float:
 	var side: String = drive["side"]
 	var foot: Vector3 = _kick.get(side, FOOT_LEAD if side == "lead" else FOOT_REAR)
 	var knee: Vector3 = now + _knee_leg(drive, now, foot, StrikePoses.pole(drive["id"], side + "_knee", Vector3.FORWARD))[0] * THIGH
-	var need: float = touch - knee.distance_to(Geometry3D.get_closest_point_to_segment(knee, low, high))
+	var need: float = maxf(touch - knee.distance_to(Geometry3D.get_closest_point_to_segment(knee, low, high)), _knee_in(knee, KNEE_PASSES) - KNEE_OVERLAP)
 	var wait: float = 0.0
 	if need > 0.0 and (w < 1.0 or short):
 		wait = need / 0.7
+		while wait < KNEE_WAITS and _knee_in(knee + Vector3(0, 0, wait), KNEE_PASSES) > KNEE_OVERLAP:
+			wait += 0.015
 	return minf(shift * w + wait, maxf(shift * w, KNEE_CLEAR_BACK))
+
+
+## How deep (m) a kneecap at `at` (body space) is in these parts of him as he is drawn.
+func _knee_in(at: Vector3, parts: Array) -> float:
+	if opponent == null or not BodyShape.ready() or opponent.call("is_ragdolled"):
+		return -1.0
+	return SolidContact.deepest(opponent, PackedVector3Array([_body.global_transform * at]), PackedFloat32Array([KNEE_RADIUS * _scale_of(self)]), parts)[0]
+
+
+## Straight in at the height of `at` (body space; it is on the capsule of his trunk there): the z where the kneecap meets his skin.
+func _knee_meets(at: Vector3, parts: Array) -> float:
+	if opponent == null or not BodyShape.ready() or opponent.call("is_ragdolled"):
+		return at.z
+	var z: float = at.z + 0.12
+	for _i: int in 24:
+		if _knee_in(Vector3(at.x, at.y, z), parts) >= KNEE_OVERLAP:
+			break
+		z -= 0.01
+	return z
 
 
 ## The thigh's and the shin's direction in a knee strike (body space). Going up, one swing from wherever
@@ -3115,10 +3491,10 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 		return {}
 	var side: String = "lead" if limb == MoveDB.LIMB_LEAD_HAND else "rear"
 	var plan: Dictionary = _strike_plan(f, m, fm)
-	# Hooks and uppercuts swing through: once the sim has counted it the fist lets go of the target
-	# and finishes its own arc, instead of staying on a head that is being knocked away.
+	# Hooks and uppercuts that meet nothing swing through: the fist lets go of the target and finishes its own arc.
+	# One that lands stops on him like any other.
 	var arc: bool = MoveDB.is_inside_strike(f.move_id)
-	var hold: float = 1.0 - smoothstep(1.35, 2.0, sc) if arc and _outcome != OUT_PENDING else 1.0
+	var hold: float = 1.0 - smoothstep(1.35, 2.0, sc) if arc and _outcome != OUT_PENDING and int(plan["mode"]) != OUT_HIT and int(plan["mode"]) != OUT_BLOCK else 1.0
 	w *= hold
 	# This frame's torso placement (the pivot node itself is only updated further down).
 	var piv: Transform3D = _body.global_transform * Transform3D(Basis.from_euler(rot), Vector3(0, HIP_Y, 0) + off)
@@ -3167,7 +3543,7 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	contact = contact or past
 	# (Not for one that falls short: put exactly on its stop point the glove came too close on an uppercut -
 	# check_strike_contact, 0.4 cm. The spring's lag is what keeps it clear.)
-	var snap: float = (1.0 if past else CONTACT_SNAP) * smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc)) * hold if contact else 0.0
+	var snap: float = (1.0 if past or _outcome == OUT_HIT else CONTACT_SNAP) * smoothstep(0.8, 1.0, sc) * (1.0 - smoothstep(1.9, 2.0, sc)) * hold if contact else 0.0
 	return {"side": side, "point": point, "w": w, "hold": hold, "mode": plan["mode"], "snap": snap, "dir": dir}
 
 
@@ -3180,7 +3556,7 @@ func _on_path(keyed: Vector3, past: Vector3, point: Vector3, w: float, s: float,
 	var out: Vector3 = keyed + (point - (keyed - past)) * w
 	if mode == OUT_SHORT:
 		out -= ahead * maxf(0.0, (out - point).dot(ahead)) * w # an arc may bulge past the place it stops short of
-	elif mode == OUT_EVADE and hit < FOLLOW_HIT:
+	elif mode == OUT_EVADE and hit != FOLLOW_HIT: # (a kick: punches pass FOLLOW_HIT)
 		out -= ahead * maxf(0.0, (out - point).dot(ahead)) * w
 		out.y -= past.y * 0.85 * w # over (or past) a head that has gone: up first, then across
 		if s > 1.0:
@@ -3194,12 +3570,14 @@ func _on_path(keyed: Vector3, past: Vector3, point: Vector3, w: float, s: float,
 ## A straight punch gets there with the arm, not with the chest: how far back the chest stays (m, at most `most`) so
 ## that the arm is as good as straight when the glove touches. 0 when the arm has no length to spare.
 func _chest_waits(aim: Dictionary, rot: Vector3, most: float) -> float:
-	if most <= 0.0 or aim.is_empty() or int(aim["mode"]) == OUT_EVADE:
+	if aim.is_empty() or int(aim["mode"]) == OUT_EVADE:
 		return 0.0
+	# (And the other way round: a punch that lands while he leans or drifts off takes the chest in with it, or the arm is too short.)
+	var least: float = -REACH_IN if int(aim["mode"]) == OUT_HIT or int(aim["mode"]) == OUT_BLOCK else 0.0
 	var sh: Vector3 = Basis(Vector3.UP, _shoulder_turn(rot.y)) * (SHOULDER_LEAD if aim["side"] == "lead" else SHOULDER_REAR)
 	var to: Vector3 = Basis.from_euler(rot) * ((aim["point"] as Vector3) - sh)
 	var arm: float = (UPPER_ARM + FOREARM + GloveMesh.HAND) * STAY_STRAIGHT
-	return clampf(sqrt(maxf(arm * arm - to.x * to.x - to.y * to.y, 0.0)) + to.z + _chest_back, 0.0, most) * float(aim["w"])
+	return clampf(sqrt(maxf(arm * arm - to.x * to.x - to.y * to.y, 0.0)) + to.z + _chest_back, least, most) * float(aim["w"])
 
 
 ## A punch out of range: the arm is at full length as the punch ends, not before (it would hang there), and then
@@ -3879,7 +4257,9 @@ func set_weight_class(k: int) -> void:
 ## A leg kick swept him (FightSim "swept" event). The knee and the fall are played from the sim's
 ## timers like any kneel / knockdown; the stumble gets a lurch here: the leg goes out from under
 ## him, he dips, sways and a hand reaches out for balance.
-func on_swept(outcome: int) -> void:
+## `held`: his kick was caught, and it is the leg he stood on that goes.
+func on_swept(outcome: int, held: bool = false) -> void:
+	_stood_on = ("rear" if int(MoveDB.get_move(_strike_id)["limb"]) == MoveDB.LIMB_LEAD_LEG else "lead") if held and _strike_id != MoveDB.NONE else ""
 	leg_swept.emit(index, outcome)
 	if outcome == FightSim.SWEEP_STUMBLE:
 		_play_anim(ANIM_SWEEP_STUMBLE)
@@ -4158,6 +4538,7 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 		var front: Vector3 = -(_rag_bodies[part_f] as Node3D).global_transform.basis.z
 		_rag_facing[part_f] = atan2(-front.x, -front.z) - across * 0.5 * minf(power, 1.5)
 	stumble_debug = {"steps": 0, "dur": _stumble_dur}
+	_leg_goes = Vector3.ZERO
 	_legs_out = false
 	var share: float = STUMBLE_IMPULSE_SHARE if _stumble_dur > 0.0 else 1.0
 	if _ko_long:
@@ -4179,6 +4560,25 @@ func _launch_ragdoll(from_world: Vector3, zone: int, damage: int, counter: bool,
 	var impulse: Vector3 = (drive * 9.0 + Vector3.UP * 1.5) * power * share
 	if zone == MoveDB.ZONE_LEGS:
 		impulse = (away * 3.0 + global_transform.basis.x * 6.0) * power # legs swept out
+	if _stood_on != "" and zone == MoveDB.ZONE_LEGS:
+		# The one leg he had is taken the way the kick swings (_leg_taken), his trunk goes back over where it was, and the
+		# leg that was held comes last.
+		struck = _stood_on + "_shin"
+		var swing: Vector3 = away.cross(Vector3.UP) * (-1.0 if move_id == MoveDB.REAR_LEG_KICK else 1.0)
+		_leg_goes = swing * HELD_SWEEP_ACROSS - away * HELD_SWEEP_IN + Vector3.UP * HELD_SWEEP_UP
+		impulse = Vector3.ZERO
+		var foot: PhysicsMaterial = (_rag_bodies[struck] as RigidBody3D).physics_material_override
+		_leg_grip = foot.friction
+		foot.friction = 0.05 # (kicked off the canvas: his weight on it doesn't hold it there)
+		(_rag_bodies["chest"] as RigidBody3D).apply_central_impulse((away - swing * 0.4) * HELD_SWEEP_BACK * WEIGHT_MASS[weight_class])
+		# (The shin that takes it goes with it, not in its way.)
+		var by: String = "lead" if move_id == MoveDB.LEAD_LEG_KICK else "rear"
+		for his: String in [by + "_shin", by + "_thigh"]:
+			for mine: String in [_stood_on + "_shin", _stood_on + "_thigh"]:
+				(_rag_bodies[mine] as RigidBody3D).add_collision_exception_with(opponent.get("_limb_colliders")[his])
+				_pending_pairs.append([_rag_bodies[mine], opponent.get("_limb_colliders")[his]])
+	_leg_gone = _stood_on if _leg_goes != Vector3.ZERO else ""
+	_stood_on = ""
 	(_rag_bodies[struck] as RigidBody3D).apply_central_impulse(impulse)
 	(_rag_bodies["chest"] as RigidBody3D).apply_central_impulse(drive * 9.0 * power * share)
 	if zone == MoveDB.ZONE_HEAD:
@@ -4242,6 +4642,13 @@ const ANIM_HIT_BODY_KNEEL: String = "hit_body_kneel"
 const ANIM_SWEEP_KNEE: String = "hit_leg_sweep_knee"
 const ANIM_SWEEP_STUMBLE: String = "hit_leg_sweep_stumble"
 # Leg sweeps (reaction phase 4; the rules are in FightConfig SWEEP_*): look only.
+# A sweep with his other leg held: how the leg he stood on goes (m/s).
+const HELD_SWEEP_ACROSS: float = 2.6
+const HELD_SWEEP_IN: float = 1.0        # toward the man who holds him
+const HELD_SWEEP_UP: float = 0.9
+const HELD_SWEEP_FOR: float = 0.2       # s
+const HELD_SWEEP_GRIP: float = 0.3      # share of the way to that speed per physics step
+const HELD_SWEEP_BACK: float = 14.0     # kg m/s his trunk goes the other way (middleweight)
 const SWEEP_KNEE_DROP: float = 0.7      # m/s: hips dropped as the leg is kicked out (knee outcome)
 const SWEEP_STUMBLE_DEPTH: float = 1.8  # the stumble dips up to this much deeper than a tired-legs one
 const SWEEP_STUMBLE_SWAY: float = 0.75  # sway / scrambling-step strength of the stumble (0..1)
@@ -4686,6 +5093,21 @@ func _ragdoll_muscles(delta: float) -> void:
 			for side: String in ["lead", "rear"]:
 				(_rag_bodies[side + "_fore"] as RigidBody3D).apply_central_impulse(reach)
 				(_rag_bodies[side + "_upper"] as RigidBody3D).apply_central_impulse(reach * 0.5)
+
+
+## Caught and swept: the shin that hit it carries the leg he stood on away with it (one push only slid it a hand's
+## breadth: the canvas and what is left of his balance held it).
+func _leg_taken() -> void:
+	if _leg_gone == "":
+		return
+	if _rag_time > HELD_SWEEP_FOR:
+		(_rag_bodies[_leg_gone + "_shin"] as RigidBody3D).physics_material_override.friction = _leg_grip
+		_leg_gone = ""
+		return
+	for part: String in ["_shin", "_thigh"]:
+		var rb: RigidBody3D = _rag_bodies[_leg_gone + part]
+		var goes: Vector3 = _leg_goes * (1.0 if part == "_shin" else 0.5)
+		rb.apply_central_impulse((goes - rb.linear_velocity) * rb.mass * HELD_SWEEP_GRIP)
 
 
 ## Going over, his hips can slide out over feet that stay where they are, and he came down sat on his own shins. The
@@ -5880,6 +6302,8 @@ func _reset_fists() -> void:
 	_elbow_at.clear()
 	_knee_at.clear()
 	_ankle_was.clear()
+	_low_kick.clear()
+	_low_off.clear()
 	_foot_flew.clear()
 	_foot_turn.clear()
 	_foot_rest_of.clear()
@@ -6205,6 +6629,14 @@ func _incoming_punch() -> Array:
 		var f: Transform3D = inv * (parts[side + "_fore"] as Node3D).global_transform
 		var fu: Vector3 = f.basis.y.normalized() * FOREARM * 0.5
 		out.append([f.origin - fu, f.origin + fu, 0.04 * k])
+	# (And a leg on its way to his head.)
+	var o: FighterState = _opp_state()
+	if o != null and o.move_id != MoveDB.NONE and MoveDB.is_kick(o.move_id) and int(MoveDB.get_move(o.move_id)["zone"]) == MoveDB.ZONE_HEAD:
+		var legs: Dictionary = opponent.get("ik_debug")
+		var key: String = ("lead" if int(MoveDB.get_move(o.move_id)["limb"]) == MoveDB.LIMB_LEAD_LEG else "rear") + "_leg"
+		if (opponent.get("_kick") as Dictionary).has(key.get_slice("_", 0)) and legs.has(key):
+			var his: Transform3D = inv * (opponent.get("_body") as Node3D).global_transform
+			out.append([his * (legs[key][1] as Vector3), his * (legs[key][2] as Vector3), 0.05 * k])
 	return out
 
 
