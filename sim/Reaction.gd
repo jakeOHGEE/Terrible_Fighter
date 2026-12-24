@@ -149,9 +149,10 @@ static func strike_hold(f: Object) -> int:
 		return 0
 	var m: Dictionary = MoveDB.get_move(f.move_id)
 	var w: int = m["windup"]
-	var from: int = w * Cfg.HOLD_FROM_PERMILLE / 1000
+	var punch: bool = MoveDB.is_punch(f.move_id)
+	var from: int = w * (Cfg.HOLD_PUNCH_FROM_PERMILLE if punch else Cfg.HOLD_FROM_PERMILLE) / 1000
 	var along: int = clampi((f.move_frame - from) * 1000 / maxi(1, w - from), 0, 1000)
-	var hold: int = (Cfg.HOLD_BASE + int(m["damage"]) * Cfg.HOLD_PER_DAMAGE) * along / 1000
+	var hold: int = ((Cfg.HOLD_PUNCH_BASE if punch else Cfg.HOLD_BASE) + int(m["damage"]) * Cfg.HOLD_PER_DAMAGE) * along / 1000
 	if f.move_frame > w - Cfg.HOLD_RELEASED_FRAMES:
 		hold += Cfg.HOLD_RELEASED
 	hold = hold * (1000 - f.fatigue_pm() * Cfg.HOLD_TIRED_LOSS / 1000) / 1000

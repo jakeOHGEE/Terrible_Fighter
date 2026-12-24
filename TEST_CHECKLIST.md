@@ -41,6 +41,7 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] The same with a beat between the presses: slower and heavier, not the same punches further apart.
 - [ ] Dummy on block (Tab): a combination into the guard doesn't feel stuck, and he can come straight back out of it.
 - [ ] Stand and trade with the CPU on 3 or higher: it answers while you punch and adds to what lands. Back off and it calms down. Tired or hurt, it does less.
+- [ ] Punch at the same moment as the CPU: a light shot in the face doesn't stop your punch any more, a solid one early on still does.
 - [ ] Get hit by a combination and hold guard: it comes up after two to four clean ones.
 - [ ] Knock him out in the middle of a combination and keep pressing: up to a few more land while he goes down, then the man standing stops, holds his guard, and the summary comes up.
       Nothing of it shows on the summary. No punch goes through him or hits the air from far away.

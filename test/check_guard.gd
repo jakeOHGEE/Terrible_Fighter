@@ -223,9 +223,9 @@ func _same_fight() -> void:
 	for run: int in 2:
 		await physics_frame # (both start counting on the same side of a tick)
 		scene._restart()
-		scene.sim = FightSim.new(192)
-		scene._ai = DummyAI.new(192 ^ 0x5EED)
-		scene._ai1 = DummyAI.new(192 ^ 0xC0DE)
+		scene.sim = FightSim.new(201) # (any one will do in which they both cover up: in 192 one of them happened not to)
+		scene._ai = DummyAI.new(201 ^ 0x5EED)
+		scene._ai1 = DummyAI.new(201 ^ 0xC0DE)
 		scene._ai.level = 4
 		scene._ai1.level = 4
 		scene._snap_fighters()

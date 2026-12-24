@@ -133,17 +133,15 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 			return
 		if f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and not MoveDB.is_push(f.move_id):
 			var fl: int = MoveDB.flow(f.move_id, f.buffered_move)
-			var after: int = Cfg.CHAIN_CANCEL_ON_CONNECT[fl] if f.move_connected == 1 \
-				else Cfg.CHAIN_CANCEL_ON_WHIFF[fl]
+			var after: int = _or_never((Cfg.CHAIN_CANCEL_ON_CONNECT if f.move_connected == 1 else Cfg.CHAIN_CANCEL_ON_WHIFF)[fl])
 			if _punch_into_kick(f.move_id, f.buffered_move) and fl != MoveDB.FLOW_AWKWARD:
 				# Punches roll straight into kicks: the hips are already turning.
-				after = (Cfg.PUNCH_KICK_CANCEL_ON_CONNECT if f.move_connected == 1
-					else Cfg.PUNCH_KICK_CANCEL_ON_WHIFF)[fl]
+				after = _or_never((Cfg.PUNCH_KICK_CANCEL_ON_CONNECT if f.move_connected == 1
+					else Cfg.PUNCH_KICK_CANCEL_ON_WHIFF)[fl])
 			elif _punch_into_punch(f.move_id, f.buffered_move):
 				# (landed_last: it went in. Connected without that: a guard stopped it.)
-				after = (Cfg.PUNCH_CHAIN_ON_WHIFF if f.move_connected == 0
-					else (Cfg.PUNCH_CHAIN_ON_HIT if f.landed_last == 1 else Cfg.PUNCH_CHAIN_ON_BLOCK))[fl]
-			if after >= 0:
+				after = punch_chain_after(f, fl)
+			if after != NEVER:
 				if MoveDB.is_kick(f.move_id):
 					after += Cfg.CHAIN_KICK_EXTRA_FRAMES
 				var m0: Dictionary = MoveDB.get_move(f.move_id)
@@ -273,6 +271,29 @@ static func _punch_into_kick(prev: int, next: int) -> bool:
 
 static func _punch_into_punch(prev: int, next: int) -> bool:
 	return prev != MoveDB.NONE and MoveDB.is_punch(prev) and MoveDB.is_punch(next)
+
+
+const NEVER: int = 9999 # this pair doesn't cut in: it waits for the first one to finish
+
+static func _or_never(after: int) -> int:
+	return NEVER if after < 0 else after
+
+
+## Recovery frames of the punch `f` is throwing before the next one can cut in (below 0: before its active frames are over), or NEVER.
+## (landed_last: it went in. Connected without that: a guard stopped it.) The rig asks this too (_roll_on).
+## `out`: at a man who is already out. There is no impact freeze then, so the glove needs those frames to be on him at all.
+static func punch_chain_after(f: FighterState, fl: int, out: bool = false) -> int:
+	if f.move_connected == 0:
+		return _or_never(Cfg.PUNCH_CHAIN_ON_WHIFF[fl])
+	if f.landed_last == 0:
+		return _or_never(Cfg.PUNCH_CHAIN_ON_BLOCK[fl])
+	return _or_never(Cfg.PUNCH_CHAIN_ON_HIT[fl]) - (Cfg.PUNCH_CHAIN_LANDED_EARLY if fl == MoveDB.FLOW_NATURAL and not out else 0)
+
+
+## Is there a punch queued behind the one he is throwing, one that runs on out of it?
+static func _has_next_punch(f: FighterState) -> bool:
+	return f.buffer_frames > 0 and f.buffered_move != MoveDB.NONE and _punch_into_punch(f.move_id, f.buffered_move) \
+		and MoveDB.flow(f.move_id, f.buffered_move) != MoveDB.FLOW_AWKWARD
 
 
 ## Wind-up of a punch thrown behind another one, per mille of a fresh one. `beat`: frames since it could have gone.
@@ -1164,6 +1185,8 @@ func _apply_hit(a_idx: int, d_idx: int, r: Dictionary, events: Array[Dictionary]
 		Cfg.HITSTOP_MIN, Cfg.HITSTOP_MAX)
 	if mult > 1000:
 		stop += Cfg.HITSTOP_COUNTER_EXTRA
+	if not real_counter and grade < Reaction.Grade.HEAVY and MoveDB.is_punch(move_id) and (absorbed or _has_next_punch(a)):
+		stop = mini(stop, Cfg.HITSTOP_RUN_ON)
 	_add_hitstop(stop)
 	events.append({"type": "hit", "attacker": a_idx, "defender": d_idx, "move": move_id,
 		"damage": dmg, "zone": zone, "counter": mult > 1000, "mult": mult,
@@ -1763,9 +1786,9 @@ func _after_ko_punches(w: int, events: Array[Dictionary]) -> void:
 	f.move_flow = -1
 	if f.move_id != MoveDB.NONE:
 		var fl: int = MoveDB.flow(f.move_id, id)
-		var after: int = Cfg.PUNCH_CHAIN_ON_HIT[fl] if _punch_into_punch(f.move_id, id) else -1
+		var after: int = punch_chain_after(f, fl, true) if f.move_hit_done == 1 and _punch_into_punch(f.move_id, id) else NEVER
 		var m0: Dictionary = MoveDB.get_move(f.move_id)
-		if after < 0 or f.move_hit_done == 0 or f.move_frame - int(m0["windup"]) - int(m0["active"]) < after:
+		if after == NEVER or f.move_frame - int(m0["windup"]) - int(m0["active"]) < after:
 			return
 		pm = _punch_chain_windup(id, fl, 0)
 		f.move_flow = fl

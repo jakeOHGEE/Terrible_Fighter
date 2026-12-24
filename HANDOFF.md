@@ -179,11 +179,13 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
 - **Punching flow, trading, punches after a knockout (Fixlist #36, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** punches run into each other (14-16 frames from
   contact to contact, was 17-20) and the body keeps turning between them; both men keep trading while it is hot; the winner may land up to four more on a man who is already out, for show
   only. A man who holds his guard still gets out of any combination after 2-4 clean ones. No health or damage changed. See AGENT_NOTES "Punching flow".
+- **Busier exchanges, cleaner punches after a knockout (Fixlist #45, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** from the owner's two new videos. Combinations 13-15 frames from contact to
+  contact, a light shot no longer stops a punch on its way, the CPU throws along when it is hot. After a knockout gloves stop on him and the winner no longer shoves him over. See the end of AGENT_NOTES "Punching flow".
 - **Open, needs the owner's decision:** Prospect is now a big step up from Amateur (wins about 90%, was 73%). Numbers for easing it are in AGENT_NOTES "An Amateur for beginners".
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.
 ## Testing (always run before shipping)
-`godot --headless --path . -s res://test/run_sim_tests.gd` (285 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
+`godot --headless --path . -s res://test/run_sim_tests.gd` (288 sim tests; SIM_PART=0/8 to 7/8 runs them side by side) plus
 `test/check_joints.gd` and `check_body.gd` (with `--fixed-fps 60`), `check_gait.gd`
 (`--fixed-fps 144`), `check_reach.gd`, `check_poses.gd`, `check_input_device.gd`,
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`

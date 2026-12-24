@@ -910,6 +910,37 @@ than before, since more lands per exchange; the level steps are the same within 
 
 **Checks:** nine sim tests under "punching flow", `test/check_after_ko.gd` (60 or 120 fps, parts: env `AFTER_PART` = straights | hooks | body | standing | rest; `AFTER_SHOTS=<folder>` without `--headless` saves pictures).
 `test_brawl_replays_and_rolls_back` now plays four brawls: in one alone it is chance whether anybody punches through anything.
+### The same again, closer to the owner's two new fight videos (Fixlist #45, 24 Dec 2026, uncommitted on `main`, `sim/` and `world/`, no version bump)
+
+The owner's videos (screen recordings of fight highlights; they stutter, so timings are good to a few frames only). The best stretch: the same man lands every 10-12 frames, the other one's
+punches come 6-8 frames after his. No clear punches after a knockout in them.
+
+**What still broke exchanges:** a hit cut off the other man's own punch 71-79% of the time; he answered with a punch only 22-30% of the time; the man punching had nothing more planned 24-34% of the
+time; the impact freeze was as long in the middle of a combination as at the end of it.
+
+- **Combinations:** a clean punch lets the next one go from contact when the two belong together (`PUNCH_CHAIN_LANDED_EARLY`, `FightSim.punch_chain_after`, which the rig asks too). With the next one already
+  queued, or punching through his, the freeze is at most `HITSTOP_RUN_ON`. The last of a combination, a heavy one, a counter and a knockdown keep all of theirs: that is where the weight is.
+- **Trading:** a light shot no longer calls off a punch that is well on its way (`HOLD_PUNCH_*`; kicks as before), and light and medium hits lock a little shorter (`GRADE_LOCK_PERMILLE`).
+- **CPU:** heat comes mostly from what he lands on it, less from its own, hardly any from hitting a guard (`HEAT_PER_CONTACT`, `HEAT_ON_GUARD`): with its own counting as much it kicked less at a man who only
+  covers, and the Amateur got too tough. Hot, it throws along with his punch (`_trades`) and runs its planned punches together (`_run_on`). Tired or hurt it does less; it goes after a tired man more.
+- **After a knockout:** the glove stops on a limp head or chest and goes round a hanging head to get to the body (`_limp_glove`); the winner's head and chest no longer shove him (they threw him off at up to
+  9 m/s) and he keeps his face off him instead (`_after_face`); he may step back further when he is done (`AFTER_OUT`); a punch he keeps to himself no longer marks the one before it as a miss.
+  The chain there is the old one (`out`): with no freeze the glove needs those frames to be on him at all.
+- No health or damage number was changed.
+
+**Numbers, before / after:** jab-cross-hook-cross on an idle man 14 16 16 / 13 15 13 frames. CPU against itself (24 fights a level, levels 1 / 2 / 4): exchanges of four and more a minute
+1.6 2.9 3.4 / 2.8 3.3 3.6, both men in it 19 23 25% / 23 25 27%, same man again after 19 18 18 / 17 17 17 frames, blocked a minute 6.7 11.3 21.2 / 7.3 10.1 22.2, fight length 90 124 197 / 96 104 171 s.
+Level steps 97 66 75 78% (32, 104, 32, 32 fights; 2 v 1 without this 71% of 72). The scripted beginner beats the Amateur 14-19 of 24 (14-17 without). 120 different knockouts: gloves through him or past him 19 / 3,
+flung about 4 / 1.
+
+**Tests:** all 285 old sim tests pass and three new ones (freeze, heat, throwing along). `test_ai_head_kicks_make_sense` now looks at 48 fights, not 12 (4 to 8 kicks: chance; 82 v 16 over 96 fights, 79 v 16 without
+this). `check_guard` fight uses another fight (201): in 192 one of them happened to block nothing. Other checks: everything passes except
+`check_guard_cover` (#28), `check_blood` cost on a busy computer, `check_corner_walk` 3.4 steps a second, `check_footwork` "left" (the same without this work), single looks in CPU fights in `check_gloves` fights
+and `check_true_contact` fights (other ones without this work), and two just over their limit only with this work: `check_camera_controls` "moves smoothly" (0.032 m a frame, limit 0.030; the same moment at
+the fence gives 0.026 without) and `check_head_movement` fights (one head 36.4 cm in a frame, limit 36, in 32 fights).
+
+**Left:** in the CPU's own fights it is still slower than the best stretch of the videos (17 frames against 10-12, both men in it a quarter of the time). Going further costs balance: see the Amateur above.
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).

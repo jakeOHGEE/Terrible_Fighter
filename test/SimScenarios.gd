@@ -2514,7 +2514,7 @@ static func test_ai_head_kicks_make_sense() -> String:
 	var kicks: Dictionary = {}
 	for guard: int in [FightInput.BLOCK, FightInput.BLOCK | FightInput.MOD_BODY]:
 		kicks[guard] = 0
-		for sd: int in 12:
+		for sd: int in 48: # (a kick every other fight: 12 of them said nothing, 4 to 8 with the same CPU)
 			var sim: FightSim = make_sim(1000)
 			var ai: DummyAI = DummyAI.new(sd + 1)
 			ai.level = DummyAI.LEVEL_CHAMPION
@@ -2531,7 +2531,7 @@ static func test_ai_head_kicks_make_sense() -> String:
 	var high: int = kicks[FightInput.BLOCK]
 	var low: int = kicks[FightInput.BLOCK | FightInput.MOD_BODY]
 	print("    head kicks: %d over a low guard, %d at a high one" % [low, high])
-	if low < 6 or low <= high * 2:
+	if low < 24 or low <= high * 2:
 		return "it should kick over a low guard, not into a high one (%d v %d)" % [low, high]
 	return ""
 
@@ -6278,6 +6278,62 @@ static func test_off_balance_is_copied_and_hashed() -> String:
 	return ""
 
 # --------------------------------------------------------------------------- punching flow (AGENT_NOTES "Punching flow")
+
+## [impact freeze of every hit] when he throws `presses` {frame: button} at an idle man.
+static func _freezes(presses: Dictionary) -> Array[int]:
+	var sim: FightSim = make_sim(850)
+	var out: Array[int] = []
+	for k: int in range(1, 90):
+		for e: Dictionary in sim.step(int(presses.get(k, 0)), 0):
+			if e["type"] == "hit":
+				out.append(sim.state.hitstop)
+	return out
+
+
+static func test_the_freeze_runs_on_in_a_combination() -> String:
+	# With the next punch already behind it a hit holds the picture for a moment only; the last one keeps all of its own.
+	var hook: int = FightInput.LEAD | FightInput.MOD_HOOK
+	var alone: Array[int] = _freezes({1: FightInput.REAR})
+	var both: Array[int] = _freezes({1: FightInput.REAR, 6: hook})
+	if alone.size() != 1 or both.size() != 2:
+		return "test needs a cross alone and a cross and a hook that land (%s, %s)" % [alone, both]
+	if alone[0] <= Cfg.HITSTOP_RUN_ON or both[0] > Cfg.HITSTOP_RUN_ON or both[1] <= Cfg.HITSTOP_RUN_ON:
+		return "alone %s, with a hook behind it %s (runs on at %d)" % [alone, both, Cfg.HITSTOP_RUN_ON]
+	return ""
+
+
+static func test_it_takes_two_to_warm_the_cpu_up() -> String:
+	# What he lands on it warms it up most, then what it lands clean; its punches on a guard hardly count.
+	var heat: Array[int] = []
+	for kind: int in 3: # his, its own clean, its own on the guard
+		var sim: FightSim = make_sim(850)
+		var ai: DummyAI = DummyAI.new(1)
+		var puncher: FighterState = sim.fighter(0 if kind == 0 else 1)
+		puncher.move_id = MoveDB.JAB
+		ai._feel_heat(sim.fighter(1), sim.fighter(0))
+		puncher.move_connected = 1
+		puncher.landed_last = 0 if kind == 2 else 1
+		ai._feel_heat(sim.fighter(1), sim.fighter(0))
+		heat.append(ai._heat)
+	if heat[0] <= heat[1] or heat[1] <= heat[2] or heat[2] <= 0:
+		return "his, its own, on the guard: %s" % [heat]
+	return ""
+
+
+static func test_the_cpu_throws_along_when_it_is_hot() -> String:
+	# He starts a punch: cold it hardly ever throws with him, in the middle of an exchange often, and never from out of range.
+	var n: Array[int] = [0, 0, 0]
+	for kind: int in 3:
+		var sim: FightSim = make_sim(850)
+		var ai: DummyAI = DummyAI.new(5)
+		ai.level = DummyAI.LEVEL_CHAMPION
+		sim.fighter(0).move_id = MoveDB.JAB
+		for k: int in 500:
+			if ai._trades(sim.fighter(1), sim.fighter(0), 2000 if kind == 2 else 850, 0 if kind == 0 else 500):
+				n[kind] += 1
+	if n[0] > 80 or n[1] < 250 or n[2] != 0:
+		return "of 500: cold %d, hot %d, out of range %d" % n
+	return ""
 
 ## Throws `chain` as fast as a queue takes it, at a man who does `other` (held) once hit. Returns
 ## [frames of the contacts (hit or blocked), all events, sim].

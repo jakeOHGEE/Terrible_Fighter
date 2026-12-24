@@ -2694,6 +2694,8 @@ func settle_again() -> void:
 ## The same for a punching glove (`hand`: its middle, pivot space). The padding gives: _update_press flattens it by as much.
 func _solid_glove(side: String, sh: Vector3, hand: Vector3, lands: float, zone: int) -> Vector3:
 	var key: String = side + "_glove"
+	if opponent != null and _ko_n >= 0 and _strike_n > _ko_n and opponent.call("is_ragdolled"):
+		return _limp_glove(key, sh, hand)
 	if opponent == null or not BodyShape.ready() or opponent.call("is_ragdolled"):
 		_solid.erase(key)
 		return hand
@@ -2734,6 +2736,28 @@ func _solid_glove(side: String, sh: Vector3, hand: Vector3, lands: float, zone: 
 		var to: Vector3 = _pivot.to_local(_target_point(zone)[0] as Vector3) - at
 		at = SolidContact.carry(opponent, at, at + to.normalized() * 0.015, shape, xf.basis, meets, GLOVE_GIVES, sh, UPPER_ARM + FOREARM + GloveMesh.HAND - 0.004, Vector3.ZERO, his)[0]
 		goes += 0.015
+	_solid[key] = _pivot.transform * at
+	_solid[key + "_off"] = at - hand
+	return at
+
+
+## The same on a man who is already out: his head and chest as round balls, wherever they have sagged to by now.
+## In small steps from where the glove was, so that a body shot goes round a hanging head and not through it.
+func _limp_glove(key: String, sh: Vector3, hand: Vector3) -> Vector3:
+	var at: Vector3 = _pivot.transform.affine_inverse() * (_solid[key] as Vector3) if _solid.has(key) else hand
+	var in_way: Array = []
+	for part: String in ["head", "chest"]:
+		var r: float = (HEAD_RADIUS if part == "head" else RIBS_RADIUS) * _scale_of(opponent) / _scale_of(self)
+		in_way.append([_pivot.to_local((opponent.call("part_node", part) as Node3D).global_position), r + GLOVE_RADIUS - AFTER_GIVES])
+	var steps: int = clampi(ceili(at.distance_to(hand) / 0.03), 1, 24)
+	var step: float = at.distance_to(hand) / steps
+	for i: int in steps:
+		at = at.move_toward(hand, step)
+		for one: Array in in_way:
+			var off: Vector3 = at - (one[0] as Vector3)
+			if off.length() < float(one[1]):
+				at = (one[0] as Vector3) + (off if off.length() > 0.001 else sh - at).normalized() * float(one[1])
+	at = sh + (at - sh).limit_length(UPPER_ARM + FOREARM + GloveMesh.HAND - 0.004)
 	_solid[key] = _pivot.transform * at
 	_solid[key + "_off"] = at - hand
 	return at
@@ -2875,6 +2899,8 @@ func _roll_on(f: FighterState, alpha: float, delta: float) -> FighterState:
 		and f.hitstun == 0 and f.kd_timer == 0 and f.is_ko == 0
 	if not goes:
 		if not _rolling.is_empty(): # called off (the guard went up): his hands come home from there
+			if _ko_n >= 0 and not _after.is_empty() and not bool(_after["done"]):
+				_after["on"] = false # (too late for another one at a man who is out)
 			_look.copy_from(f)
 			_look.move_id = MoveDB.NONE
 			return _look
@@ -2886,8 +2912,8 @@ func _roll_on(f: FighterState, alpha: float, delta: float) -> FighterState:
 	var wu: float = float(m["windup"])
 	if _rolling.is_empty():
 		var m0: Dictionary = MoveDB.get_move(f.move_id)
-		var after: int = (Cfg.PUNCH_CHAIN_ON_HIT if f.landed_last == 1 else Cfg.PUNCH_CHAIN_ON_BLOCK)[fl]
-		if after < 0:
+		var after: int = FightSim.punch_chain_after(f, fl, _ko_n >= 0)
+		if after == FightSim.NEVER:
 			return f
 		var left: float = float(int(m0["windup"]) + int(m0["active"]) + after - f.move_frame) # until it can cut in
 		if _home_t < 4.0:
@@ -3065,11 +3091,11 @@ func _after_held(f: FighterState, drawn: FighterState) -> bool:
 	var lacks: float = _after_best("lead" if int(m["limb"]) == MoveDB.LIMB_LEAD_HAND else "rear", "head" if int(m["zone"]) == MoveDB.ZONE_HEAD else "chest")[1]
 	lacks -= clampf(AFTER_IN - _after_in.length(), 0.0, AFTER_IN_SPEED * _after_ticks() / 60.0) # (he goes in after him meanwhile)
 	if lacks > AFTER_HOLD:
+		if not _after.is_empty() and not bool(_after["done"]): # (one that is done got there: that was the punch before)
+			_after["on"] = false
 		if drawn != f:
 			return true # (only rolling into it: looked at again when it starts)
 		_held = true
-		if not _after.is_empty():
-			_after["on"] = false
 	return _held
 
 
@@ -3114,16 +3140,31 @@ func _after_moves(delta: float, world_pos: Vector3, opp_pos: Vector3) -> Vector3
 		# (Once he is done he clears out half a step, or that one folds up over his front knee.)
 		var room: float = (AFTER_HIPS if hitting else AFTER_CLEAR) * _scale_of(self)
 		if (opponent.call("part_node", "head") as Node3D).global_position.y > AFTER_LOWEST and gap < room and from.length() > 0.05:
-			var back: Vector3 = _after_in.move_toward(_after_in + from.normalized() * (room - gap), AFTER_BACK_SPEED * delta).limit_length(AFTER_IN)
+			var back: Vector3 = _after_in.move_toward(_after_in + from.normalized() * (room - gap), AFTER_BACK_SPEED * delta).limit_length(AFTER_IN if hitting else AFTER_OUT)
 			var at_x: int = int((world_pos.x + back.x) * 1000.0)
 			var at_y: int = int((world_pos.z + back.z) * 1000.0)
 			if Cage.gap(at_x, at_y) >= mini(AFTER_FENCE_MM, Cage.gap(int(world_pos.x * 1000.0), int(world_pos.z * 1000.0))): # (not into the fence)
 				_after_in = back
+	# Not with his face into him: as near as that, he bends no further and comes up a little.
+	if bend > 0.0:
+		var face: float = _after_face()
+		if face < AFTER_FACE:
+			bend = clampf(_after_bend - (AFTER_FACE - face) * 4.0, 0.0, bend)
 	_after_bend = lerpf(_after_bend, bend, 1.0 - exp(-(16.0 if bend > _after_bend else 3.5) * delta))
 	if _strike_n <= _ko_n or not bool(opponent.call("is_ragdolled")):
 		return opp_pos
 	var him: Vector3 = opponent.call("ragdoll_focus")
 	return opp_pos.lerp(Vector3(him.x, opp_pos.y, him.z), 0.7)
+
+
+## Room (m) between his head and the head or chest of the man he is bent over.
+func _after_face() -> float:
+	var mine: Vector3 = part_node("head").global_position
+	var room: float = INF
+	for part: String in ["head", "chest"]:
+		room = minf(room, mine.distance_to((opponent.call("part_node", part) as Node3D).global_position)
+			- HEAD_RADIUS * _scale_of(self) - (HEAD_RADIUS if part == "head" else RIBS_RADIUS) * _scale_of(opponent))
+	return room
 
 
 ## The glove is on him: he gives where it lands, as much as a limp man would.
@@ -3153,12 +3194,13 @@ func after_landed() -> bool:
 
 
 ## The other man is still punching: his arms go by their own rules (after_blow), not as bars that sweep him aside.
+## Nor do his head and chest, bent over him: a body nothing can stop threw him off at 9 m/s (_after_face keeps them apart).
 func let_arms_through() -> void:
 	if _ragdoll == null or opponent == null:
 		return
 	var limbs: Dictionary = opponent.get("_limb_colliders")
 	for part: String in limbs:
-		if part.ends_with("_upper") or part.ends_with("_fore") or part.ends_with("_glove"):
+		if part in ["head", "chest"] or part.ends_with("_upper") or part.ends_with("_fore") or part.ends_with("_glove"):
 			for mine: String in _rag_bodies:
 				if [_rag_bodies[mine], limbs[part]] not in _pending_pairs:
 					(_rag_bodies[mine] as RigidBody3D).add_collision_exception_with(limbs[part])
@@ -5087,6 +5129,8 @@ const AFTER_LOWEST: float = 0.62       # m: nothing is thrown down at a head or 
 const AFTER_REACH: float = 0.12        # m his arm may be short of it before he moves: he goes in and down after it
 const AFTER_REACH_LAST: float = 0.04   # ...and as it gets there
 const AFTER_TOUCH: float = 0.05        # m between glove and man that is still a touch
+const AFTER_GIVES: float = 0.035       # m a glove goes into a limp head or chest (padding, flesh)
+const AFTER_FACE: float = 0.06         # m he keeps between his face and him, bent over him
 const AFTER_BEND: float = 0.75         # rad he bends over, at most
 const SHOULDER_UP: float = 1.42        # m
 const AFTER_STANDS: float = 0.62       # m he keeps from the man he is hitting
@@ -5096,6 +5140,7 @@ const AFTER_HIPS: float = 0.5          # m between their hips, while the other o
 const AFTER_HOLD: float = 0.14         # m short of him: a punch that would end further off than this is not thrown at all
 const AFTER_CLEAR: float = 0.85        # ...and once he has stopped
 const AFTER_FENCE_MM: int = 600        # he backs no nearer to the fence than this
+const AFTER_OUT: float = 0.55         # m he may step back out, once he is done
 const AFTER_BACK_SPEED: float = 0.9    # ...and how fast he gives way to keep it (m/s)
 const AFTER_HEAD_GOES: float = 1.9     # m/s a limp head is given by a middling punch...
 const AFTER_BODY_GOES: float = 0.7     # ...and a chest

@@ -206,6 +206,9 @@ const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after o
 # Punch into punch (AGENT_NOTES "Punching flow"): the numbers above are for chains with a kick in them. A punch that lands
 # lets the next one go at once, one that is stopped by a guard gives the other man a beat, a miss a longer one.
 const PUNCH_CHAIN_ON_HIT: Array[int] = [0, 3, -1]    # recovery frames before the next punch can cut in
+# ...and between two that belong together (FLOW_NATURAL) a clean one doesn't sit out the rest of its active frames either: it has
+# done its work, the arm is already on its way back as the other one goes.
+const PUNCH_CHAIN_LANDED_EARLY: int = 2
 const PUNCH_CHAIN_ON_BLOCK: Array[int] = [3, 5, -1]
 const PUNCH_CHAIN_ON_WHIFF: Array[int] = [6, -1, -1]
 # Rushed (pressed ahead, thrown the moment it can be) it comes off the last punch's turn: quick, with a little less behind it.
@@ -215,7 +218,7 @@ const PUNCH_CHAIN_SET_WINDUP_PERMILLE: Array[int] = [760, 900, 1150]
 const PUNCH_CHAIN_SET_FRAMES: int = 6
 const PUNCH_CHAIN_RUSH_POWER_PERMILLE: int = 900
 const PUNCH_CHAIN_MIN_TICKS: int = 6         # no wind-up is shorter than this...
-const PUNCH_CHAIN_MIN_TICKS_BENT: int = 8    # ...a hook's or an uppercut's not shorter than this: the arm has further to come round
+const PUNCH_CHAIN_MIN_TICKS_BENT: int = 7    # ...a hook's or an uppercut's not shorter than this: the arm has further to come round
 # Off the guard: a punch thrown this soon after his arms soaked one up is already loaded there, so he can fire back into a
 # combination instead of only waiting for the end of it.
 const GUARD_ANSWER_FRAMES: int = 6
@@ -327,6 +330,9 @@ const HITSTOP_MIN: int = 3            # light hit
 const HITSTOP_MAX: int = 7            # heavy hit (~115 ms)
 const HITSTOP_DAMAGE_PER_FRAME: int = 35
 const HITSTOP_COUNTER_EXTRA: int = 2
+# In the middle of an exchange (the next punch is already behind this one, or he is punching through it) the freeze is no longer than
+# this: it goes on. The last one of a combination, a heavy one, a counter and a knockdown keep all of theirs.
+const HITSTOP_RUN_ON: int = 3
 const HITSTOP_KNOCKDOWN: int = 9      # 150 ms
 
 # Weight classes (per-mille). Weight changes how far you get pushed, how hard you are to
@@ -357,7 +363,7 @@ const STAGGER_PUSH_PER_EFF: int = 200      # extra push (mm) per 1000 eff
 # decides how bad a clean hit is. A strike's stun (MoveDB hit_stun) is split: first LOCKED (hitstun,
 # no controls), then HURT: he can fight back, cover up or slip again, but impaired (hurt_pm).
 const GRADE_HEAVY: int = 640               # eff from here: heavy (BALANCE_FLINCH up to here: moderate)
-const GRADE_LOCK_PERMILLE: Array[int] = [640, 640, 1000, 1250] # share of the stun that locks him: minor, moderate, heavy, severe
+const GRADE_LOCK_PERMILLE: Array[int] = [540, 600, 1000, 1250] # share of the stun that locks him: minor, moderate, heavy, severe
 const LOCK_KICK_PERMILLE: int = 900        # kicks at least this share: the kicker needs the time to get his leg back
 # Every further clean hit while he is still locked locks him this much less: the first follow-up of
 # a combination can be relied on, a long one leaves him gaps: he gets his hands up, slips one or fires back into it.
@@ -385,6 +391,10 @@ const HURT_BLOCK_LEAK_PERMILLE: int = 500  # and his guard leaks like that of a 
 # wind-up and the active ones) it takes a heavy shot to stop it. Counters stop everything.
 const HOLD_FROM_PERMILLE: int = 400        # nothing holds in the first 40% of the wind-up
 const HOLD_BASE: int = 200
+# A punch is on its way sooner than a kick, and a light one in the face doesn't call it off: that is what lets two men trade.
+# (A solid shot still stops it unless it is all but there; a heavy one or a counter always does.)
+const HOLD_PUNCH_FROM_PERMILLE: int = 300
+const HOLD_PUNCH_BASE: int = 300
 const HOLD_PER_DAMAGE: int = 2             # a hook is harder to stop than a jab
 const HOLD_RELEASED_FRAMES: int = 2
 const HOLD_RELEASED: int = 250
