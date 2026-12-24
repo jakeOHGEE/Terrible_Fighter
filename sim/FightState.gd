@@ -32,6 +32,8 @@ var stats: Array[int] = Scoring.new_stats()  # see Scoring.gd for the layout
 var cards: Array[int] = Scoring.new_cards()  # judges' round scores
 var rounds_scored: int = 0
 var decision: int = 0                        # Scoring.DEC_* when it went to the judges
+var after_ko: int = 0           # > 0 just after a knockout: the winner may still be punching (Cfg.AFTER_KO_FRAMES)
+var after_punches: int = 0      # how many he has thrown since
 
 
 func setup(seed_value: int) -> void:
@@ -51,6 +53,8 @@ func setup(seed_value: int) -> void:
 	cards = Scoring.new_cards()
 	rounds_scored = 0
 	decision = 0
+	after_ko = 0
+	after_punches = 0
 	place_fighters()
 
 
@@ -103,6 +107,8 @@ func copy_from(o: Object) -> void:
 	cards = o.cards.duplicate()
 	rounds_scored = o.rounds_scored
 	decision = o.decision
+	after_ko = o.after_ko
+	after_punches = o.after_punches
 	for i: int in 2:
 		fighters[i].copy_from(o.fighters[i])
 
@@ -117,7 +123,7 @@ func roll_permille() -> int:
 func checksum() -> int:
 	var h: int = 2166136261
 	for v: int in [frame, round, round_frames_left, break_frames_left, hitstop, rng_state, winner, result,
-			kd_reset, kd_reset_ready, break_walk]:
+			kd_reset, kd_reset_ready, break_walk, after_ko, after_punches]:
 		h = SimRng.hash_int(h, v)
 	for f: Object in fighters:
 		for v: int in f.to_ints():

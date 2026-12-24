@@ -71,20 +71,21 @@ const LEVEL_NAMES: Array[String] = ["Amateur", "Prospect", "Contender", "Ranked"
 # swing: how much quicker it attacks when it is ahead (%). 0 = no quicker, so it doesn't run over someone who is hurt
 # power: how often it picks a combination with a hook, an uppercut, a knee or a head kick in it (% of the usual)
 # sway: how much its head moves by itself in range (% of a full slip; under HEAD_FREE, so it costs nothing)
+# flurry: % of its punches that land it follows with one more than it had planned, and how much a hot exchange pulls it in
 const LEVELS: Array[Dictionary] = [
-	{"luck": 0, "snap": 40, "swing": 0, "power": 50,
+	{"flurry": 8, "luck": 0, "snap": 40, "swing": 0, "power": 50,
 		"react": 12, "react_rand": 9, "defense": 470, "wrong": 50, "punish": 100, "whiff": 30,
 		"counter": 15, "pace": 1500, "reads": 100, "bitten": 16, "drop": 30, "guard": 150, "shell": 0, "check": 0, "catch": 0, "feint": 0, "pacing": 500, "sway": 0, "nerve": 4, "brawl": 1, "headkick": 2, "legsweep": 2},
-	{"luck": 100, "snap": 100, "swing": 100, "power": 100,
+	{"flurry": 30, "luck": 100, "snap": 100, "swing": 100, "power": 100,
 		"react": 9, "react_rand": 6, "defense": 760, "wrong": 38, "punish": 620, "whiff": 82,
 		"counter": 58, "pace": 1400, "reads": 425, "bitten": 15, "drop": 25, "guard": 400, "shell": 120, "check": 12, "catch": 5, "feint": 0, "pacing": 650, "sway": 12, "nerve": 25, "brawl": 15, "headkick": 12, "legsweep": 14},
-	{"luck": 100, "snap": 100, "swing": 100, "power": 100,
+	{"flurry": 45, "luck": 100, "snap": 100, "swing": 100, "power": 100,
 		"react": 6, "react_rand": 5, "defense": 1120, "wrong": 28, "punish": 720, "whiff": 86,
 		"counter": 74, "pace": 1180, "reads": 650, "bitten": 14, "drop": 14, "guard": 680, "shell": 480, "check": 22, "catch": 10, "feint": 30, "pacing": 800, "sway": 20, "nerve": 42, "brawl": 30, "headkick": 18, "legsweep": 26},
-	{"luck": 100, "snap": 100, "swing": 100, "power": 100,
+	{"flurry": 58, "luck": 100, "snap": 100, "swing": 100, "power": 100,
 		"react": 4, "react_rand": 3, "defense": 1320, "wrong": 14, "punish": 1100, "whiff": 89,
 		"counter": 80, "pace": 1065, "reads": 1075, "bitten": 13, "drop": 5, "guard": 850, "shell": 680, "check": 34, "catch": 16, "feint": 70, "pacing": 880, "sway": 25, "nerve": 60, "brawl": 45, "headkick": 24, "legsweep": 38},
-	{"luck": 100, "snap": 100, "swing": 100, "power": 100,
+	{"flurry": 70, "luck": 100, "snap": 100, "swing": 100, "power": 100,
 		"react": 3, "react_rand": 3, "defense": 1600, "wrong": 5, "punish": 1450, "whiff": 90,
 		"counter": 88, "pace": 980, "reads": 1400, "bitten": 12, "drop": 0, "guard": 1000, "shell": 1000, "check": 40, "catch": 20, "feint": 90, "pacing": 940, "sway": 29, "nerve": 85, "brawl": 65, "headkick": 30, "legsweep": 50},
 ]
@@ -188,6 +189,19 @@ const EFF_PER_DAMAGE_X10: int = 46   # about how hard a strike hits (Reaction.gr
 const HEAD_KICK_LOOK: int = 12       # how often it looks for a head kick...
 const HEAD_KICK_ROOM_MM: int = 30    # ...with this much more room than the leg needs to come round
 
+# ---- staying in there (AGENT_NOTES "Punching flow"). Nothing here is a mode it is in: every punch that gets home, his or
+# its own, on the guard or past it, warms the exchange up, and that cools off again within a second or two. How far it lets
+# itself be pulled in by that (_appetite) is its level, its tank and how badly it is hurt.
+const HEAT_PER_CONTACT: int = 300
+const HEAT_COOLS: int = 64           # loses 1/64 of it a frame: half in 0.7 s
+const APPETITE_TANK_FROM_PM: int = 300 # with this much left in the tank none at all...
+const APPETITE_TANK_FULL_PM: int = 700 # ...and from here on all of it
+const AFTER_KO_MORE: int = 560      # he is out: chance (per mille) that it throws one more before it sees that...
+const AFTER_KO_LESS: int = 160      # ...and this much less for each one after that
+const LOAD_UP: int = 25              # % of its follow-ups it sits down on for a beat: slower, and all of its weight in it
+const FOLLOW_FADE_PM: int = 800      # every strike in a combination makes one more this much as likely
+const FOLLOW_STEP_MM: int = 90       # a follow-up reaches this much further: the feet go with it
+
 # ---- feints (AGENT_NOTES "Feints"). It never knows a strike is a feint before it has come back.
 const BITE_HOLD: int = 8             # it lets go of the guard it put up for a feint this long after seeing it was one
 const BITE_FOR: int = 45             # a strike started this soon after a feint it fell for finds it late
@@ -284,6 +298,11 @@ var _answer_at: int = 0          # ...from this frame on
 var _gathering: bool = false     # hit, but it has its wits about it: decides what to do as the lock ends
 var _fired_back: bool = false    # its plan is the rest of an answer: pressed while locked, so don't drop it
 var _probe: FighterState = FighterState.new() # scratch, to ask Reaction how well a strike would hold
+var _heat: int = 0               # how much is going on between them right now (HEAT_PER_CONTACT)
+var _seen_home: Array[int] = [0, 0] # move_connected a frame ago, its own and his: it going up is a contact
+var _followed: bool = false      # it has made up its mind what to do behind the punch it just landed
+var _next_at: int = 0            # it doesn't press the next one before this frame: its rhythm
+var _after: int = -1             # he is out: how many more it throws before it sees that (-1: not thought about yet)
 
 # ---- how the fight is going for the AI (drives its movement)
 var _dmg_dealt: int = 0          # decaying health taken off the opponent recently
@@ -351,6 +370,9 @@ func think(st: Object, me: int, mode: int) -> int:
 		return 0
 	if mode == MODE_BLOCK:
 		return FightInput.BLOCK
+	if st.winner != -1:
+		return _after_knockout(st, me)
+	_after = -1
 	_feinting_now = false
 	var out: int = _spar(st, me)
 	# The guard button pulls back a strike that's still winding up (a feint): never tap it
@@ -560,6 +582,8 @@ func _spar(st: Object, me: int) -> int:
 	var opp_weak: bool = (o.hp_head * 100 < Cfg.MAX_HP_HEAD * 40 or o.is_gassed()
 		or o.guard_broken > 0 or o.kd_timer > 0 or _opp_tired or o.off_pm() > OFF_PRESS_PM)
 	_track_damage(f, o)
+	_feel_heat(f, o)
+	var appetite: int = _appetite(f, o, tired, hurt)
 	_my_habit = f.slip_habit
 	# Mood from how the exchanges are going (with a little hysteresis so it doesn't flicker).
 	var edge: int = _dmg_dealt - _dmg_taken
@@ -589,7 +613,7 @@ func _spar(st: Object, me: int) -> int:
 	var rattled: bool = f.hurt_pm() > RATTLED_PM
 	if f.hitstun > _prev_lock:
 		_forget_answer()
-		if _roll(100) < _lv("nerve"):
+		if _roll(1000) < _lv("nerve") * 10 + appetite * (100 - _lv("nerve")) / 250:
 			_gathering = true
 			_answer_at = frame + _lv("react") + _roll(_lv("react_rand") + 1)
 			_plan.clear()
@@ -623,7 +647,8 @@ func _spar(st: Object, me: int) -> int:
 			_react_to(f, o, frame, d, tired or hurt, f.stamina <= Cfg.EVADE_COST * 2)
 			_bought = _scheduled.size() > before
 		# (Unless what it does about it is a punch of its own.)
-		_wait_out = _plan.is_empty() and _answer.is_empty() and _roll(100) < _lv("counter")
+		# (And the hotter it is in there the less it waits for its turn: it lets its hands go with his.)
+		_wait_out = _plan.is_empty() and _answer.is_empty() and _roll(1000) < _lv("counter") * (1000 - appetite * 7 / 10) / 100
 
 	# ---- punish their head movement (more often if it's a habit)
 	# when it goes there, and again if he leaves it there.
@@ -719,8 +744,11 @@ func _spar(st: Object, me: int) -> int:
 
 	# ---- offence: start a new combo when ready
 	_idle -= 1
+	if appetite > 0 and _idle > 0 and _roll(1000) < appetite:
+		_idle -= 2
+	_follow_up(f, o, frame, d, appetite, opp_weak)
 	if _plan.is_empty() and _idle <= 0 and f.is_free():
-		if _mood == -1 and not tired and not opp_weak and _roll(100) < 60:
+		if _mood == -1 and not tired and not opp_weak and _roll(1000) < 600 - appetite * 6 / 10:
 			_idle = 30 + _roll(40) # catch a breath
 		elif d <= 1800:
 			_pick_combo(f, o, d)
@@ -761,7 +789,7 @@ func _spar(st: Object, me: int) -> int:
 			_plan.clear()
 		elif not _can_afford(f, _plan[0]):
 			_plan.clear() # not enough left for that one: stop here rather than gas out
-		elif d > _reach(_plan[0], f):
+		elif d > _reach(_plan[0], f) + _follow_reach(f, _plan[0]):
 			# Out of reach (or the last shot knocked them back): step in before throwing, rather
 			# than punching air.
 			return out | FightInput.MOVE_FWD | (_strafe if _roll(3) == 0 else 0)
@@ -775,11 +803,14 @@ func _spar(st: Object, me: int) -> int:
 			return (out & ~STRIKE_BITS) | FightInput.BLOCK
 		elif f.feint_lock > 0:
 			return out & ~(STRIKE_BITS | FightInput.BLOCK) # let go, then throw it for real
+		elif frame < _next_at and f.move_id != MoveDB.NONE:
+			return out & ~(STRIKE_BITS | FightInput.BLOCK) # a beat before the next one
 		elif f.move_id == MoveDB.NONE or not MoveDB.is_committed(f.move_id, f.move_frame):
 			# Throwing: drop any scheduled guard first, or a held low guard's body modifier would
 			# turn a planned jab into a body jab.
 			out = (out & ~(FightInput.BLOCK | FightInput.MOD_BODY)) | _plan[0]
-			if f.move_id == MoveDB.NONE or f.move_connected == 1:
+			# (Not while the button is still down from the last one: that press wouldn't count.)
+			if (_plan[0] & _prev_out & (FightInput.LEAD | FightInput.REAR | FightInput.KICK_LEAD | FightInput.KICK_REAR)) == 0:
 				var thrown: int = _plan[0]
 				_plan.remove_at(0)
 				if _plan_fresh and f.move_id == MoveDB.NONE and _roll(1000) < _lv("feint"):
@@ -818,6 +849,8 @@ func _spar(st: Object, me: int) -> int:
 			elif phase >= 48 and phase < 72:
 				bounce = 200   # ...and back out
 			want = _pref_range + bounce
+	if appetite > 400 and want > PUNCH_RANGE_MM:
+		want = PUNCH_RANGE_MM # it stays in there instead of stepping back out between punches
 	if tired and d > KICK_RANGE_MM + 100 and o.vel_fwd < Cfg.PRESSURE_VEL \
 			and _window_roll(frame, 40) < CONSERVE_STILL_PM:
 		# Nobody is on top of him: stand and breathe, it recovers faster than walking.
@@ -956,6 +989,103 @@ func _start_plan(buttons: Array, timeout: int) -> void:
 
 
 # =========================================================================== brawling
+
+## He is out on his feet or on his way down, and it takes it a moment to see that: 0 to 3 more, by how hot it was.
+func _after_knockout(st: Object, me: int) -> int:
+	if st.winner != me or st.after_ko == 0:
+		return 0
+	var f: Object = st.fighters[me]
+	var o: Object = st.fighters[1 - me]
+	var d: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x, o.pos_y))
+	if _after < 0:
+		var p: int = AFTER_KO_MORE + _heat / 4 + (_lv("flurry") - 45) * 3
+		_after = 0
+		while _after < 3 and _roll(1000) < p:
+			_after += 1
+			p -= AFTER_KO_LESS
+		if _conserving or f.is_gassed():
+			_after = mini(_after, 1)
+	if _after == 0 or f.buffered_move != MoveDB.NONE or (f.move_id != MoveDB.NONE and f.move_hit_done == 0) or _prev_out != 0:
+		_prev_out = 0
+		return 0
+	var next: int = _next_punch(f, o, d) if f.move_id != MoveDB.NONE else [J, C, LH][_roll(3)]
+	_after = _after - 1 if next != 0 else 0
+	_prev_out = next
+	return next
+
+
+func _feel_heat(f: Object, o: Object) -> void:
+	_heat -= (_heat + HEAT_COOLS - 1) / HEAT_COOLS
+	var home: Array[int] = [f.move_connected if f.move_id != MoveDB.NONE else 0, o.move_connected if o.move_id != MoveDB.NONE else 0]
+	for i: int in 2:
+		if home[i] == 1 and _seen_home[i] == 0:
+			_heat = mini(1000, _heat + HEAT_PER_CONTACT)
+	_seen_home = home
+
+
+## How much it wants to stay in there and trade right now, 0..1000.
+func _appetite(f: Object, o: Object, tired: bool, hurt: bool) -> int:
+	if tired or _heat == 0:
+		return 0
+	var tank: int = f.stamina * 1000 / maxi(1, f.max_stamina)
+	var want: int = _heat * _lv("flurry") / 70 * clampi((tank - APPETITE_TANK_FROM_PM) * 1000 / (APPETITE_TANK_FULL_PM - APPETITE_TANK_FROM_PM), 0, 1000) / 1000
+	if hurt:
+		want /= 2
+	want = want * (1000 - f.hurt_pm() / 2) / 1000
+	if o.hurt_pm() > RATTLED_PM or o.is_gassed() or o.off_pm() > OFF_PRESS_PM:
+		want = want * 3 / 2
+	return mini(1000, want)
+
+
+## A punch of its own got there. When does the next one go, and if none was planned: is there one more in it?
+func _follow_up(f: Object, o: Object, frame: int, d: int, appetite: int, opp_weak: bool) -> void:
+	if f.move_id == MoveDB.NONE or f.move_connected == 0 or not MoveDB.is_punch(f.move_id):
+		_followed = false
+		return
+	if _followed:
+		return
+	_followed = true
+	if _plan.is_empty() and not _conserving and _answer.is_empty():
+		var chance: int = _lv("flurry") * 10 + appetite / 5
+		if f.landed_last == 0:
+			chance /= 2 # on his guard: he may be about to come back
+		if opp_weak:
+			chance += chance / 3
+		for k: int in range(1, f.chain_len):
+			chance = chance * FOLLOW_FADE_PM / 1000
+		var tank: int = f.stamina * 1000 / maxi(1, f.max_stamina)
+		chance = chance * clampi(tank * 1000 / 600, 0, 1000) / 1000
+		if _roll(1000) < chance:
+			var next: int = _next_punch(f, o, d)
+			if next != 0:
+				_plan = [next]
+				_plan_timeout = 40
+				_plan_fresh = false
+				_fired_back = false
+	if not _plan.is_empty():
+		# No two men have the same rhythm, and nobody has the same one all the time.
+		_next_at = frame + _roll(_lv("react") + 2)
+		if _roll(100) < LOAD_UP:
+			_next_at += 5 + _roll(4)
+
+
+## The punch that comes naturally out of the last one: the other hand, and what there is room for.
+func _next_punch(f: Object, o: Object, d: int) -> int:
+	var lead: bool = int(MoveDB.get_move(f.move_id)["limb"]) == MoveDB.LIMB_LEAD_HAND
+	var from: Array = [C, C, C, RH, RU, BC] if lead else [LH, LH, LH, J, LU, BJ]
+	if d < Cfg.INSIDE_START_MM:
+		from = [C, RH, RU, RU, BC] if lead else [LH, LH, LU, LU, BJ]
+	if o.blocking == 1 and _roll(1000) < _lv("reads"):
+		from = [BC, BC, RU] if lead else [BJ, BJ, LH]
+	var next: int = from[_roll(from.size())]
+	return next if d <= _reach(next) + FOLLOW_STEP_MM and _can_afford(f, next) else 0
+
+
+## His feet go with a follow-up (Cfg.PUNCH_CHAIN_STEP_MM), so it doesn't have to stop and walk in first.
+func _follow_reach(f: Object, buttons: int) -> int:
+	return FOLLOW_STEP_MM if f.move_id != MoveDB.NONE and f.move_connected == 1 and MoveDB.is_punch(f.move_id) \
+		and MoveDB.is_punch(FightInput.strike_from(buttons, buttons)) else 0
+
 
 func _forget_answer() -> void:
 	_answer.clear()

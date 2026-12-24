@@ -53,6 +53,7 @@ var move_power_pm: int = 1000  # punching power left by the slip it was thrown f
 var move_flow: int = -1        # MoveDB.FLOW_* if this strike was chained, -1 if thrown fresh
 var last_move: int = MoveDB.NONE # previous strike (for combo flow)
 var since_move: int = 0        # frames since last_move finished
+var move_step: int = 0         # how far this follow-up punch steps in behind the last one (mm, PUNCH_CHAIN_STEP_MM)
 var chain_len: int = 0         # strikes in the current combination (1 = single shot)
 var chain_hits: int = 0        # clean hits landed in the current combination
 
@@ -63,6 +64,7 @@ var guard_lag: int = 0         # frames before his hands are back up after it
 var combo_taken: int = 0       # clean hits taken in a row without getting out of the lock
 var move_hurt: int = 0         # hurt_pm() when he threw the current strike: slower, weaker, less accurate
 var blockstun: int = 0
+var off_guard: int = 0         # frames left to fire back off the guard that just stopped one (GUARD_ANSWER_FRAMES)
 var evade_type: int = 0        # quick slip under way (MoveDB.EVADE_*)
 var evade_frame: int = 0
 var evade_age: int = 999       # frames since the last quick slip started
@@ -151,7 +153,7 @@ func copy_from(o: Object) -> void:
 	move_hit_done = o.move_hit_done; move_connected = o.move_connected
 	move_slow = o.move_slow; move_ticks = o.move_ticks
 	move_windup_pm = o.move_windup_pm; move_flow = o.move_flow; last_move = o.last_move
-	since_move = o.since_move; chain_len = o.chain_len; chain_hits = o.chain_hits
+	since_move = o.since_move; move_step = o.move_step; chain_len = o.chain_len; chain_hits = o.chain_hits
 	guard_break_age = o.guard_break_age; evade_age = o.evade_age
 	evade_buf = o.evade_buf; evade_buf_frames = o.evade_buf_frames
 	head_x = o.head_x; head_y = o.head_y; head_px = o.head_px; head_py = o.head_py; seen_x = o.seen_x; seen_y = o.seen_y; head_zone = o.head_zone
@@ -172,7 +174,7 @@ func copy_from(o: Object) -> void:
 	off_bal = o.off_bal; off_total = o.off_total; off_sev = o.off_sev; off_x = o.off_x; off_y = o.off_y
 	buffered_move2 = o.buffered_move2; buffer_age = o.buffer_age; still_frames = o.still_frames; move_planted = o.move_planted
 	move_moving_pm = o.move_moving_pm; move_surge = o.move_surge
-	hitstun = o.hitstun; blockstun = o.blockstun
+	hitstun = o.hitstun; blockstun = o.blockstun; off_guard = o.off_guard
 	hurt = o.hurt; hurt_sev = o.hurt_sev; guard_lag = o.guard_lag; combo_taken = o.combo_taken; move_hurt = o.move_hurt
 	evade_type = o.evade_type; evade_frame = o.evade_frame; counter_window = o.counter_window
 	buffered_move = o.buffered_move; buffer_frames = o.buffer_frames
@@ -199,7 +201,7 @@ func to_ints() -> PackedInt64Array:
 		cut_focus, hurt, hurt_sev, guard_lag, combo_taken, move_hurt,
 		head_x, head_y, head_px, head_py, seen_x, seen_y, head_zone, counter_sharp, move_aim_x, move_aim_y, move_missed, move_power_pm,
 		arms_low, move_way, walk_t, walk_x, walk_y, move_feint,
-		off_bal, off_total, off_sev, off_x, off_y,
+		off_bal, off_total, off_sev, off_x, off_y, move_step, off_guard,
 	])
 	for cuts: Array[int] in [slip_habit, cut_sev, cut_peak, cut_wear, cut_taped, arm_off, face_wear, face_bleed]:
 		for v: int in cuts:

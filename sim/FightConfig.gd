@@ -203,6 +203,26 @@ const CHAIN_CANCEL_ON_CONNECT: Array[int] = [2, 6, -1]  # recovery frames before
 const CHAIN_CANCEL_ON_WHIFF: Array[int] = [8, -1, -1]   # whiffs: only natural follow-ups, and later
 const CHAIN_KICK_EXTRA_FRAMES: int = 3      # after a kick the leg has to land before cutting in
 const CHAIN_GAP_FRAMES: int = 10            # a strike started this soon after one ends still flows
+# Punch into punch (AGENT_NOTES "Punching flow"): the numbers above are for chains with a kick in them. A punch that lands
+# lets the next one go at once, one that is stopped by a guard gives the other man a beat, a miss a longer one.
+const PUNCH_CHAIN_ON_HIT: Array[int] = [0, 3, -1]    # recovery frames before the next punch can cut in
+const PUNCH_CHAIN_ON_BLOCK: Array[int] = [3, 5, -1]
+const PUNCH_CHAIN_ON_WHIFF: Array[int] = [6, -1, -1]
+# Rushed (pressed ahead, thrown the moment it can be) it comes off the last punch's turn: quick, with a little less behind it.
+# Given a beat (up to PUNCH_CHAIN_SET_FRAMES later) he sits down on it: longer on its way, all of his weight in it.
+const PUNCH_CHAIN_WINDUP_PERMILLE: Array[int] = [620, 780, 1150]
+const PUNCH_CHAIN_SET_WINDUP_PERMILLE: Array[int] = [760, 900, 1150]
+const PUNCH_CHAIN_SET_FRAMES: int = 6
+const PUNCH_CHAIN_RUSH_POWER_PERMILLE: int = 900
+const PUNCH_CHAIN_MIN_TICKS: int = 6         # no wind-up is shorter than this...
+const PUNCH_CHAIN_MIN_TICKS_BENT: int = 8    # ...a hook's or an uppercut's not shorter than this: the arm has further to come round
+# Off the guard: a punch thrown this soon after his arms soaked one up is already loaded there, so he can fire back into a
+# combination instead of only waiting for the end of it.
+const GUARD_ANSWER_FRAMES: int = 6
+const GUARD_ANSWER_WINDUP_PERMILLE: int = 720
+# His feet go with a combination: a follow-up behind a punch that got there steps in by what the last one moved the man back.
+const PUNCH_CHAIN_STEP_MM: int = 90          # at most
+const PUNCH_CHAIN_STEP_SPARE_MM: int = 40    # ...to this far inside the reach of the next one
 # Feints: pressing the guard early in a strike's wind-up pulls it back (and the guard always
 # clears the strike queue). Not a free escape: the hands/leg need time to come back.
 # However early the guard is pressed, the strike is shown this far before it comes back: a feint nobody
@@ -330,17 +350,20 @@ const BALANCE_FALL: int = 1050             # eff above this: knockdown
 const STUN_PER_POWER: int = 500            # stun added per 1000 power
 const STUN_DRAIN: int = 3                  # per frame (empties in ~5.5 s without getting hit)
 const STUN_BALANCE_LOSS: int = 450         # full stun meter takes 45% off balance
-const STAGGER_MAX_EXTRA_STUN: int = 12     # frames
-const STAGGER_PUSH_PER_EFF: int = 300      # extra push (mm) per 1000 eff
+const STAGGER_MAX_EXTRA_STUN: int = 12     # frames...
+const STAGGER_EXTRA_STUN_HITS: int = 2     # ...for the first this many clean hits in a row (a severe one: always)
+const STAGGER_PUSH_PER_EFF: int = 200      # extra push (mm) per 1000 eff
 # Brawling (graded hit reactions, sim/Reaction.gd). The same power-against-balance number ("eff")
 # decides how bad a clean hit is. A strike's stun (MoveDB hit_stun) is split: first LOCKED (hitstun,
 # no controls), then HURT: he can fight back, cover up or slip again, but impaired (hurt_pm).
 const GRADE_HEAVY: int = 640               # eff from here: heavy (BALANCE_FLINCH up to here: moderate)
-const GRADE_LOCK_PERMILLE: Array[int] = [750, 720, 1000, 1250] # share of the stun that locks him: minor, moderate, heavy, severe
+const GRADE_LOCK_PERMILLE: Array[int] = [640, 640, 1000, 1250] # share of the stun that locks him: minor, moderate, heavy, severe
 const LOCK_KICK_PERMILLE: int = 900        # kicks at least this share: the kicker needs the time to get his leg back
 # Every further clean hit while he is still locked locks him this much less: the first follow-up of
-# a combination can be relied on, a long one leaves him gaps. (Heavy: half. Severe and counters: not at all.)
-const COMBO_LOOSEN_FRAMES: int = 4
+# a combination can be relied on, a long one leaves him gaps: he gets his hands up, slips one or fires back into it.
+# (Severe ones and counters always lock him in full.) The punches of a combination come 14-16 frames apart.
+const COMBO_LOOSEN_FRAMES: int = 6
+const COMBO_GUARD_SOONER: int = 3          # ...and his hands come up this much sooner after it, per hit
 const LOCK_MIN_FRAMES: int = 8
 const HURT_FROM_EFF: int = 100             # eff at which being hurt starts to show...
 const HURT_FULL_EFF: int = 900             # ...and where it is as bad as it gets
@@ -566,6 +589,15 @@ const KNEEL_PROTECT_FRAMES: int = 45
 # Delayed KO (reaction phase 3): now and then a knockout leaves him out on his feet for a moment
 # before he falls. He is KO'd the moment the shot lands (the result is final at once); this is
 # only how long he stays up. Rolled with the sim RNG, so replays match. Not from a knee.
+# After a knockout (AGENT_NOTES "Punching flow"): the man still standing may get a few more off before he sees it is
+# over. For show: the result stands, nothing of it hurts, costs or counts, and only he has any say in it.
+const AFTER_KO_FRAMES: int = 52         # from the end of the impact freeze until his hands are his own no more
+const AFTER_KO_STANDING: int = 45       # ...and up to this much longer when the other one is out on his feet (ko_stumble)
+const AFTER_KO_LAST_START: int = 30     # no new punch with fewer than this left: he is too far down, and the last one is home when it ends
+const AFTER_KO_PUNCHES: int = 4         # at most
+const AFTER_KO_REACH_MM: int = 320      # nothing is thrown at a man further out of reach than this
+const AFTER_KO_STEP_MM: int = 14        # a frame, going in after him behind a punch...
+const AFTER_KO_NEAREST_MM: int = 820    # ...no nearer than this to where he was knocked out
 const KO_STUMBLE_CHANCE_PERMILLE: int = 125 # 12.5% of knockouts
 const KO_STUMBLE_MIN_FRAMES: int = 90       # 1.5 s ...
 const KO_STUMBLE_MAX_FRAMES: int = 180      # ... to 3 s on his feet    # regaining footing after standing up (no instant second kneel)

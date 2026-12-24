@@ -11,6 +11,7 @@
 extends Node3D
 
 const Cfg := preload("res://sim/FightConfig.gd")
+const Cage := preload("res://sim/Cage.gd")
 const MoveDB := preload("res://sim/MoveDB.gd")
 const StrikePoses := preload("res://world/StrikePoses.gd")
 const HumanBody := preload("res://world/HumanBody.gd")
@@ -268,6 +269,14 @@ const KICK_OMEGA: float = 70.0      # how tightly the kicking foot follows its p
 const LIMB_AHEAD: float = 1.7
 ## Share of a strike's follow-through that is left once it has met something: the rest went into the target.
 const FOLLOW_HIT: float = 0.15
+# Punch into punch (_roll_on), in ticks: the glove sits on him this long before the body goes on into the next one...
+# (One that misses swings through first: the next one takes over when the sim starts it.)
+const ROLL_HOLD: float = 2.0
+const ROLL_FREEZE: float = 3.0    # ...of an impact freeze that is about this long
+const ROLL_MOST: float = 9.0      # no sooner than this before the sim can start it
+const ROLL_EASY: float = 0.5      # it starts off at this share of an even pace...
+const ROLL_ARRIVES: float = 1.35   # ...and is at its quickest as it gets there (frames of the wind-up a tick)
+const ROLL_AS_FAR: float = 0.55   # and never further into its wind-up than this before it does
 const FOLLOW_KICK: float = 0.18
 const FOLLOW_BODY_KICK: float = 0.04 # (his arms and ribs stop it)
 const FOLLOW_BLOCK: float = 0.12
@@ -670,6 +679,23 @@ var _strike_id: int = -1
 var _strike_ticks: int = 0
 var _knee_up: Dictionary = {}     # side -> where a round kick's knee points once the leg is up (see KNEE_UP_REAR)
 var _strike_n: int = 0
+# Rolling out of one punch into the next (AGENT_NOTES "Punching flow"): once the one that landed has sat on him for
+# ROLL_HOLD and the next one is queued, the body is already on its way into that one, while the sim still has the impact
+# freeze and the end of the first to play. Look only: the sim alone says when the next one starts and when it lands.
+var _look: FighterState = FighterState.new() # what is drawn meanwhile: this fighter, throwing the next one
+var _rolling: Dictionary = {}                # {"id", "fr": how far into its wind-up, "v": frames of it a tick} or empty
+var _joined: Dictionary = {}                 # the real one has started: {"fr", "v"} it was joined at
+# A few more on a man who is already out (FightSim._after_ko_punches): look only, on the ragdoll he is by now.
+var _ko_n: int = -1                          # the strike (_strike_n) that did it, -1 while he is still in the fight
+var _after: Dictionary = {}                  # the one on its way now: {"n", "part", "on": it gets there, "done"}
+var _held: bool = false                      # the punch on its way is one he keeps to himself (_after_held)
+var _held_id: int = MoveDB.NONE
+var _held_ticks: int = 0
+var _after_bend: float = 0.0                 # how far he bends over after him (rad)
+var _after_in: Vector3 = Vector3.ZERO        # m he has gone in after him, on top of where the sim has him
+var _raw_id: int = -1                        # the sim's strike a frame ago...
+var _raw_ticks: int = 0
+var _home_t: float = 0.0                     # ...and ticks since it met something (or missed)
 var _key_rot: Vector3 = Vector3.ZERO
 var _key_off: Vector3 = Vector3.ZERO
 var _key_rot_v: Vector3 = Vector3.ZERO    # how fast those two are changing (per second): the next strike carries on with it
@@ -846,6 +872,14 @@ func reset_pose(world_pos: Vector3, facing_target: Vector3) -> void:
 	_ball = {"lead": 0.0, "rear": 0.0}
 	_strike_id = -1
 	_strike_n = 0
+	_rolling = {}
+	_joined = {}
+	_raw_id = -1
+	_ko_n = -1
+	_after = {}
+	_held = false
+	_after_bend = 0.0
+	_after_in = Vector3.ZERO
 	_other_leg = {}
 	_leg_gone = ""
 	_stood_on = ""
@@ -915,7 +949,23 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 	_again = {}
 	sim_state = f
 	_track_reaction(f)
-	_track_outcome(f)
+	var od: FighterState = _opp_state()
+	if od == null or od.is_ko == 0 or f.is_ko == 1:
+		_ko_n = -1
+		_after_in = Vector3.ZERO
+	elif _ko_n < 0:
+		_ko_n = _strike_n
+	if _ko_n >= 0:
+		var him: Vector3 = _after_moves(delta, world_pos, opp_pos)
+		world_pos += _after_in
+		opp_pos = him
+	var drawn: FighterState = _roll_on(f, alpha, delta)
+	if _after_held(f, drawn): # nobody left where it would go: it stays home
+		if drawn == f:
+			_look.copy_from(f)
+			drawn = _look
+		drawn.move_id = MoveDB.NONE
+	_track_outcome(drawn)
 	if not _gu.is_empty() and not (f.is_ko == 0 and ((f.kd_timer > 0 and f.kd_kind != 1) or (f.kd_timer == 0 and f.slip_timer > 0))):
 		# Up: from here the rig stands where he got up, and walks from there to where the sim has him.
 		if bool(_gu["walks"]) and f.is_ko == 0:
@@ -981,7 +1031,8 @@ func update_visual(f: FighterState, world_pos: Vector3, opp_pos: Vector3, alpha:
 			_begin_ragdoll_blend() # saved by the bell: up quickly
 			_blend_time = BELL_BLEND_TIME
 
-	_pose(f, alpha, delta, down, getting_up)
+	_pose(drawn, alpha, delta, down, getting_up)
+	_after_lands(drawn)
 	if _getup_active and _rag_blend < 0.0 and delta > 0.0:
 		for part_g: String in RAG_MASSES:
 			var goal: Transform3D = _part_goal(part_g)
@@ -1479,6 +1530,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			rear_hand += Vector3(0, -0.08, 0) * wince
 	_wince_now = wince
 
+	if _after_bend > 0.001: # over a man who is going down: from the hips, the knees giving
+		rot.x -= _after_bend
+		off += Vector3(0, -0.16, 0.12) * _after_bend
+
 	# ---- stumble on damaged legs: the knee gives, he dips and lurches forward
 	# (a leg sweep's stumble is longer and deeper: the leg was taken, not just tired)
 	if f.stumble > _stumble_prev:
@@ -1562,8 +1617,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 	if f.move_id != MoveDB.NONE:
 		striking = true
 		var m: Dictionary = MoveDB.get_move(f.move_id)
-		var pace: float = _wind_pace(f, m) # move frames per frame
-		var fm: float = _shown_frame(f, m, alpha)
+		var pace: float = _drawn_pace(f, m, alpha) # move frames per frame
+		var fm: float = _drawn_frame(f, m, alpha)
 		# The look of the strike comes from its key poses in StrikePoses.gd, stretched to the
 		# sim's frames (presentation only: the sim alone decides when it lands).
 		var wu: float = float(m["windup"])
@@ -2797,6 +2852,99 @@ static func _wind_pace(f: FighterState, m: Dictionary) -> float:
 	return float(wu - 1) / float(maxi(1, ceili(float(wu * f.move_windup_pm) / 1000.0) - 1))
 
 
+## What is drawn this frame: `f` as the sim has it, or him already going into the punch he has queued.
+func _roll_on(f: FighterState, alpha: float, delta: float) -> FighterState:
+	var ticks: float = delta * 60.0
+	if f.move_id != _raw_id or f.move_ticks < _raw_ticks: # another strike (or none)
+		_joined = {}
+		if not _rolling.is_empty() and int(_rolling["id"]) == f.move_id and f.move_frame < int(MoveDB.get_move(f.move_id)["windup"]):
+			var v: float = _rolling["v"]
+			_joined = {"fr": float(_rolling["fr"]) + v * (ticks - alpha), "v": v}
+		elif not _rolling.is_empty():
+			_strike_ticks = 1 << 30 # something else came of it: carries on from wherever he is now
+		_rolling = {}
+		_home_t = 0.0
+	_raw_id = f.move_id
+	_raw_ticks = f.move_ticks
+	if f.move_id == MoveDB.NONE or f.move_hit_done == 0:
+		_home_t = 0.0
+		return f
+	_home_t += ticks
+	var next: int = f.buffered_move
+	var goes: bool = MoveDB.is_punch(f.move_id) and f.move_connected == 1 and next != MoveDB.NONE and MoveDB.is_punch(next) and f.buffer_frames > 0 \
+		and f.hitstun == 0 and f.kd_timer == 0 and f.is_ko == 0
+	if not goes:
+		if not _rolling.is_empty(): # called off (the guard went up): his hands come home from there
+			_look.copy_from(f)
+			_look.move_id = MoveDB.NONE
+			return _look
+		return f
+	var fl: int = MoveDB.flow(f.move_id, next)
+	if fl == MoveDB.FLOW_AWKWARD:
+		return f
+	var m: Dictionary = MoveDB.get_move(next)
+	var wu: float = float(m["windup"])
+	if _rolling.is_empty():
+		var m0: Dictionary = MoveDB.get_move(f.move_id)
+		var after: int = (Cfg.PUNCH_CHAIN_ON_HIT if f.landed_last == 1 else Cfg.PUNCH_CHAIN_ON_BLOCK)[fl]
+		if after < 0:
+			return f
+		var left: float = float(int(m0["windup"]) + int(m0["active"]) + after - f.move_frame) # until it can cut in
+		if _home_t < 4.0:
+			left += maxf(0.0, ROLL_FREEZE - _home_t) # (the impact freeze)
+		if left > ROLL_MOST or _home_t < ROLL_HOLD:
+			return f
+		_strike_ticks = 1 << 30 # (also when it is the same punch again)
+		var pm: int = FightSim._punch_chain_windup(next, fl, 0)
+		_rolling = {"id": next, "fr": 0.0, "v": ROLL_EASY * (wu - 1.0) / maxf(4.0, left + ceilf(wu * float(pm) * 0.001) - 1.0), "pm": pm}
+	else:
+		_rolling["fr"] = minf(float(_rolling["fr"]) + float(_rolling["v"]) * ticks, wu * ROLL_AS_FAR)
+	var o: FighterState = _opp_state()
+	_look.copy_from(f)
+	_look.move_id = next
+	_look.move_frame = 0
+	_look.move_ticks = 0
+	_look.move_windup_pm = int(_rolling["pm"])
+	_look.move_flow = fl
+	_look.move_hit_done = 0
+	_look.move_connected = 0
+	_look.move_missed = 0
+	_look.move_feint = 0
+	_look.move_way = GuardCover.STOPPED
+	_look.move_step = 0
+	_look.move_aim_x = o.seen_x if o != null else 0
+	_look.move_aim_y = o.seen_y if o != null else 0
+	return _look
+
+
+## _shown_frame, for a punch he has rolled into: from how far along it already was, up to the same place at the same time.
+func _drawn_frame(f: FighterState, m: Dictionary, alpha: float) -> float:
+	if f == _look:
+		return float(_rolling["fr"]) if not _rolling.is_empty() else 0.0
+	if _joined.is_empty() or f.move_frame >= int(m["windup"]):
+		return _shown_frame(f, m, alpha)
+	return _join_at(f, m, (maxf(0.0, float(f.move_ticks) - 1.0 + alpha)))
+
+
+func _drawn_pace(f: FighterState, m: Dictionary, alpha: float) -> float:
+	if f == _look:
+		return float(_rolling["v"]) if not _rolling.is_empty() else 1.0
+	if _joined.is_empty() or f.move_frame >= int(m["windup"]):
+		return _wind_pace(f, m)
+	var t: float = maxf(0.0, float(f.move_ticks) - 1.0 + alpha)
+	return maxf(0.1, _join_at(f, m, t + 0.5) - _join_at(f, m, t - 0.5))
+
+
+## `t`: ticks since the sim started it. Leaves at the speed it came in with, and runs into the contact frames at theirs.
+func _join_at(f: FighterState, m: Dictionary, t: float) -> float:
+	var wu: float = float(m["windup"])
+	var all: float = maxf(1.0, ceilf(wu * float(f.move_windup_pm) * 0.001) - 1.0)
+	var y: float = clampf(t / all, -0.2, 1.0)
+	var from: float = _joined["fr"]
+	return from * (2.0 * y * y * y - 3.0 * y * y + 1.0) + float(_joined["v"]) * all * (y * y * y - 2.0 * y * y + y) \
+		+ (wu - 1.0) * (3.0 * y * y - 2.0 * y * y * y) + ROLL_ARRIVES * all * (y * y * y - y * y) + maxf(0.0, t - all)
+
+
 ## What the current strike will do, for the look: {"mode": OUT_*, "shortfall": metres it falls
 ## short, "impact_dist": centre distance expected at impact (m)}. `fm` is the move's fractional
 ## frame. Uses the sim's answer once there is one, otherwise predicts it from the sim state the
@@ -2815,7 +2963,7 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 	# worked out exactly as FightSim._phase_movement applies it (integer mm per tick).
 	var wind_ticks: int = maxi(1, int(wu) * f.move_windup_pm / 1000)
 	var lunge_left: float = 0.0
-	var lunge_mm: int = int(m["lunge_mm"]) + (Cfg.MOMENTUM_TEEP_LUNGE_MM if f.move_surge != 0 else 0)
+	var lunge_mm: int = int(m["lunge_mm"]) + (Cfg.MOMENTUM_TEEP_LUNGE_MM if f.move_surge != 0 else 0) + f.move_step
 	if lunge_mm > 0 and f.move_frame < int(wu) and f.hitstun == 0:
 		lunge_left = float((lunge_mm / wind_ticks) * maxi(0, wind_ticks - f.move_ticks))
 	var impact: float = maxf(dist - lunge_left, float(Cfg.MIN_SEPARATION_MM))
@@ -2857,7 +3005,179 @@ func _strike_plan(f: FighterState, m: Dictionary, fm: float) -> Dictionary:
 		# Capped: far out of range the strike just runs out of reach; pulling a leg back further
 		# than this folds the knee the wrong way (check_joints, knee at 1.8 m).
 		plan["shortfall"] = minf(maxf(impact + lean - range_mm, 0.0) * 0.001, SHORT_MAX) + SHORT_MARGIN
+	if _after_strike(f):
+		_after_plan(int(m["zone"]), plan)
 	return plan
+
+
+## Is this one of the punches he throws at a man who is already out?
+func _after_strike(f: FighterState) -> bool:
+	return _ko_n >= 0 and _strike_n > _ko_n and f.move_id != MoveDB.NONE and MoveDB.is_punch(f.move_id) and bool(opponent.call("is_ragdolled"))
+
+
+## Where it goes and whether it gets there: head or chest, whichever of them is still up where a fist can get at it.
+## Decided until it lands; one that can't get there stops short of him.
+func _after_plan(zone: int, plan: Dictionary) -> void:
+	var side: String = "lead" if int(MoveDB.get_move(_out_move)["limb"]) == MoveDB.LIMB_LEAD_HAND else "rear"
+	if int(_after.get("n", -1)) != _strike_n:
+		_after = {"n": _strike_n, "part": "head" if zone == MoveDB.ZONE_HEAD else "chest", "on": false, "done": false, "off": 0.0}
+		opponent.call("let_arms_through")
+	if _outcome == OUT_PENDING:
+		var got: Array = _after_best(side, _after["part"])
+		var best: float = got[1]
+		_after["part"] = got[0]
+		_after["on"] = best < (AFTER_REACH if _after_ticks() > 2.0 else AFTER_REACH_LAST)
+		_after["off"] = best
+	plan["zone"] = MoveDB.ZONE_HEAD if _after["part"] == "head" else MoveDB.ZONE_BODY
+	plan["way"] = GuardCover.STOPPED
+	plan["mode"] = OUT_HIT if bool(_after["on"]) else OUT_SHORT
+	plan["shortfall"] = 0.0 if bool(_after["on"]) else minf(float(_after["off"]), SHORT_MAX) + SHORT_MARGIN + 0.1
+
+
+## The part of him that hand can get at, and how much it lacks (m). It stays with `first` unless that is plainly out of reach.
+func _after_best(side: String, first: String) -> Array:
+	var from: Vector3 = _pivot.global_transform * (SHOULDER_LEAD if side == "lead" else SHOULDER_REAR)
+	var arm: float = (UPPER_ARM + FOREARM + GloveMesh.HAND) * _scale_of(self)
+	var best: float = INF
+	var goes_for: String = first
+	for part: String in [first, "chest" if first == "head" else "head"]:
+		var at: Vector3 = _after_where(part)
+		var over: float = maxf(0.0, from.distance_to(at) - (HEAD_RADIUS if part == "head" else RIBS_RADIUS) - arm) \
+			+ maxf(0.0, AFTER_LOWEST - at.y) * 4.0
+		if over < best - 0.08:
+			best = over
+			goes_for = part
+	return [goes_for, best]
+
+
+## A punch at a man who has gone down out of its reach: he sees that and keeps his hands home instead of hitting the air.
+## Can come at any moment before it is there, and holds for the rest of that punch.
+func _after_held(f: FighterState, drawn: FighterState) -> bool:
+	if f.move_id != _held_id or f.move_ticks < _held_ticks:
+		_held = false
+	_held_id = f.move_id
+	_held_ticks = f.move_ticks
+	if _ko_n < 0 or drawn.move_id == MoveDB.NONE or not MoveDB.is_punch(drawn.move_id) or not bool(opponent.call("is_ragdolled")):
+		return false
+	if _held or drawn.move_hit_done == 1 or (_strike_n <= _ko_n and f.move_hit_done == 1 and drawn == f): # (the last is the knockout itself)
+		return _held
+	var m: Dictionary = MoveDB.get_move(drawn.move_id)
+	var lacks: float = _after_best("lead" if int(m["limb"]) == MoveDB.LIMB_LEAD_HAND else "rear", "head" if int(m["zone"]) == MoveDB.ZONE_HEAD else "chest")[1]
+	lacks -= clampf(AFTER_IN - _after_in.length(), 0.0, AFTER_IN_SPEED * _after_ticks() / 60.0) # (he goes in after him meanwhile)
+	if lacks > AFTER_HOLD:
+		if drawn != f:
+			return true # (only rolling into it: looked at again when it starts)
+		_held = true
+		if not _after.is_empty():
+			_after["on"] = false
+	return _held
+
+
+## Ticks until the punch on its way at him is there.
+func _after_ticks() -> float:
+	if sim_state.move_id == MoveDB.NONE or sim_state.move_hit_done == 1:
+		return 6.0 if not _rolling.is_empty() else 0.0
+	return maxf(0.0, float(int(MoveDB.get_move(sim_state.move_id)["windup"]) * sim_state.move_windup_pm) * 0.001 + 1.0 - float(sim_state.move_ticks))
+
+
+## Where that part of him will be when it is: he is falling.
+func _after_where(part: String) -> Vector3:
+	var node: Node3D = opponent.call("part_node", part)
+	var t: float = minf(_after_ticks(), 8.0) / 60.0
+	var v: Vector3 = (node as RigidBody3D).linear_velocity if node is RigidBody3D else Vector3.ZERO
+	return node.global_position + v * t + Vector3.DOWN * 2.5 * t * t
+
+
+## How far he can go in that way before their hips meet.
+func _after_room(world_pos: Vector3, way: Vector3) -> float:
+	var hips: Vector3 = (opponent.call("part_node", "pelvis") as Node3D).global_position
+	return (hips - world_pos).dot(way.normalized()) - AFTER_HIPS * _scale_of(self)
+
+## He goes with the man he is hitting: turns to where that one is by now, in after him and down over him. Returns where
+## he looks for him.
+func _after_moves(delta: float, world_pos: Vector3, opp_pos: Vector3) -> Vector3:
+	var hitting: bool = _strike_n > _ko_n and sim_state.move_id != MoveDB.NONE and not _held and bool(opponent.call("is_ragdolled"))
+	var bend: float = 0.0
+	if hitting:
+		var at: Vector3 = _after_where(_after.get("part", "head"))
+		var to: Vector3 = (at - world_pos) * Vector3(1, 0, 1)
+		if at.y > AFTER_LOWEST * 0.8:
+			bend = clampf((SHOULDER_UP * _scale_of(self) - at.y) * 1.3, 0.0, AFTER_BEND)
+			var want: Vector3 = to.normalized() * clampf(minf(to.length() - AFTER_STANDS * _scale_of(self), _after_room(world_pos, to)), 0.0, AFTER_IN)
+			if want.length() > _after_in.length():
+				_after_in = _after_in.move_toward(want, AFTER_IN_SPEED * delta)
+	# A man who sags on the spot comes at him hips first: he gives way instead of standing in him.
+	if _strike_n > _ko_n and bool(opponent.call("is_ragdolled")):
+		var hips: Vector3 = (opponent.call("part_node", "pelvis") as Node3D).global_position
+		var from: Vector3 = (world_pos - hips) * Vector3(1, 0, 1)
+		var gap: float = (from + _after_in).length()
+		# (Once he is done he clears out half a step, or that one folds up over his front knee.)
+		var room: float = (AFTER_HIPS if hitting else AFTER_CLEAR) * _scale_of(self)
+		if (opponent.call("part_node", "head") as Node3D).global_position.y > AFTER_LOWEST and gap < room and from.length() > 0.05:
+			var back: Vector3 = _after_in.move_toward(_after_in + from.normalized() * (room - gap), AFTER_BACK_SPEED * delta).limit_length(AFTER_IN)
+			var at_x: int = int((world_pos.x + back.x) * 1000.0)
+			var at_y: int = int((world_pos.z + back.z) * 1000.0)
+			if Cage.gap(at_x, at_y) >= mini(AFTER_FENCE_MM, Cage.gap(int(world_pos.x * 1000.0), int(world_pos.z * 1000.0))): # (not into the fence)
+				_after_in = back
+	_after_bend = lerpf(_after_bend, bend, 1.0 - exp(-(16.0 if bend > _after_bend else 3.5) * delta))
+	if _strike_n <= _ko_n or not bool(opponent.call("is_ragdolled")):
+		return opp_pos
+	var him: Vector3 = opponent.call("ragdoll_focus")
+	return opp_pos.lerp(Vector3(him.x, opp_pos.y, him.z), 0.7)
+
+
+## The glove is on him: he gives where it lands, as much as a limp man would.
+func _after_lands(f: FighterState) -> void:
+	if _after.is_empty() or int(_after["n"]) != _strike_n or bool(_after["done"]) or _outcome != OUT_HIT or not _after_strike(f):
+		return
+	if not bool(_after["on"]) or f.move_frame > int(MoveDB.get_move(f.move_id)["windup"]) + int(MoveDB.get_move(f.move_id)["active"]) + 1:
+		_after["done"] = true
+		_after["on"] = false # he went down out of its way
+		return
+	var side: String = "lead" if int(MoveDB.get_move(f.move_id)["limb"]) == MoveDB.LIMB_LEAD_HAND else "rear"
+	var glove: Vector3 = part_node(side + "_glove").global_position
+	var at: Vector3 = (opponent.call("part_node", _after["part"]) as Node3D).global_position
+	var gap: float = glove.distance_to(at) - (HEAD_RADIUS if _after["part"] == "head" else RIBS_RADIUS) * _scale_of(opponent) - GLOVE_RADIUS * _scale_of(self)
+	if gap > AFTER_TOUCH:
+		return
+	_after["done"] = true
+	var way: Vector3 = (_part_vel.get(side + "_fore", Vector3.ZERO) as Vector3)
+	if way.length() < 0.5:
+		way = at - glove
+	opponent.call("after_blow", _after["part"], glove.lerp(at, 0.5), way.normalized(), float(MoveDB.get_move(f.move_id)["damage"]))
+
+
+## Did the last of them get there? (For the camera.)
+func after_landed() -> bool:
+	return not _held and not _after.is_empty() and bool(_after["on"])
+
+
+## The other man is still punching: his arms go by their own rules (after_blow), not as bars that sweep him aside.
+func let_arms_through() -> void:
+	if _ragdoll == null or opponent == null:
+		return
+	var limbs: Dictionary = opponent.get("_limb_colliders")
+	for part: String in limbs:
+		if part.ends_with("_upper") or part.ends_with("_fore") or part.ends_with("_glove"):
+			for mine: String in _rag_bodies:
+				if [_rag_bodies[mine], limbs[part]] not in _pending_pairs:
+					(_rag_bodies[mine] as RigidBody3D).add_collision_exception_with(limbs[part])
+					_pending_pairs.append([_rag_bodies[mine], limbs[part]])
+	_arm_in = AFTER_ARM_IN
+
+
+## Hit when he is already out: nobody is holding him together, so the part it lands on goes, and the rest follows.
+func after_blow(part: String, at: Vector3, way: Vector3, damage: float) -> void:
+	if _ragdoll == null or not _rag_bodies.has(part):
+		return
+	var rb: RigidBody3D = _rag_bodies[part]
+	var hard: float = clampf(damage / 60.0, 0.5, 1.4) * (0.45 if sim_state != null and sim_state.ko_stumble > 0 else 1.0)
+	var goes: float = (AFTER_HEAD_GOES if part == "head" else AFTER_BODY_GOES) * hard
+	goes = clampf(goes - maxf(0.0, rb.linear_velocity.dot(way)) * 0.5, 0.0, goes) # (not on and on: he is going that way already)
+	rb.apply_impulse(way * goes * rb.mass, at - rb.global_position)
+	if part == "head":
+		var chest: RigidBody3D = _rag_bodies["chest"]
+		chest.apply_central_impulse(way * goes * 0.12 * chest.mass)
 
 
 ## Where the head would be with the sim's head at `h` (world): an evaded strike goes through where it
@@ -3483,7 +3803,7 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	if limb > MoveDB.LIMB_REAR_HAND:
 		return {}
 	var wu: float = float(m["windup"])
-	var fm: float = _shown_frame(f, m, alpha)
+	var fm: float = _drawn_frame(f, m, alpha)
 	fm = maxf(fm, _fm_shown)
 	var sc: float = StrikePoses.clock(fm, wu, float(m["active"]), float(m["recovery"]))
 	var w: float = _aim_weight(sc)
@@ -3500,7 +3820,7 @@ func _punch_aim(f: FighterState, alpha: float, rot: Vector3, off: Vector3) -> Di
 	var piv: Transform3D = _body.global_transform * Transform3D(Basis.from_euler(rot), Vector3(0, HIP_Y, 0) + off)
 	# The arm root, turned with the shoulders (as _pose places it).
 	var sh: Vector3 = Basis(Vector3.UP, _shoulder_turn(rot.y)) * (SHOULDER_LEAD if side == "lead" else SHOULDER_REAR)
-	var tp: Array = _plan_target(int(m["zone"]), plan, piv * sh)
+	var tp: Array = _plan_target(int(plan.get("zone", m["zone"])), plan, piv * sh)
 	var target: Vector3 = tp[0]
 	var radius: float = tp[1]
 	var t_local: Vector3 = piv.affine_inverse() * target
@@ -4761,6 +5081,24 @@ func _init_self_collision() -> void:
 				_pending_pairs.append([_rag_bodies[na], limbs[part]])
 
 
+var _arm_in: float = 0.0        # s the other man's punching arm still has before it is solid to him again (let_arms_through)
+const AFTER_ARM_IN: float = 0.45
+const AFTER_LOWEST: float = 0.62       # m: nothing is thrown down at a head or chest lower than this
+const AFTER_REACH: float = 0.12        # m his arm may be short of it before he moves: he goes in and down after it
+const AFTER_REACH_LAST: float = 0.04   # ...and as it gets there
+const AFTER_TOUCH: float = 0.05        # m between glove and man that is still a touch
+const AFTER_BEND: float = 0.75         # rad he bends over, at most
+const SHOULDER_UP: float = 1.42        # m
+const AFTER_STANDS: float = 0.62       # m he keeps from the man he is hitting
+const AFTER_IN: float = 0.35           # m he goes in after him, at most...
+const AFTER_IN_SPEED: float = 1.9      # ...and how fast (m/s)
+const AFTER_HIPS: float = 0.5          # m between their hips, while the other one is still up...
+const AFTER_HOLD: float = 0.14         # m short of him: a punch that would end further off than this is not thrown at all
+const AFTER_CLEAR: float = 0.85        # ...and once he has stopped
+const AFTER_FENCE_MM: int = 600        # he backs no nearer to the fence than this
+const AFTER_BACK_SPEED: float = 0.9    # ...and how fast he gives way to keep it (m/s)
+const AFTER_HEAD_GOES: float = 1.9     # m/s a limp head is given by a middling punch...
+const AFTER_BODY_GOES: float = 0.7     # ...and a chest
 const RAG_FRICTION: float = 0.9
 const LIMB_DOWN: float = 0.3                  # m: a shin or forearm higher than this isn't lying down yet
 const SEAT_FROM: float = 0.35                 # s after he goes over...
@@ -4778,13 +5116,15 @@ func _is_jointed(a: String, b: String) -> bool:
 
 ## Re-enable collision between parts as soon as they've separated.
 func _update_self_collision() -> void:
+	_arm_in = maxf(0.0, _arm_in - get_physics_process_delta_time())
 	var passing: bool = _rag_time < STRIKE_PASSES_FOR
 	var keep: Array = []
 	for pair: Array in _pending_pairs:
 		var ra: RigidBody3D = pair[0]
 		var rb: PhysicsBody3D = pair[1]
 		var down: bool = pair.size() > 2 and _step.has("down") and String(_step.get("leg", "")) == String(pair[2])
-		if not down and _capsule_gap(ra, rb) > (STRIKE_PASSES if passing and rb is AnimatableBody3D else 0.02):
+		var arm_in: bool = _arm_in > 0.0 and rb is AnimatableBody3D
+		if not down and not arm_in and _capsule_gap(ra, rb) > (STRIKE_PASSES if passing and rb is AnimatableBody3D else 0.02):
 			ra.remove_collision_exception_with(rb)
 		else:
 			keep.append(pair)

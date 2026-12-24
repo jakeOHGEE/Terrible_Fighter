@@ -816,6 +816,10 @@ func _on_event(e: Dictionary) -> void:
 			_summary_delay = float(e.get("delayed", 0)) / 60.0
 			_kick_camera(int(e["fighter"]), 2.2)
 			_drop(int(e["fighter"]))
+		"after_strike": # (he is out already: no number, no flash, and it changes nothing)
+			if _rigs[int(e["attacker"])].after_landed():
+				_kick_camera(int(e["defender"]), 0.3)
+			_hold_summary(SUMMARY_AFTER_LAST)
 		"round_end":
 			if sim.state.winner == -1:
 				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
@@ -1918,6 +1922,9 @@ func _state_text(f: FighterState) -> String:
 
 ## Post-fight screen with the result, stats and the judges' cards (shown a moment after the end
 ## so the finish itself can be seen).
+const SUMMARY_AFTER_LAST: float = 1.5 # s it waits after the last punch he throws at a man who is already out
+var _summary_in: Tween = null
+var _summary_wait: float = 0.0
 var _summary_delay: float = 0.0 # extra wait before the fight summary (a delayed KO still on his feet)
 
 
@@ -1930,9 +1937,21 @@ func _show_summary() -> void:
 	p.modulate.a = 0.0
 	_hud_layer.add_child(p)
 	_summary = p
-	var tw: Tween = create_tween()
-	tw.tween_property(p, "modulate:a", 1.0, 0.4).set_delay(1.6 + _summary_delay)
+	_summary_in = null
+	_hold_summary(1.6 + _summary_delay)
 	_summary_delay = 0.0
+
+
+## The summary comes up `secs` from now, or when it was going to if that is later.
+func _hold_summary(secs: float) -> void:
+	if _summary == null:
+		return
+	if _summary_in != null:
+		secs = maxf(secs, _summary_wait - _summary_in.get_total_elapsed_time())
+		_summary_in.kill()
+	_summary_wait = secs
+	_summary_in = create_tween()
+	_summary_in.tween_property(_summary, "modulate:a", 1.0, 0.4).set_delay(secs)
 
 
 func _message(text: String, col: Color, frames: int = MESSAGE_FRAMES) -> void:

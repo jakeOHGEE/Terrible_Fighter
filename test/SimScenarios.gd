@@ -3856,8 +3856,18 @@ static func test_hurt_wears_off_and_is_saved() -> String:
 
 static func test_brawl_replays_and_rolls_back() -> String:
 	# Both swinging at close range all the time: same inputs, same fight, also from a saved state.
+	# (Several brawls: in any one of them it is chance whether somebody punches through a shot.)
+	var through: int = 0
+	for sd: int in [4242, 4243, 4244, 4245]:
+		var r: Array = _brawl_twice(sd)
+		if r[0] != "":
+			return r[0]
+		through += int(r[1])
+	return "" if through > 0 else "nobody ever punched through anything: the test isn't testing it"
+
+
+static func _brawl_twice(s: int) -> Array:
 	var inputs: Array[PackedInt64Array] = [PackedInt64Array(), PackedInt64Array()]
-	var s: int = 4242
 	for k: int in 900:
 		for i: int in 2:
 			s = SimRng.next(s)
@@ -3879,8 +3889,8 @@ static func test_brawl_replays_and_rolls_back() -> String:
 				two.step(inputs[0][j], inputs[1][j])
 			two.state.copy_from(saved)
 		if one.state.checksum() != two.state.checksum():
-			return "the two fights came apart on frame %d" % k
-	return "" if through > 0 else "nobody ever punched through anything: the test isn't testing it"
+			return ["the two fights came apart on frame %d" % k, through]
+	return ["", through]
 
 
 static func test_reaction_priority() -> String:
@@ -6266,3 +6276,187 @@ static func test_off_balance_is_copied_and_hashed() -> String:
 		if a.state.checksum() != b.state.checksum():
 			return "the copy went its own way on frame %d" % k
 	return ""
+
+# --------------------------------------------------------------------------- punching flow (AGENT_NOTES "Punching flow")
+
+## Throws `chain` as fast as a queue takes it, at a man who does `other` (held) once hit. Returns
+## [frames of the contacts (hit or blocked), all events, sim].
+static func _throws(chain: Array, distance: int, other: int = 0) -> Array:
+	var sim: FightSim = make_sim(distance)
+	var i: int = 0
+	var at: Array[int] = []
+	var all: Array[Dictionary] = []
+	for k: int in 40 * chain.size():
+		var press: int = chain[i] if k % 2 == 0 and i < chain.size() and sim.fighter(0).buffered_move == MoveDB.NONE else 0
+		for e: Dictionary in sim.step(press, other if not at.is_empty() else 0):
+			e["k"] = k
+			all.append(e)
+			if e["type"] == "strike_start" and int(e["fighter"]) == 0:
+				i += 1
+			elif (e["type"] == "hit" or e["type"] == "blocked") and int(e.get("attacker", 1 - int(e.get("defender", 1)))) == 0:
+				at.append(k)
+	return [at, all, sim]
+
+
+static func test_punches_roll_into_punches() -> String:
+	for c: Array in [["jab, cross, hook, cross", [FightInput.LEAD, FightInput.REAR, HOOK, FightInput.REAR]],
+			["jab, jab, cross", [FightInput.LEAD, FightInput.LEAD, FightInput.REAR]],
+			["cross, hook", [FightInput.REAR, HOOK]]]:
+		var at: Array = _throws(c[1], 760)[0]
+		if at.size() < 2:
+			return "%s: only %d of them got there" % [c[0], at.size()]
+		for i: int in range(1, at.size()):
+			var gap: int = at[i] - at[i - 1]
+			if gap > 18:
+				return "%s: %d frames from one landing to the next, a pause" % [c[0], gap]
+			if gap < 9:
+				return "%s: %d frames from one landing to the next, a machine gun" % [c[0], gap]
+	return ""
+
+
+static func test_a_lone_punch_is_as_it_was() -> String:
+	# Only a punch behind a punch is quicker: one on its own keeps its whole wind-up and power.
+	var sim: FightSim = make_sim(850)
+	run(sim, 2, {1: FightInput.REAR}, {})
+	var f: FighterState = sim.fighter(0)
+	if f.move_windup_pm != 1000 or f.move_power_pm != 1000 or f.move_step != 0:
+		return "a lone cross: wind-up %d, power %d, step %d" % [f.move_windup_pm, f.move_power_pm, f.move_step]
+	return ""
+
+
+static func test_a_rushed_punch_has_less_behind_it_than_a_set_one() -> String:
+	var quick: int = FightSim._punch_chain_windup(MoveDB.CROSS, MoveDB.FLOW_NATURAL, 0)
+	var set_: int = FightSim._punch_chain_windup(MoveDB.CROSS, MoveDB.FLOW_NATURAL, Cfg.PUNCH_CHAIN_SET_FRAMES)
+	if not (quick < set_ and set_ < 1000):
+		return "wind-ups: straight behind the last one %d, set %d" % [quick, set_]
+	var awkward: int = FightSim._punch_chain_windup(MoveDB.CROSS, MoveDB.FLOW_AWKWARD, 0)
+	return "" if awkward > 1000 else "an awkward pair is still slower than a lone punch (%d)" % awkward
+
+
+static func test_a_follow_up_goes_in_after_him() -> String:
+	var stepped: int = 0
+	var sim: FightSim = make_sim(960)
+	var i: int = 0
+	for k: int in 90:
+		var press: int = [FightInput.REAR, HOOK][i] if k % 2 == 0 and i < 2 and sim.fighter(0).buffered_move == MoveDB.NONE else 0
+		for e: Dictionary in sim.step(press, 0):
+			if e["type"] == "strike_start":
+				i += 1
+		stepped = maxi(stepped, sim.fighter(0).move_step)
+	if stepped > Cfg.PUNCH_CHAIN_STEP_MM:
+		return "steps in %d mm, more than he may" % stepped
+	if stepped == 0:
+		return "a landed cross knocks him back: the hook behind it should go in after him"
+	return ""
+
+
+static func test_a_combination_does_not_hold_a_guard_down() -> String:
+	# He holds his guard from the first clean hit on: it is up again before long, whatever is thrown.
+	for chain: Array in [[FightInput.LEAD, FightInput.REAR, HOOK, FightInput.REAR, HOOK, FightInput.REAR],
+			[FightInput.REAR, HOOK, FightInput.REAR, HOOK, FightInput.REAR, HOOK]]:
+		var r: Array = _throws(chain, 760, FightInput.BLOCK)
+		var clean: int = 0
+		var blocked: bool = false
+		for e: Dictionary in r[1]:
+			if e["type"] == "knockdown" or e["type"] == "blocked":
+				blocked = e["type"] == "blocked"
+				break
+			if e["type"] == "hit" and int(e["attacker"]) == 0:
+				clean += 1
+		if not blocked or clean > 4:
+			return "%d clean ones before he stops one" % clean
+	return ""
+
+
+static func test_a_press_behind_the_guard_is_kept() -> String:
+	# Pressed while his guard soaks one up: it comes out as soon as he can, and sooner than from a standing start.
+	var sim: FightSim = make_sim(850)
+	var d: FighterState = sim.fighter(1)
+	var pressed: bool = false
+	for k: int in 80:
+		var b: int = FightInput.BLOCK
+		if d.blockstun > 0 and not pressed:
+			b |= FightInput.LEAD
+			pressed = true
+		elif pressed:
+			b = 0
+		sim.step(FightInput.REAR if k == 2 else 0, b)
+		if pressed and d.move_id != MoveDB.NONE:
+			return "" if d.move_windup_pm < 1000 else "the answer off a block should be quicker (%d)" % d.move_windup_pm
+	return "his answer never came" if pressed else "nothing was blocked"
+
+
+## A knockout by a counter, with nothing more pressed yet (seed 777: he drops at once).
+static func _knocked_out(delayed: bool) -> FightSim:
+	for sd: int in 200:
+		var r: Array = _counter_ko(sd)
+		var sim: FightSim = r[0]
+		if sim.state.winner == 0 and (sim.fighter(1).ko_stumble > 0) == delayed:
+			return sim
+	return null
+
+
+static func test_punches_after_a_knockout_change_nothing() -> String:
+	for delayed: bool in [false, true]:
+		var sim: FightSim = _knocked_out(delayed)
+		var st: FightState = sim.state
+		var a: FighterState = sim.fighter(0)
+		var d: FighterState = sim.fighter(1)
+		var was: Array = [st.winner, st.result, st.frame, st.rng_state, st.stats.duplicate(), st.cards.duplicate(), a.stamina, a.max_stamina, a.hp_head, d.hp_head, d.hp_body, d.hp_legs, d.knockdowns]
+		var after: int = 0
+		for k: int in 200:
+			# Both hammer every button there is.
+			var b: int = ([FightInput.LEAD, FightInput.REAR, HOOK, FightInput.KICK_REAR][(k / 2) % 4]) if k % 2 == 0 else 0
+			for e: Dictionary in sim.step(b, b):
+				if e["type"] == "after_strike":
+					after += 1
+					if int(e["attacker"]) != 0:
+						return "the man who is out threw one"
+				elif e["type"] != "ko_fall":
+					return "after the knockout: %s" % e["type"]
+			if d.move_id != MoveDB.NONE or (a.move_id != MoveDB.NONE and k > 30 and MoveDB.is_kick(a.move_id)):
+				return "punches only, and only the winner's"
+		if after < 1 or after > Cfg.AFTER_KO_PUNCHES:
+			return "%d punches after the knockout" % after
+		if was != [st.winner, st.result, st.frame, st.rng_state, st.stats, st.cards, a.stamina, a.max_stamina, a.hp_head, d.hp_head, d.hp_body, d.hp_legs, d.knockdowns]:
+			return "they changed something that counts"
+		if st.after_ko != 0 or a.move_id != MoveDB.NONE:
+			return "he should have stopped by now"
+	return ""
+
+
+static func test_punches_after_a_knockout_replay_and_roll_back() -> String:
+	var one: FightSim = _knocked_out(false)
+	var two: FightSim = FightSim.new(1)
+	two.state.copy_from(one.state)
+	for k: int in 120:
+		var b: int = [FightInput.LEAD, FightInput.REAR][(k / 2) % 2] if k % 2 == 0 else 0
+		one.step(b, 0)
+		two.step(b, 0)
+		if k == 12:
+			var saved: Object = two.state.duplicate_state()
+			for j: int in 9:
+				two.step(HOOK if j % 2 == 0 else 0, 0)
+			two.state.copy_from(saved)
+		if one.state.checksum() != two.state.checksum():
+			return "came apart on frame %d" % k
+	var c: int = one.state.checksum()
+	one.state.after_ko += 1
+	return "" if one.state.checksum() != c else "after_ko belongs in the checksum"
+
+
+static func test_the_cpu_goes_on_for_a_moment_and_stops() -> String:
+	var some: int = 0
+	for sd: int in 30:
+		var sim: FightSim = _knocked_out(false)
+		var ai: DummyAI = DummyAI.new(sd + 1)
+		ai.level = DummyAI.LEVEL_CONTENDER
+		var n: int = 0
+		for k: int in 160:
+			for e: Dictionary in sim.step(ai.think(sim.state, 0, DummyAI.MODE_SPAR), 0):
+				if e["type"] == "after_strike":
+					n += 1
+		if n > 3 or sim.fighter(0).move_id != MoveDB.NONE:
+			return "seed %d: %d more, or it never stopped" % [sd, n]
+		some += 1 if n > 0 else 0
+	return "" if some >= 8 and some <= 28 else "it goes on after %d of 30 knockouts" % some

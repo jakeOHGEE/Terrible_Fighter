@@ -39,7 +39,7 @@ func fighter(i: int) -> FighterState:
 func step(p1_input: int, p2_input: int) -> Array[Dictionary]:
 	var events: Array[Dictionary] = []
 	if state.winner != -1:
-		_phase_after_fight(events) # the result is final; what was under way just plays out
+		_phase_after_fight([p1_input, p2_input], events) # the result is final; what was under way just plays out
 		return events
 	state.frame += 1
 
@@ -139,13 +139,17 @@ func _phase_controls(i: int, buttons: int, events: Array[Dictionary]) -> void:
 				# Punches roll straight into kicks: the hips are already turning.
 				after = (Cfg.PUNCH_KICK_CANCEL_ON_CONNECT if f.move_connected == 1
 					else Cfg.PUNCH_KICK_CANCEL_ON_WHIFF)[fl]
+			elif _punch_into_punch(f.move_id, f.buffered_move):
+				# (landed_last: it went in. Connected without that: a guard stopped it.)
+				after = (Cfg.PUNCH_CHAIN_ON_WHIFF if f.move_connected == 0
+					else (Cfg.PUNCH_CHAIN_ON_HIT if f.landed_last == 1 else Cfg.PUNCH_CHAIN_ON_BLOCK))[fl]
 			if after >= 0:
 				if MoveDB.is_kick(f.move_id):
 					after += Cfg.CHAIN_KICK_EXTRA_FRAMES
 				var m0: Dictionary = MoveDB.get_move(f.move_id)
 				var into_recovery: int = f.move_frame - int(m0["windup"]) - int(m0["active"])
 				if into_recovery >= after:
-					_start_move(i, f.buffered_move, events, true)
+					_start_move(i, f.buffered_move, events, true, into_recovery - after)
 		if f.caught_age > 0 and f.move_id != MoveDB.NONE:
 			_guard_on_one_leg(f, buttons) # let go of: the guard stays up while the leg comes down
 		return
@@ -267,7 +271,31 @@ static func _punch_into_kick(prev: int, next: int) -> bool:
 	return prev != MoveDB.NONE and not MoveDB.is_kick(prev) and MoveDB.is_kick(next)
 
 
-func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel: bool) -> void:
+static func _punch_into_punch(prev: int, next: int) -> bool:
+	return prev != MoveDB.NONE and MoveDB.is_punch(prev) and MoveDB.is_punch(next)
+
+
+## Wind-up of a punch thrown behind another one, per mille of a fresh one. `beat`: frames since it could have gone.
+static func _punch_chain_windup(move_id: int, fl: int, beat: int) -> int:
+	var quick: int = Cfg.PUNCH_CHAIN_WINDUP_PERMILLE[fl]
+	var pm: int = quick + (Cfg.PUNCH_CHAIN_SET_WINDUP_PERMILLE[fl] - quick) * beat / Cfg.PUNCH_CHAIN_SET_FRAMES
+	var ticks: int = Cfg.PUNCH_CHAIN_MIN_TICKS_BENT if MoveDB.is_inside_strike(move_id) else Cfg.PUNCH_CHAIN_MIN_TICKS
+	return maxi(pm, ticks * 1000 / int(MoveDB.get_move(move_id)["windup"]))
+
+
+## How far a follow-up punch steps in: what the man in front of him has gone back (and is still sliding), no more than that.
+func _punch_chain_step(i: int, move_id: int) -> int:
+	var f: FighterState = fighter(i)
+	var o: FighterState = fighter(1 - i)
+	if f.vel_fwd < 0: # he is backing off
+		return 0
+	var away: int = CombatMath.isqrt(CombatMath.dist_sq(f.pos_x, f.pos_y, o.pos_x + o.push_x, o.pos_y + o.push_y))
+	var there: int = int(MoveDB.get_move(move_id)["range_mm"]) + int(MoveDB.get_move(move_id)["lunge_mm"]) - Cfg.PUNCH_CHAIN_STEP_SPARE_MM
+	return clampi(away - there, 0, Cfg.PUNCH_CHAIN_STEP_MM)
+
+
+## `beat`: how many frames after it could have cut in this one was thrown (strikes that wait for the last one to end: all of it).
+func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel: bool, beat: int = Cfg.PUNCH_CHAIN_SET_FRAMES) -> void:
 	var f: FighterState = fighter(i)
 	var move_id: int = requested_id
 	var too_close: bool = false
@@ -292,7 +320,16 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	var chained: bool = prev != MoveDB.NONE and (is_cancel or f.since_move <= Cfg.CHAIN_GAP_FRAMES)
 	f.move_flow = MoveDB.flow(prev, move_id) if chained else -1
 	f.move_windup_pm = Cfg.CHAIN_WINDUP_PERMILLE[f.move_flow] if chained else 1000
-	if chained and _punch_into_kick(prev, move_id) and f.move_flow != MoveDB.FLOW_AWKWARD:
+	f.move_step = 0
+	var rush: int = 0
+	if chained and _punch_into_punch(prev, move_id):
+		beat = mini(beat, Cfg.PUNCH_CHAIN_SET_FRAMES)
+		f.move_windup_pm = _punch_chain_windup(move_id, f.move_flow, beat)
+		if f.move_flow != MoveDB.FLOW_AWKWARD:
+			rush = (1000 - Cfg.PUNCH_CHAIN_RUSH_POWER_PERMILLE) * (Cfg.PUNCH_CHAIN_SET_FRAMES - beat) / Cfg.PUNCH_CHAIN_SET_FRAMES
+			if f.move_connected == 1:
+				f.move_step = _punch_chain_step(i, move_id)
+	elif chained and _punch_into_kick(prev, move_id) and f.move_flow != MoveDB.FLOW_AWKWARD:
 		f.move_windup_pm = Cfg.PUNCH_KICK_WINDUP_PERMILLE[f.move_flow]
 		if f.landed_last == 1:
 			f.move_windup_pm = f.move_windup_pm * Cfg.LANDED_PUNCH_KICK_WINDUP_PERMILLE / 1000
@@ -326,12 +363,15 @@ func _start_move(i: int, requested_id: int, events: Array[Dictionary], is_cancel
 	f.caught_age = 0
 	# Thrown from wherever the head is (sim/HeadMove.gd): a slip loads one hand, a kick has to gather
 	# his feet first, and the answer to a punch he timed his slip on comes sooner.
-	f.move_power_pm = HeadMove.punch_power(move_id, f.head_x, f.head_y)
+	f.move_power_pm = HeadMove.punch_power(move_id, f.head_x, f.head_y) * (1000 - rush) / 1000
 	if not MoveDB.is_punch(move_id):
 		f.move_windup_pm = f.move_windup_pm * (1000 + HeadMove.length(f.head_x, f.head_y) * Cfg.SLIP_KICK_WINDUP_PERMILLE / 1000) / 1000
 	elif f.counter_window > 0 and f.counter_sharp == 1:
 		f.move_windup_pm = f.move_windup_pm * Cfg.SHARP_WINDUP_PERMILLE / 1000
+	elif f.off_guard > 0 and not chained:
+		f.move_windup_pm = f.move_windup_pm * Cfg.GUARD_ANSWER_WINDUP_PERMILLE / 1000
 	f.counter_sharp = 0
+	f.off_guard = 0
 	# Fighting back hurt: slower and weaker here, less accurate and shorter in HeadMove (outcome, reach_of).
 	f.move_hurt = f.hurt_pm()
 	f.move_windup_pm = f.move_windup_pm * (1000 + f.move_hurt * Cfg.HURT_WINDUP_PERMILLE / 1000) / 1000
@@ -545,6 +585,7 @@ func _phase_movement(inputs: Array[int], events: Array[Dictionary]) -> void:
 			var w: int = mv["windup"]
 			if f.move_surge != 0:
 				lunge += Cfg.MOMENTUM_TEEP_LUNGE_MM # steps through the momentum teep
+			lunge += f.move_step # behind the punch before it
 			if lunge > 0 and f.move_frame < w and dist > Cfg.MIN_SEPARATION_MM:
 				var lunge_frames: int = maxi(1, w * f.move_windup_pm / 1000)
 				fwd += lunge / lunge_frames
@@ -1440,9 +1481,10 @@ func _stop_and_lock(d: FighterState, m: Dictionary, r: Dictionary, eff: int, gra
 		stun += Cfg.CAUGHT_EXTRA_STUN
 	if String(r.get("counter_kind", "")) == "stopped":
 		stun += Cfg.STOP_PRESSURE_STUN
-	d.combo_taken = d.combo_taken + 1 if d.hitstun > 0 else 1
+	d.combo_taken = d.combo_taken + 1 if d.hitstun > 0 or d.guard_lag > 0 else 1 # (in a row: his hands weren't back up yet)
+	d.off_guard = 0
 	d.hitstun = Reaction.lock_frames(stun, grade, d.combo_taken, counter, bool(m["kick"]))
-	d.guard_lag = Cfg.HURT_GUARD_LAG_MIN + Cfg.HURT_GUARD_LAG * Reaction.hurt_severity(eff) / 1000
+	d.guard_lag = Reaction.guard_lag(eff, 1 if counter else d.combo_taken)
 	d.move_id = MoveDB.NONE
 	d.move_frame = 0
 	d.caught_leg = 0 # a caught leg is let go when the punch lands
@@ -1501,7 +1543,7 @@ func _balance_check(a_idx: int, d_idx: int, dmg: int, events: Array[Dictionary],
 	if eff >= Cfg.BALANCE_FLINCH and Reaction.can_enter(d, Reaction.State.STAGGERED):
 		# Stagger: extra stun and pushed further, scaled by how far over the flinch line it was.
 		var over: int = (eff - Cfg.BALANCE_FLINCH) * 1000 / (Cfg.BALANCE_FALL - Cfg.BALANCE_FLINCH)
-		if eff >= Cfg.GRADE_HEAVY:
+		if eff >= Cfg.GRADE_HEAVY and (d.combo_taken <= Cfg.STAGGER_EXTRA_STUN_HITS or eff >= Cfg.BALANCE_SAVE):
 			d.hitstun += Cfg.STAGGER_MAX_EXTRA_STUN * mini(over, 1000) / 1000
 		if not absorbed: # (he is sat down on his own punch: it costs him, but doesn't move him)
 			var further: int = eff * Cfg.STAGGER_PUSH_PER_EFF / 1000
@@ -1641,11 +1683,14 @@ func _knockdown(d_idx: int, flash: bool, events: Array[Dictionary], kind: int = 
 	events.append({"type": "clock_stopped", "fighter": d_idx})
 
 
-## After the fight is decided: no controls, no hits, no damage, but what was under way plays out.
+## After the fight is decided: no hits, no damage, no controls (but see _after_ko_punches), and what was under way plays out.
 ## A delayed KO's time on his feet counts down, then he falls. Anyone not knocked out finishes his
 ## strike and gets back up if the end caught him down (last bell, or a trade), so nobody is left
 ## frozen mid-kick or on the canvas behind the fight summary.
-func _phase_after_fight(events: Array[Dictionary]) -> void:
+func _phase_after_fight(inputs: Array[int], events: Array[Dictionary]) -> void:
+	var w: int = state.winner if state.after_ko > 0 else -1
+	if w >= 0:
+		_after_ko_press(fighter(w), inputs[w])
 	for i: int in 2:
 		var f: FighterState = fighter(i)
 		if f.ko_stumble > 0:
@@ -1657,7 +1702,95 @@ func _phase_after_fight(events: Array[Dictionary]) -> void:
 		return
 	for i: int in 2:
 		if fighter(i).is_ko == 0:
+			if i != w:
+				fighter(i).buffered_move = MoveDB.NONE
+				fighter(i).buffered_move2 = MoveDB.NONE
+				fighter(i).buffer_frames = 0
 			_settle_after_fight(fighter(i))
+	if w >= 0:
+		_after_ko_punches(w, events)
+		state.after_ko -= 1
+
+
+## The winner's own presses, for as long as he may still be punching. Punches only; the guard calls them off as ever.
+func _after_ko_press(f: FighterState, buttons: int) -> void:
+	var pressed: int = buttons & ~f.prev_buttons
+	f.prev_buttons = buttons
+	var requested: int = FightInput.strike_from(pressed, buttons)
+	if requested != MoveDB.NONE and MoveDB.is_punch(requested):
+		_queue_strike(f, requested)
+	elif (pressed & FightInput.BLOCK) != 0 or (f.buffered_move != MoveDB.NONE and not MoveDB.is_punch(f.buffered_move)):
+		f.buffered_move = MoveDB.NONE
+		f.buffered_move2 = MoveDB.NONE
+		f.buffer_frames = 0
+	if f.buffered_move2 != MoveDB.NONE and not MoveDB.is_punch(f.buffered_move2):
+		f.buffered_move2 = MoveDB.NONE
+
+
+## A few more on a man who is already out: he hasn't seen it yet. They start, chain and come home like any other punch,
+## but cost nothing, count for nothing and never go through _check_hit. "after_strike" is for the eye alone.
+func _after_ko_punches(w: int, events: Array[Dictionary]) -> void:
+	var f: FighterState = fighter(w)
+	var o: FighterState = fighter(1 - w)
+	var dx: int = o.pos_x - f.pos_x
+	var dy: int = o.pos_y - f.pos_y
+	var d: int = maxi(1, CombatMath.isqrt(dx * dx + dy * dy))
+	if state.after_punches > 0 and f.move_id != MoveDB.NONE and MoveDB.is_punch(f.move_id) and f.move_hit_done == 0:
+		# His feet go in after him.
+		var step_in: int = clampi(d - Cfg.AFTER_KO_NEAREST_MM, 0, Cfg.AFTER_KO_STEP_MM)
+		f.pos_x += dx * step_in / d
+		f.pos_y += dy * step_in / d
+		_clamp_to_ring(w, [])
+		if MoveDB.is_active(f.move_id, f.move_frame):
+			f.move_hit_done = 1
+			f.move_connected = 1
+			f.landed_last = 1
+			events.append({"type": "after_strike", "attacker": w, "defender": 1 - w, "move": f.move_id,
+				"zone": int(MoveDB.get_move(f.move_id)["zone"]), "n": state.after_punches})
+	if f.buffered_move == MoveDB.NONE or f.buffer_frames == 0:
+		return
+	if state.after_ko < Cfg.AFTER_KO_LAST_START or state.after_punches >= Cfg.AFTER_KO_PUNCHES:
+		f.buffered_move = MoveDB.NONE # that was the last of them
+		f.buffered_move2 = MoveDB.NONE
+		f.buffer_frames = 0
+		return
+	if f.hitstun > 0 or f.kneel_timer > 0 or f.slip_timer > 0 or f.kd_timer > 0 or f.stumble > 0:
+		return
+	var id: int = f.buffered_move
+	if d > int(MoveDB.get_move(id)["range_mm"]) + int(MoveDB.get_move(id)["lunge_mm"]) + Cfg.AFTER_KO_REACH_MM:
+		return
+	var pm: int = 1000
+	f.move_flow = -1
+	if f.move_id != MoveDB.NONE:
+		var fl: int = MoveDB.flow(f.move_id, id)
+		var after: int = Cfg.PUNCH_CHAIN_ON_HIT[fl] if _punch_into_punch(f.move_id, id) else -1
+		var m0: Dictionary = MoveDB.get_move(f.move_id)
+		if after < 0 or f.move_hit_done == 0 or f.move_frame - int(m0["windup"]) - int(m0["active"]) < after:
+			return
+		pm = _punch_chain_windup(id, fl, 0)
+		f.move_flow = fl
+	state.after_punches += 1
+	f.move_id = id
+	f.last_move = id
+	f.move_frame = 0
+	f.move_ticks = 0
+	f.move_windup_pm = pm * (1000 + _fatigue_pm(f) * Cfg.FATIGUE_WINDUP_PERMILLE / 1000) / 1000
+	f.move_hit_done = 0
+	f.move_connected = 0
+	f.move_missed = 0
+	f.move_feint = 0
+	f.move_way = GuardCover.STOPPED
+	f.move_step = 0
+	f.move_surge = 0
+	f.move_moving_pm = 0
+	f.move_momentum = 0
+	f.move_planted = 0
+	f.move_aim_x = 0
+	f.move_aim_y = 0
+	f.buffered_move = f.buffered_move2
+	f.buffered_move2 = MoveDB.NONE
+	f.buffer_frames = Cfg.INPUT_BUFFER_FRAMES if f.buffered_move != MoveDB.NONE else 0
+	f.buffer_age = 0
 
 
 func _settle_after_fight(f: FighterState) -> void:
@@ -1665,11 +1798,13 @@ func _settle_after_fight(f: FighterState) -> void:
 	f.vel_fwd = 0
 	f.vel_side = 0
 	f.caught_leg = 0
-	f.buffered_move = MoveDB.NONE
-	f.buffered_move2 = MoveDB.NONE
-	f.buffer_frames = 0
 	if f.move_id != MoveDB.NONE:
-		f.move_frame += 1
+		f.move_ticks += 1
+		var w: int = int(MoveDB.get_move(f.move_id)["windup"])
+		if f.move_windup_pm != 1000 and f.move_frame < w: # (as in _phase_timers)
+			f.move_frame = mini(w, f.move_ticks * 1000 / f.move_windup_pm)
+		else:
+			f.move_frame += 1
 		if f.move_frame >= MoveDB.total_frames(f.move_id):
 			f.move_id = MoveDB.NONE
 			f.move_frame = 0
@@ -1710,6 +1845,9 @@ func _check_finish_simultaneous(events: Array[Dictionary]) -> void:
 		state.winner = 1
 	else:
 		state.winner = 0
+	if state.winner != 2:
+		state.after_ko = Cfg.AFTER_KO_FRAMES + mini(fighter(1 - state.winner).ko_stumble, Cfg.AFTER_KO_STANDING)
+		state.after_punches = 0
 	events.append({"type": "fight_end", "winner": state.winner, "result": state.result})
 
 
@@ -1787,8 +1925,12 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 		f.hurt = maxi(0, f.hurt - 1)
 		if f.hurt == 0:
 			f.hurt_sev = 0
+	if f.off_guard > 0:
+		f.off_guard -= 1
 	if f.blockstun > 0:
 		f.blockstun -= 1
+		if f.blockstun == 0 and f.guard_broken == 0:
+			f.off_guard = Cfg.GUARD_ANSWER_FRAMES
 	if f.counter_window > 0:
 		f.counter_window -= 1
 		if f.counter_window == 0:
@@ -1803,7 +1945,7 @@ func _phase_timers(i: int, events: Array[Dictionary]) -> void:
 			f.buffered_move2 = MoveDB.NONE
 			f.buffer_frames = 0
 	if f.buffer_frames > 0 and f.move_id == MoveDB.NONE and f.feint_lock == 0 and f.stumble == 0 and not Balance.holds_back(f, f.buffered_move) \
-			and f.evade_type == 0 and f.hitstun == 0: # (pressed while locked: he fires back as it ends)
+			and f.evade_type == 0 and f.hitstun == 0 and f.blockstun == 0: # (pressed while locked, or while his arms soak one up: he fires back as it ends)
 		f.buffer_frames -= 1
 		if f.buffer_frames == 0:
 			f.buffered_move = MoveDB.NONE

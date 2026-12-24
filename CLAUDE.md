@@ -14,11 +14,11 @@ and `db_write`. This repo is public: never write the board's link or its id in h
 **When you start:** look for an item that already covers the task (`db_query` on `items`, skip any with `trashed` set). Move it to
 `doing` and give it to `claude`, or add a new item.
 
-**When you finish, before your final report:**
-- Something the owner can see or feel in the game: status `testing` (shown as "Playtest"). In `body` for a new item, in a comment for one that
-  was already there: what changed, in plain words, then how to try it, step by step.
-  If it was given to `claude`, set `assignee` to `""`: it now waits for a person.
-- Nothing to play (tests, tools, notes): status `done`.
+**When you finish, before your final report** (the owner's rule: a finished item never stays in `doing`; ask "does a person have to play this to know it is right?"):
+- **Yes**, it can be seen or felt in the game: status `testing` (shown as "Playtest"). In `body` for a new item, in a comment for one that
+  was already there: what changed, in plain words, how to try it, step by step, and where it is (his game folder, GitHub, a branch), so he knows if he can play it yet.
+- **No**, nothing to play (tests, tools, notes): status `done`, once you have run the check that proves it. Say in a comment which check.
+- Either way, if it was given to `claude`, set `assignee` to `""`.
 - Stopped halfway: leave it in `doing` and say in a comment what is left.
 - Every bug or loose end you found and did not fix: its own item, status `open`.
 - After a version bump, use the new version in `ver` from then on.

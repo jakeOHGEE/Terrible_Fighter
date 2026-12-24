@@ -128,10 +128,14 @@ static func lock_frames(stun: int, grade: int, taken: int, counter: bool, kick: 
 	var lock: int = stun * maxi(Cfg.GRADE_LOCK_PERMILLE[grade], Cfg.LOCK_KICK_PERMILLE if kick else 0) / 1000
 	if grade == Grade.SEVERE or counter:
 		return lock
-	var loosen: int = Cfg.COMBO_LOOSEN_FRAMES * maxi(0, taken - 1)
-	if grade == Grade.HEAVY:
-		loosen /= 2
-	return maxi(mini(lock, Cfg.LOCK_MIN_FRAMES), lock - loosen)
+	return maxi(mini(lock, Cfg.LOCK_MIN_FRAMES), lock - Cfg.COMBO_LOOSEN_FRAMES * maxi(0, taken - 1))
+
+
+## Frames after that lock before his hands are back up. They come up sooner the longer he has been under fire: he knows
+## what is coming. `taken`: as above.
+static func guard_lag(eff: int, taken: int) -> int:
+	var lag: int = Cfg.HURT_GUARD_LAG_MIN + Cfg.HURT_GUARD_LAG * hurt_severity(eff) / 1000
+	return maxi(Cfg.HURT_GUARD_LAG_MIN, lag - Cfg.COMBO_GUARD_SOONER * maxi(0, taken - 1))
 
 
 ## How badly a hit impairs him once he can act again, 0..1000.

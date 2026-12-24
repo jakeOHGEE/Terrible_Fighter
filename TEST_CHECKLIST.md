@@ -36,6 +36,15 @@ Handy keys: **Tab** dummy mode (idle / block / spar), **V** CPU vs CPU, **1-5** 
 - [ ] Walk straight back into the middle of a fence side, then into a corner, and circle along it: no foot through the fence.
 - [ ] At the bell both walk briskly to their corners, no sliding; on the wrong sides they go round each other in a curve.
 
+## 3d. Punching flow and punches after a knockout
+- [ ] On an idle dummy, press jab, cross, hook, cross quickly: they run into each other with no stop in between, the body keeps turning, and each one still thuds.
+- [ ] The same with a beat between the presses: slower and heavier, not the same punches further apart.
+- [ ] Dummy on block (Tab): a combination into the guard doesn't feel stuck, and he can come straight back out of it.
+- [ ] Stand and trade with the CPU on 3 or higher: it answers while you punch and adds to what lands. Back off and it calms down. Tired or hurt, it does less.
+- [ ] Get hit by a combination and hold guard: it comes up after two to four clean ones.
+- [ ] Knock him out in the middle of a combination and keep pressing: up to a few more land while he goes down, then the man standing stops, holds his guard, and the summary comes up.
+      Nothing of it shows on the summary. No punch goes through him or hits the air from far away.
+- [ ] Knock him out and press nothing: he just stands there, as before.
 ## 4. Leg sweeps
 - [ ] Kick the legs and watch "Sweep meter". It fills with clean leg kicks and drains when you stop.
 - [ ] About one leg kick a second on an idle dummy: he often gets swept after 5 or so. Much faster or

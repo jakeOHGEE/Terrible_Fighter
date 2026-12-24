@@ -861,6 +861,55 @@ corner walk and the easier Amateur (31c634c). Only `FighterRig.gd` and this file
 - **`test_a_hurt_amateur_slows_down`:** 8 fights were too few (40 to 76% from one lot of 8 to the next, 56% over 80 here, 53% before the merge). Now 24 fights, limit 65%:
   58% here, 71% with the slowing down taken out.
 
+## Punching flow (Fixlist #36, 24 Dec 2026, `sim/` and `world/`, no version bump)
+
+From the owner's handoff and reference video: punches should run into each other, both men should keep trading, and the winner may land a few more on a
+man who is already out. What the video shows: contacts 10-13 frames apart in a flurry, a loaded one after 25-30, answers within 20-25; after the knockout
+3-4 more in about 40 frames while he sags, then the guard stays up a moment and he walks off.
+
+**What broke the flow (measured before anything was changed):**
+- Chained punches waited 4-6 frames after the active frames and then wound up at 85%: 17-20 frames from contact to contact, every time the same.
+- The drawn body stood still for 5-8 frames after every contact (the impact freeze and the end of the last strike), then started the next from rest.
+- A press while the guard was soaking one up expired before the blockstun did. The CPU threw the same punch again after a miss (the planned one was never crossed off).
+- The CPU took a fresh decision after every plan: about 1.6 strikes, then 116 frames of nothing for an Amateur.
+
+**Sim (`FightConfig` `PUNCH_CHAIN_*`, `GUARD_ANSWER_*`):**
+- Punch into punch has its own cancel points (landed / blocked / missed) and wind-ups; chains with a kick in them are as they were, and so is a lone punch.
+  Thrown the moment it can go it is quickest and has 10% less behind it; `PUNCH_CHAIN_SET_FRAMES` later it is slower and has all of it. That is the variation: rhythm is up to
+  whoever presses. Never fewer ticks of wind-up than `PUNCH_CHAIN_MIN_TICKS`.
+- A follow-up behind a punch that got there steps in after him (`move_step`, at most 90 mm, not when backing off).
+- To pay for it: shorter locks for light hits, a man hit several times in a row gets his hands up sooner (`COMBO_*`, `Reaction.guard_lag`), less push per hit. **He can always guard after 2-4 clean ones.**
+- A press while blocking is kept, and the punch out of a block is quicker for `GUARD_ANSWER_FRAMES` (`off_guard`): that is what makes both of them trade.
+- No health or damage number was changed.
+
+**CPU (`DummyAI`):** `_heat` rises with every contact either way and cools by itself; `_appetite` is heat x the level's `flurry` x what is in the tank, halved when hurt, more when the other one is
+rattled or gassed. It shortens the waiting and makes `_follow_up` add a punch behind one that landed, each less likely than the last. There is no brawl mode: with no contact it is the old CPU.
+
+**Rig (`FighterRig._roll_on`):** once a landed punch has sat on him for `ROLL_HOLD` ticks and the next one is queued, the body is drawn on its way into that one, through the impact freeze. Look only: `_look` is a
+copy of the state with the next strike in it, `_join_at` runs it into the real one so that both reach the contact frames together. Not after a miss (it swings through first), not into an awkward pair.
+
+**After a knockout (`FightSim._after_ko_punches`):** the result is set the moment the blow lands, as before. For `AFTER_KO_FRAMES` (longer if he is out on his feet) the winner's own punches still start: at most
+`AFTER_KO_PUNCHES`, none in the last `AFTER_KO_LAST_START`, none from too far away. No stamina, no stats, no rolls, never `_check_hit`; `state.frame` and the RNG stand still. `after_ko` / `after_punches` are in the
+state and the checksum. The event is `after_strike`, never `hit`. The rig (`_after_*`) aims at head or chest where the ragdoll will be, goes in and bends down after him, pulls the punch short if he is out of
+reach or lower than `AFTER_LOWEST`, and on contact gives that part a capped push (`after_blow`). The arms don't sweep the ragdoll aside (`let_arms_through`).
+A punch that would end more than `AFTER_HOLD` short of him is not drawn at all (`_after_held`): the hands stay home. He keeps `AFTER_HIPS` between their hips, and steps clear (`AFTER_CLEAR`) once he has stopped. The summary waits 1.5 s after the last one.
+The CPU throws 0 to 3 (`_after_knockout`). Double knockouts, decisions: nothing.
+
+**Numbers, before / after:** jab-cross 17 / 14 frames between contacts, jab-cross-hook 17 18 / 14 15, body still after a contact 5-8 / 0-2 frames.
+Level steps (40 fights each) 98 75 78 75% / 98 83 80 75%.
+A lone punch on an idle man, damage, health and the result of a knockout are what they were.
+
+**Test results (24 Dec 2026, on top of the 0.0.10.3 merge):** all 285 sim tests pass; of the other checks everything passes except these, looked into one by one:
+`check_guard_cover` 148 of 150 (the same two lines fail without this work, Fixlist #28); `check_reach` "leg kick" at 60 cm is a matter of chance (it runs in real time; at a fixed frame rate the
+numbers are the same with and without this work); `check_gloves` fights, one look of 8,837 where his own gloves pass each other going from the high to the low guard, and `check_corner_walk`
+3.4 steps a second on a 1.4 m walk (limit 3.4): both as often without this work when more fights / starting spots are looked at (5 in 52,000 looks before, 4 in 49,000 now);
+`check_blood` cost, over its limit on a busy computer as before.
+
+**Left:** over 30 very different knockouts, 4 had a follow-up that just missed a falling man (up to 14 cm past him, or stopped 36 cm short) or sank 10 cm into him for a moment. Fights are a little shorter
+than before, since more lands per exchange; the level steps are the same within noise. Whether the pace feels right is for the owner to say: `PUNCH_CHAIN_WINDUP`, `flurry` in `DummyAI.LEVELS`.
+
+**Checks:** nine sim tests under "punching flow", `test/check_after_ko.gd` (60 or 120 fps, parts: env `AFTER_PART` = straights | hooks | body | standing | rest; `AFTER_SHOTS=<folder>` without `--headless` saves pictures).
+`test_brawl_replays_and_rolls_back` now plays four brawls: in one alone it is chance whether anybody punches through anything.
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
