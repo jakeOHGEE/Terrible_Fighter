@@ -286,8 +286,9 @@ const FOLLOW_BODY_KICK: float = 0.04 # (his arms and ribs stop it)
 const FOLLOW_BLOCK: float = 0.12
 ## A strike that lands stops his turn with it; one that meets nothing takes him on through (_carry_on).
 const HIT_TURN_ON: float = 0.25        # share of the turn after the impact that is left when it landed
-const LOW_TURN_ON: float = 0.55        # ...and of a low kick, give or take
-const LOW_TURN_VARY: float = 0.25
+const LOW_TURN_ON: float = 0.28        # ...and of a low kick, give or take
+const LOW_TURN_VARY: float = 0.18
+const LOW_ROOM: float = 0.12           # m the hips stay back from a low kick up close, so the leg still lands long
 const LOW_CHECKED: Vector3 = Vector3(0.06, 0.14, 0.45) # into a raised shin: m the hips stay back, share of the turn and of the lean he keeps off it
 const MISS_TURN: Dictionary = {        # rad he is carried round further by a miss
 	MoveDB.JAB: 0.14, MoveDB.CROSS: 0.2, MoveDB.BODY_JAB: 0.12, MoveDB.BODY_CROSS: 0.18, MoveDB.LEAD_HOOK: 0.45, MoveDB.REAR_HOOK: 0.45,
@@ -321,11 +322,13 @@ const AIR_HOLD: float = 1.7           # a straight punch that is out of range ke
 const AIR_STRAIGHT: float = 1.1      # share of the arm it goes out to (a little over: the hand follows its path a frame behind)...
 const AIR_ARC: float = 0.8            # ...and a hook or an uppercut
 const STAYS_ON: float = 0.06            # m a limb goes along with what it has hit
-const ROUND_STRAIGHT: float = 0.94      # a round body kick lands with the leg this long (1 = locked)...
+const LONG_LOW: Vector2 = Vector2(0.88, 0.975)  # a low kick lands with the leg this long (1 = locked), from close in to the end of its range...
+const LONG_BODY: Vector2 = Vector2(0.92, 0.975) # ...and a round body kick...
+const LONG_FROM: float = 0.9            # ...close in = this far between them (m)...
+const SHORT_WAIT: float = 0.32          # ...at a man out of range the hips hold back up to this far (m), so the leg can still go right out...
 const ROUND_WAIT: float = 0.2           # ...the hips hold back this far for it at most (m)...
 const ROUND_WAIT_SPEED: float = 2.5     # ...and move this fast (m/s)
 const STAYS_ON_RIBS: float = 0.1        # ...a shin across his ribs further: he folds over it and takes it with him
-const LEG_KICK_SHORT: float = 0.67     # ... a low kick just out of range folds a little more, so it passes in front of the thigh
 const LIMB_SPEED_MAX: float = 14.0  # m/s, the most a limb carries out of a contact
 # What a striking limb meets, as it is drawn (SolidContact): how thick the shin is on its way down (share of the way from the knee, m),
 # the foot, and how far each may press in.
@@ -538,6 +541,7 @@ var _stand: Dictionary = {}       # a knee strike's standing foot: {side, at (bo
 var _human: HumanBody = null     # skinned body (built from the first standing pose)
 var _human_wait: int = 0
 var _rag_mesh: Dictionary = {}    # part -> its ragdoll piece (the skin follows these when down)
+var outside_cage: bool = false # a menu figure standing outside the cage: the fence does not hold him in
 var guard_style: String = "standard" # how this fighter carries his hands (GuardPoses.STYLES, look only)
 var _pressure: float = 0.0        # how much has been coming at him lately (0..1, look only)
 var _under_fire: bool = false
@@ -723,7 +727,7 @@ var _key_rot_v: Vector3 = Vector3.ZERO    # how fast those two are changing (per
 var _key_off_v: Vector3 = Vector3.ZERO
 var _wound_in: float = 0.0                # 0..1: how turned / moving the body was as this strike began
 var _fm_shown: float = 0.0                # the move frame this strike was last drawn at
-var _hips_wait: float = 0.0               # m the hips of a round body kick are held back: ROUND_STRAIGHT
+var _hips_wait: float = 0.0               # m the hips of a round kick are held back: LONG_LOW, LONG_BODY
 var _on_arm: Vector3 = Vector3.ZERO       # where a half-stopped kick met his forearm
 var _kick_in: float = 0.0                 # how far they are in, and how far they should be
 var _kick_lacks: float = 0.0
@@ -1796,12 +1800,18 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 					# (Never further than the leg goes: against that limit the foot would hang in the air.)
 					var hip_k: Vector3 = (ik_debug[side_k + "_leg"] as Array)[0] if ik_debug.has(side_k + "_leg") else HIP_LEAD
 					if not sole_lands: # (a teep that lands brings the hips along instead: _teep_hips)
-						aim_k = hip_k + (aim_k - hip_k).limit_length((THIGH + SHIN) * (lerpf(LEG_KICK_SHORT, KICK_REACH_SHARE, smoothstep(0.0, 0.2, float(plan["shortfall"]) - SHORT_MARGIN)) if MoveDB.is_leg_kick(id) and int(plan["mode"]) == OUT_SHORT else KICK_REACH_SHARE))
-					if MoveDB.is_body_round(id) and (int(plan["mode"]) == OUT_HIT or int(plan["mode"]) == OUT_BLOCK):
-						# A round kick lands with a long leg: what it meets sooner than his ribs keeps the hips further back.
+						aim_k = hip_k + (aim_k - hip_k).limit_length((THIGH + SHIN) * KICK_REACH_SHARE)
+					var low_k: bool = MoveDB.is_leg_kick(id) and not _low_held
+					if (low_k or MoveDB.is_body_round(id)) and int(plan["mode"]) != OUT_EVADE:
+						# The further off he is, the longer the leg: right out at the end of its range, and at a man just past it. What it
+						# meets sooner, or has to stay short of, holds the hips back instead of folding the knee.
 						var to: Vector3 = aim_k - (hip_k - Vector3(0, 0, _hips_wait))
-						var leg_k: float = (THIGH + SHIN) * ROUND_STRAIGHT
-						hips_wait = clampf(sqrt(maxf(leg_k * leg_k - to.x * to.x - to.y * to.y, 0.0)) + to.z, 0.0, ROUND_WAIT) * w_k
+						var long_k: Vector2 = LONG_LOW if low_k else LONG_BODY
+						var leg_k: float = (THIGH + SHIN) * lerpf(long_k.x, long_k.y, clampf((d_imp - LONG_FROM) / (range_m - LONG_FROM), 0.0, 1.0))
+						var short_k: bool = int(plan["mode"]) == OUT_SHORT
+						hips_wait = clampf(sqrt(maxf(leg_k * leg_k - to.x * to.x - to.y * to.y, 0.0)) + to.z, 0.0, SHORT_WAIT if short_k else ROUND_WAIT) * w_k
+						if low_k:
+							hips_wait *= smoothstep(0.75, LONG_FROM, d_imp) # (toe to toe there is no room for a long leg)
 					kick_foot[side_k] = _on_path(kick_foot[side_k], (kick_foot[side_k] as Vector3) - k1_f, aim_k, w_k, sl, sc, int(plan["mode"]), kept_k)
 					kick_snap_at = _on_path(now_f, now_f - k1_f, aim_k, _aim_weight(sc, true), sc, sc, int(plan["mode"]), kept_k)
 					if sole_lands:
@@ -1903,7 +1913,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		# it); up close the hips sit back over the rear leg, the torso stays upright and the arm
 		# stays bent. Kicks push the hips through at range and lean away to make room up close.
 		if MoveDB.is_kick(id) and not _with_sole(id):
-			off += Vector3(0, 0, -0.07 if MoveDB.is_body_round(id) else -0.04) * far + Vector3(0, 0, 0.18 if MoveDB.is_body_round(id) else 0.05) * close
+			off += Vector3(0, 0, -0.07 if MoveDB.is_body_round(id) else -0.04) * far + Vector3(0, 0, 0.18 if MoveDB.is_body_round(id) else (LOW_ROOM if MoveDB.is_leg_kick(id) else 0.05)) * close
 			if MoveDB.is_body_round(id):
 				# (The sim gives every build the same range: shorter legs, more hip behind them.)
 				off.z -= SHORT_LEGS * range_m * maxf(0.0, 1.0 / _body.scale.z - 1.0) * far
@@ -1944,6 +1954,9 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 				# Lead-leg kick: the back foot steps up under the hips.
 				step_in = float(StrikePoses.STEP_UP[id]) * env
 			var heel: float = pv.x + (0.02 * far if side_p == "rear" else 0.0)
+			if MoveDB.is_leg_kick(id) and not _low_held:
+				var round_k: float = StrikePoses.stand_envelope(sb)
+				heel += LOW_STAND_HEEL * 4.0 * round_k * (1.0 - round_k) # (up on the ball while it turns, down again once it has)
 			# On top of the stance: the heel goes up at least as far as the stance has it, and the
 			# pivot turns from the stance angle (a cross turns the rear foot from out to forward).
 			var bf: Vector3 = base_foot[side_p]
@@ -2154,7 +2167,7 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		rot.x += -0.25 * sv
 
 	# ---- the fence: his hips, his back and his head stop at the chain link, however hard he was hit
-	if not down and not getting_up:
+	if not down and not getting_up and not outside_cage:
 		_fence_near = FenceContact.sides(global_transform * Transform3D(Basis.from_scale(_body.scale), Vector3.ZERO))
 	var held_in: Array = _trunk_off_the_fence(rot, off)
 	rot = held_in[0]
@@ -2553,6 +2566,10 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			foot_local = _sole_clear(hip, foot_local, knee_pole, kick_snap_w, MoveDB.is_high_teep(f.move_id))
 		# Leaving the canvas and coming back to it the foot turns into its new line over a few frames.
 		var flying: bool = kick_foot.has(side) or _kick.has(side)
+		var low_foot: bool = flying and (striking and kick_foot.has(side) and MoveDB.is_leg_kick(f.move_id) or not kick_foot.has(side) and _low_kick.get(side, false))
+		if low_foot:
+			# A low kick pushes off its toes and comes down on them: the heel goes first and is last, the toes stay on the canvas.
+			fm2.x = maxf(fm2.x, clampf(foot_local.y - FOOT_LEAD.y, 0.0, LOW_PEEL))
 		var turned: Vector2 = Vector2(fm2.x, fm2.y)
 		if flying != bool(_foot_flew.get(side, false)):
 			_foot_flew[side] = flying
@@ -2563,8 +2580,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		fm2.y += rest_of.y
 		_foot_turn[side] = Vector2(fm2.x, fm2.y)
 		# A round kick lands with the shin: the toes point along it, not at the floor ahead.
-		var point: float = smoothstep(0.14, 0.4, foot_local.y) if flying and striking and MoveDB.is_kick(f.move_id) and not _with_sole(f.move_id) and not MoveDB.is_knee(f.move_id) and f.caught_age == 0 and kick_foot.has(side) else 0.0
-		_toes[side] = move_toward(float(_toes.get(side, 0.0)), point, TOES_RATE * delta)
+		var point: float = smoothstep(0.14, 0.34 if low_foot else 0.4, foot_local.y) if flying and striking and MoveDB.is_kick(f.move_id) and not _with_sole(f.move_id) and not MoveDB.is_knee(f.move_id) and f.caught_age == 0 and kick_foot.has(side) else 0.0
+		_toes[side] = move_toward(float(_toes.get(side, 0.0)), point, (LOW_TOES_RATE if low_foot else TOES_RATE) * delta)
 		_sole[side] = move_toward(float(_sole.get(side, 0.0)), float(sole_goal.get(side, 0.0)), delta * 12.0)
 		var in_air: bool = kick_foot.has(side) or _kick.has(side)
 		# (Put back on his thigh all at once a low kick twitched, up to 17 cm in a frame: it is eased there instead, and until the
@@ -4175,6 +4192,8 @@ func _foot_home(side: String) -> Vector3:
 
 ## A spot for a foot (world) with the whole print of it inside the fence, once the body has turned `turn` rad further.
 func _room_to_stand(side: String, at: Vector3, turn: float = 0.0) -> Vector3:
+	if outside_cage:
+		return at
 	return at + Footprint.short_of_fence(at, _body_yaw() + turn + float((_foot_mod[side] as Vector3).y), _body.scale.x,
 		global_transform.basis.x.rotated(Vector3.UP, turn))
 
@@ -4182,6 +4201,8 @@ func _room_to_stand(side: String, at: Vector3, turn: float = 0.0) -> Vector3:
 ## The same for a foot as it is drawn (body space), its toes turned `pivot` from straight ahead. `in_air`: a kick, held
 ## back only from what is behind and beside him.
 func _off_the_fence(foot: Vector3, pivot: float, in_air: bool = false) -> Vector3:
+	if outside_cage:
+		return foot
 	var short: Vector3 = Footprint.short_of_fence(_body.global_transform * foot, _body_yaw() + pivot, _body.scale.x,
 		global_transform.basis.x, -global_transform.basis.z if in_air else Vector3.ZERO)
 	return foot if short == Vector3.ZERO else foot + _body.global_transform.basis.inverse() * short
@@ -4189,6 +4210,8 @@ func _off_the_fence(foot: Vector3, pivot: float, in_air: bool = false) -> Vector
 
 ## How far a foot as it is drawn now has to move to be inside the fence (world). facing: as in Footprint.
 func _drawn_past_fence(side: String, facing: Vector3 = Vector3.ZERO) -> Vector3:
+	if outside_cage:
+		return Vector3.ZERO
 	var drawn: Transform3D = (_parts[side + "_foot"] as Node3D).global_transform.orthonormalized()
 	return Footprint.short_as_turned(drawn.origin - drawn.basis.y * Footprint.MIDDLE * _body.scale.x,
 		Basis(drawn.basis.x, drawn.basis.z, -drawn.basis.y), _body.scale.x, global_transform.basis.x, facing)
@@ -6932,6 +6955,9 @@ const ELBOW_SWING_MAX: float = 45.0    # rad/s an elbow swings round the line sh
 const KNEE_FRONT_UP: float = 0.7
 const FOOT_TURN_SETTLE: float = 16.0   # 1/s: how fast a foot that leaves or meets the canvas turns into its new line
 const TOES_RATE: float = 7.0           # 1/s: how fast the toes point along the shin of a round kick, and come back
+const LOW_PEEL: float = 0.1             # m the heel of a low kick is up before the toes leave the canvas, and as they come back
+const LOW_TOES_RATE: float = 12.0       # 1/s: ... and how fast they point once it trails behind the shin
+const LOW_STAND_HEEL: float = 0.035     # m more heel on the standing foot while it turns under a low kick
 const TOES_BENT: float = 0.55          # how much of an angle the instep keeps to the shin
 const KNEE_SWING_MAX: float = 20.0     # rad/s the knee of a kicking leg swings round the line hip - ankle, and never through behind it
 const ELBOW_SWING_IDLE: float = 16.0   # ... and otherwise (a folded arm in a hard recoil has two ways round)

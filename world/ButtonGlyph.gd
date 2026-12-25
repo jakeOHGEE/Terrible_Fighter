@@ -4,6 +4,8 @@
 ## in the editor and the exported game.
 extends Control
 
+const UiKit := preload("res://world/UiKit.gd")
+
 const STYLE_XBOX_FACE: int = 0
 const STYLE_PS_FACE: int = 1
 const STYLE_PILL: int = 2   # pad buttons with a name (LB, R1, Options, ...)
@@ -34,7 +36,7 @@ func _measure() -> Vector2:
 	var h: float = font_size + 7.0
 	if style == STYLE_XBOX_FACE or style == STYLE_PS_FACE:
 		return Vector2(h, h)
-	var font: Font = get_theme_default_font()
+	var font: Font = UiKit.font()
 	var w: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size - 1).x
 	return Vector2(maxf(h, w + 10.0), h)
 
@@ -43,7 +45,7 @@ func _draw() -> void:
 	var r: Rect2 = Rect2(Vector2.ZERO, size)
 	var c: Vector2 = r.get_center()
 	var rad: float = minf(r.size.x, r.size.y) * 0.5 - 0.5
-	var font: Font = get_theme_default_font()
+	var font: Font = UiKit.font()
 	match style:
 		STYLE_XBOX_FACE:
 			draw_circle(c, rad, XBOX_COLORS.get(text, Color.GRAY))

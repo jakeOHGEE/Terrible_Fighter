@@ -17,15 +17,16 @@ const FightSummary := preload("res://world/FightSummary.gd")
 const PadInput := preload("res://world/PadInput.gd")
 const InputDevice := preload("res://world/InputDevice.gd")
 const ButtonGlyph := preload("res://world/ButtonGlyph.gd")
-const CombatMath := preload("res://sim/CombatMath.gd")
 const FighterRig := preload("res://world/FighterRig.gd")
 const GymArena := preload("res://world/GymArena.gd")
 const FightAudio := preload("res://world/FightAudio.gd")
 const Blood := preload("res://world/Blood.gd")
-const CutMap := preload("res://world/CutMap.gd")
 const Cuts := preload("res://sim/Cuts.gd")
 const DebugOverlay := preload("res://world/DebugOverlay.gd")
 const MainMenu := preload("res://world/MainMenu.gd")
+const FightHud := preload("res://world/FightHud.gd")
+const ControlsView := preload("res://world/ControlsView.gd")
+const UiKit := preload("res://world/UiKit.gd")
 ## Blood and cuts (priority 12). False = none.
 const ENABLE_BLOOD: bool = true
 const ENABLE_SOUND: bool = false
@@ -72,10 +73,17 @@ const SHOWCASE_LOOK: Vector3 = Vector3(0.0, 1.0, 0.0)  # the cage centre: the de
 const SHOWCASE_FOV: float = 40.0
 const SHOWCASE_DIST: float = 1.9 # camera -> showcase fighter (m): waist up fills the right side
 const SHOWCASE_SIDE: float = 0.6  # how far right of the view line he stands (m)
+const CORNERS_DIST: float = 2.15 # fight setup: both corners, one each side of the panel
+const CORNERS_AT: float = 410.0 # ...this far from the middle on screen (UI units): halfway between the panel and the edge
 const DEMO_LEVEL: int = DummyAI.LEVEL_RANKED
 const DEMO_RESTART_FRAMES: int = 240 # a finished demo fight starts again after 4 s
 var _show_root: Node3D
 var _show_rig: FighterRig
+var _show_rig2: FighterRig # the blue corner, only in the fight setup
+var _show_pos2: Vector3
+var _show_face2: Vector3
+var _show_state2: FighterState
+var _show_lights: Array[Node3D] = []
 var _show_state: FighterState # a never-stepped fight-start state: standing in his guard
 var _show_pos: Vector3
 var _show_face: Vector3
@@ -88,7 +96,6 @@ var p1_override: int = -1 # >= 0 replaces P1's controls (automated tests and dem
 var p2_override: int = -1 # >= 0 replaces P2's controls / the AI (automated tests)
 var p1_cpu: bool = false  # CPU vs CPU: P1 is played by its own DummyAI (V / D-pad right / HUD button)
 var _ai1: DummyAI          # P1's CPU when p1_cpu
-var _cpu_btn: Button
 var pads_override: Array[int] = [] # non-empty replaces the connected-controller list (tests)
 
 var _rigs: Array[FighterRig] = []
@@ -109,14 +116,13 @@ var _cam_kick: Vector3 = Vector3.ZERO
 var _cam_kick_v: Vector3 = Vector3.ZERO
 var reduced_motion: bool = false
 var _last_defender: int = -1
-var _hud_labels: Array[Label] = []
-var _bars: Array[Dictionary] = []
+var _hud: FightHud
+var _bars: Array[Dictionary] = [] # (the HUD's two sides: its meters and the cut map, by name)
 var _clock_label: Label
 var _message_label: Label
-var _message_timer: int = 0
 var _prev_debug_buttons: int = 0
 var _hud_layer: CanvasLayer
-var _summary: Control
+var _summary: FightSummary
 var _input_dev: InputDevice
 var _audio: FightAudio
 var show_fps: bool = true # the frame counter bottom right (F3, or Settings)
@@ -217,7 +223,8 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		_menu.persist = true
 		_menu.load_settings()
-		_message("", Color.WHITE)
+		_hud.clear_messages()
+		_hud.announce("ROUND 1", "FIGHT", UiKit.GOLD, 75)
 		if start_in_menu:
 			open_menu()
 
@@ -228,7 +235,7 @@ func open_menu() -> void:
 	menu_open = true
 	paused = false
 	_start_demo()
-	_message("", Color.WHITE)
+	_hud.clear_messages()
 	_hud_layer.visible = false
 	_set_showcase(true)
 	_menu.open("home")
@@ -278,33 +285,9 @@ func _build_showcase() -> void:
 	_show_root = Node3D.new()
 	_show_root.name = "MenuShowcase"
 	add_child(_show_root)
-	var fwd: Vector3 = SHOWCASE_LOOK - SHOWCASE_CAM
-	fwd.y = 0.0
-	fwd = fwd.normalized()
-	var right: Vector3 = fwd.cross(Vector3.UP)
-	_show_pos = SHOWCASE_CAM + fwd * SHOWCASE_DIST + right * SHOWCASE_SIDE
-	_show_pos.y = 0.0
-	_show_face = SHOWCASE_CAM - right * 0.9 # looks just past the camera, toward the menu
-	_show_face.y = 0.0
-	_show_rig = FighterRig.new()
-	_show_root.add_child(_show_rig)
-	_show_rig.setup(0, P_COLORS[0], _show_root)
-	_show_rig.set_weight_class(weight_classes[0])
+	_show_rig = _show_fighter(0)
 	_show_state = FightSim.new(1).fighter(0)
-	var chest: Vector3 = _show_pos + Vector3.UP * 1.3
-	var key: SpotLight3D = SpotLight3D.new()
-	key.transform = Transform3D(Basis(), _show_pos - fwd * 1.3 - right * 0.9 + Vector3.UP * 2.4).looking_at(chest, Vector3.UP)
-	key.spot_range = 4.5
-	key.spot_angle = 32.0
-	key.light_energy = 2.6
-	key.light_color = Color(1.0, 0.93, 0.82)
-	_show_root.add_child(key)
-	var rim: OmniLight3D = OmniLight3D.new()
-	rim.position = _show_pos + fwd * 0.9 + right * 0.5 + Vector3.UP * 2.0
-	rim.omni_range = 2.2
-	rim.light_energy = 1.6
-	rim.light_color = Color(0.7, 0.8, 1.0)
-	_show_root.add_child(rim)
+	_place_showcase(false)
 	# Soft depth of field: the close-up is sharp, the cage fight behind a little soft.
 	_show_attr = CameraAttributesPractical.new()
 	_show_attr.dof_blur_far_enabled = true
@@ -320,6 +303,73 @@ func _build_showcase() -> void:
 	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	fl.add_child(_fade)
 	_set_showcase(false)
+
+
+## One showcase fighter with his own key and rim light.
+func _show_fighter(i: int) -> FighterRig:
+	var rig: FighterRig = FighterRig.new()
+	_show_root.add_child(rig)
+	rig.outside_cage = true
+	rig.setup(i, P_COLORS[i], _show_root)
+	rig.set_weight_class(weight_classes[i])
+	var key: SpotLight3D = SpotLight3D.new()
+	key.spot_range = 4.5
+	key.spot_angle = 32.0
+	key.light_energy = 2.6
+	key.light_color = Color(1.0, 0.93, 0.82)
+	var rim: OmniLight3D = OmniLight3D.new()
+	rim.omni_range = 2.2
+	rim.light_energy = 1.6
+	rim.light_color = Color(0.7, 0.8, 1.0)
+	for l: Node3D in [key, rim]:
+		_show_root.add_child(l)
+		_show_lights.append(l)
+	return rig
+
+
+## Where the showcase fighters stand: your fighter alone on the right, or (fight setup) red left, blue right.
+func _place_showcase(corners: bool) -> void:
+	var fwd: Vector3 = SHOWCASE_LOOK - SHOWCASE_CAM
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP)
+	var spots: Array[Vector3] = []
+	var apart: float = CORNERS_AT / (get_viewport().get_visible_rect().size.y * 0.5) * tan(deg_to_rad(SHOWCASE_FOV * 0.5)) * CORNERS_DIST
+	for i: int in 2:
+		var side: float = (apart if i == 1 else -apart) if corners else SHOWCASE_SIDE
+		var pos: Vector3 = SHOWCASE_CAM + fwd * (CORNERS_DIST if corners else SHOWCASE_DIST) + right * side
+		pos.y = 0.0
+		spots.append(pos)
+		if i * 2 >= _show_lights.size():
+			continue
+		var out: float = signf(side)
+		_show_lights[i * 2].transform = Transform3D(Basis(), pos - fwd * 1.3 - right * 0.9 * out + Vector3.UP * 2.4).looking_at(pos + Vector3.UP * 1.3, Vector3.UP)
+		_show_lights[i * 2 + 1].position = pos + fwd * 0.9 + right * 0.5 * out + Vector3.UP * 2.0
+	_show_pos = spots[0]
+	_show_pos2 = spots[1]
+	_show_face = SHOWCASE_CAM - right * (-0.5 if corners else 0.9) # just past the camera, toward the menu
+	_show_face2 = SHOWCASE_CAM - right * 0.5
+	_show_face.y = 0.0
+	_show_face2.y = 0.0
+
+
+## Fight setup in the menu: the blue corner steps in and they stand either side of the panel.
+func show_corners(on: bool) -> void:
+	if _show_root == null or not menu_open:
+		return
+	if _show_rig2 == null: # (built with the menu, not in the automated fights)
+		_show_rig2 = _show_fighter(1)
+		_show_rig2.guard_style = "compact"
+		_show_state2 = FightSim.new(1).fighter(1)
+		get_viewport().size_changed.connect(func() -> void: _place_showcase(_show_rig2.visible)) # (the panel's share of the screen changes)
+	elif _show_rig2.visible == on:
+		return
+	_place_showcase(on)
+	_show_rig2.visible = on
+	_show_lights[2].visible = on
+	_show_lights[3].visible = on
+	_show_rig.reset_pose(_show_pos, _show_face)
+	_show_rig2.reset_pose(_show_pos2, _show_face2)
 
 
 func _set_showcase(on: bool) -> void:
@@ -350,9 +400,6 @@ func _showcase_camera() -> void:
 
 func set_paused(p: bool) -> void:
 	paused = p
-	_message("PAUSED" if paused else "", Color.WHITE)
-	if ui_hidden:
-		_message_label.visible = paused # pausing always says so, even with the UI hidden
 	if _menu != null and not menu_open:
 		_hud_layer.visible = not paused # the pause menu covers it (and shows the update line itself)
 		if paused:
@@ -398,7 +445,8 @@ func _restart() -> void:
 		_blood.reset()
 	if _debug != null:
 		_debug.reset()
-	_message("ROUND 1  -  FIGHT!", Color(1, 0.85, 0.3))
+	_hud.new_fight()
+	_hud.announce("ROUND 1", "FIGHT", UiKit.GOLD, 75)
 	_snap_camera()
 
 
@@ -498,10 +546,7 @@ func _advance(p1: int, p2: int) -> void:
 	for i: int in 2:
 		if _flash[i] > 0:
 			_flash[i] -= 1
-	if _message_timer > 0:
-		_message_timer -= 1
-		if _message_timer == 0:
-			_message_label.text = ""
+	_hud.tick()
 
 
 func _process(delta: float) -> void:
@@ -515,6 +560,9 @@ func _process(delta: float) -> void:
 	if _show_root != null and _show_root.visible:
 		_show_rig.reduced_motion = reduced_motion
 		_show_rig.update_visual(_show_state, _show_pos, _show_face, 1.0, delta, false)
+		if _show_rig2 != null and _show_rig2.visible:
+			_show_rig2.reduced_motion = reduced_motion
+			_show_rig2.update_visual(_show_state2, _show_pos2, _show_face2, 1.0, delta, false)
 	for i: int in 2:
 		_render_pos[i] = _prev_pos[i].lerp(_curr_pos[i], alpha)
 	# (Whoever is striking is posed last: his limb stops on the other one where he is now, not where he was a frame ago.)
@@ -541,7 +589,8 @@ func _process(delta: float) -> void:
 		_blood.paused = paused
 	_update_camera(delta)
 	_update_fence_focus()
-	_update_hud()
+	_hud.refresh(delta)
+	_hud.modulate.a = 1.0 - _summary.modulate.a if _summary != null else 1.0 # (the results take the screen over)
 	_debug.visible = debug_on and _hud_layer.visible and not ui_hidden
 	_debug.refresh(sim, [_ai1 if p1_cpu else null,
 		_ai if _p2_pad < 0 and ai_mode == DummyAI.MODE_SPAR else null])
@@ -620,7 +669,8 @@ func _handle_debug_buttons() -> void:
 	# "Back" button) restarts, D-pad left = dummy mode, D-pad up = hide all UI.
 	var b: int = 0
 	# While the pause menu is up the D-pad moves through it, so its shortcuts are off.
-	var dpad: bool = not (paused and _menu != null and _menu.visible)
+	# (The same on the results screen, once its buttons are live.)
+	var dpad: bool = not (paused and _menu != null and _menu.visible) and not (_summary != null and _summary.armed)
 	if Input.is_physical_key_pressed(KEY_R) or _p1_pad_button(JOY_BUTTON_BACK):
 		b |= 1
 	if Input.is_physical_key_pressed(KEY_TAB) or (dpad and _p1_pad_button(JOY_BUTTON_DPAD_LEFT)):
@@ -768,12 +818,12 @@ func _on_event(e: Dictionary) -> void:
 			elif bool(e.get("surge", false)):
 				_message("MOMENTUM TEEP", Color(0.9, 0.9, 0.9), 30)
 		"cut":
-			_message("P%d %s  -  %s" % [int(e["fighter"]) + 1, "CUT REOPENED" if bool(e["reopened"]) \
+			_message("%s  %s\n%s" % [UiKit.CORNER_NAMES[int(e["fighter"])], "CUT REOPENED" if bool(e["reopened"]) \
 				else ("CUT" if bool(e["opened"]) else "CUT GETS WORSE"),
 				String(Cuts.NAMES[int(e["spot"])]).to_upper()], Color(1, 0.25, 0.25), 60)
 		"bleed":
 			if bool(e["opened"]):
-				_message("P%d %s" % [int(e["fighter"]) + 1, "NOSEBLEED" if int(e["where"]) == 0 else "BLOOD FROM THE MOUTH"], Color(1, 0.25, 0.25), 60)
+				_message("%s  %s" % [UiKit.CORNER_NAMES[int(e["fighter"])], "NOSEBLEED" if int(e["where"]) == 0 else "BLOOD FROM THE MOUTH"], Color(1, 0.25, 0.25), 60)
 		"blocked":
 			_rigs[int(e["defender"])].on_hit(0, int(e["damage"]) * 6, int(e["move"]), false, true)
 			_last_defender = int(e["defender"])
@@ -805,9 +855,8 @@ func _on_event(e: Dictionary) -> void:
 			_message("GUARD BROKEN - GET OUT OF RANGE", Color(1, 0.5, 0.2))
 		"knockdown":
 			var knee: bool = int(e.get("kind", 0)) == 1
-			_message("%s  %d of %d\n%s" % ["FLASH KNOCKDOWN" if knee else "KNOCKDOWN", int(e["count"]),
-				Cfg.TKO_KNOCKDOWNS_PER_ROUND, "Takes a knee - neutral corner" if knee else "Neutral corner"],
-				Color(1, 0.3, 0.3))
+			_hud.announce("FLASH KNOCKDOWN" if knee else "KNOCKDOWN", "%s  -  %d OF %d THIS ROUND" % [UiKit.CORNER_NAMES[int(e["fighter"])],
+				int(e["count"]), Cfg.TKO_KNOCKDOWNS_PER_ROUND], UiKit.BAD, MESSAGE_FRAMES)
 			_kick_camera(int(e["fighter"]), 1.8)
 			if not knee:
 				_drop(int(e["fighter"]))
@@ -819,7 +868,7 @@ func _on_event(e: Dictionary) -> void:
 				_message("HURT  -  TAKES A KNEE", Color(1, 0.6, 0.25))
 				_kick_camera(int(e["fighter"]), 1.0)
 		"ko":
-			_message("KNOCKOUT!", Color(1, 0.2, 0.2))
+			_hud.announce("KNOCKOUT", "%s IS OUT" % UiKit.CORNER_NAMES[int(e["fighter"])], UiKit.BAD, 100)
 			# A delayed KO stays on his feet a moment: hold the summary back until he's down.
 			_summary_delay = float(e.get("delayed", 0)) / 60.0
 			_kick_camera(int(e["fighter"]), 2.2)
@@ -832,16 +881,15 @@ func _on_event(e: Dictionary) -> void:
 				_kick_camera(int(e["defender"]), 0.3)
 			_hold_summary(SUMMARY_AFTER_LAST)
 		"round_end":
-			if sim.state.winner == -1:
-				_message("END OF ROUND %d" % int(e["round"]), Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
+			pass # (the clock says so, and the round card comes up with the scores)
 		"round_start":
 			# (They walked out to their marks already: only put them there if they are somewhere else.)
 			if _curr_pos[0].distance_to(_world_pos(sim.fighter(0))) > 0.05 or _curr_pos[1].distance_to(_world_pos(sim.fighter(1))) > 0.05:
 				_snap_fighters()
 				_snap_camera()
-			_message("ROUND %d  -  FIGHT!" % int(e["round"]), Color(1, 0.85, 0.3))
+			_hud.announce("ROUND %d" % int(e["round"]), "FIGHT", UiKit.GOLD, 75)
 		"tko":
-			_message("TKO!", Color(1, 0.2, 0.2))
+			_hud.announce("TKO", "%s  -  %d KNOCKDOWNS IN THE ROUND" % [UiKit.CORNER_NAMES[int(e["fighter"])], Cfg.TKO_KNOCKDOWNS_PER_ROUND], UiKit.BAD, 100)
 			# The third knockdown ends it: make sure he falls even if that one was a flash
 			# knockdown (a knee), which doesn't start the ragdoll on its own.
 			if not _rigs[int(e["fighter"])].is_ragdolled():
@@ -849,11 +897,7 @@ func _on_event(e: Dictionary) -> void:
 				_drop(int(e["fighter"]))
 		"round_scored":
 			if sim.state.winner == -1:
-				var parts: Array[String] = []
-				for sc: Array in e["scores"]:
-					parts.append("%d-%d" % [int(sc[0]), int(sc[1])])
-				_message("END OF ROUND %d\nJudges: %s" % [int(e["round"]), "   ".join(parts)],
-					Color.WHITE, Cfg.ROUND_BREAK_FRAMES)
+				_hud.show_round(sim.state, int(e["round"]), e["scores"])
 		"fight_end":
 			_message("", Color.WHITE, 1)
 			if not menu_open: # the menu's demo fight just starts again (_step_demo)
@@ -1268,130 +1312,40 @@ func _build_physics_world() -> void:
 # --------------------------------------------------------------------------- HUD
 
 func _build_hud() -> void:
-	var layer: CanvasLayer = CanvasLayer.new()
-	add_child(layer)
-	_hud_layer = layer
-	for i: int in 2:
-		var box: VBoxContainer = VBoxContainer.new()
-		box.custom_minimum_size = Vector2(300, 0)
-		box.position = Vector2(16, 12) if i == 0 else Vector2(0, 12)
-		if i == 1:
-			box.anchor_left = 1.0
-			box.anchor_right = 1.0
-			box.offset_left = -316
-		layer.add_child(box)
-		var title: Label = _label("P%d" % (i + 1), 18, P_COLORS[i].lightened(0.3))
-		box.add_child(title)
-		var bars: Dictionary = {}
-		var bar_colors: Dictionary = {"Head": Color(0.9, 0.2, 0.2), "Body": Color(0.95, 0.55, 0.15),
-			"Legs": Color(0.95, 0.85, 0.2), "Stamina": Color(0.3, 0.85, 0.4),
-			"Guard": Color(0.35, 0.6, 1.0)}
-		for key: String in ["Head", "Body", "Legs", "Stamina", "Guard"]:
-			var row: HBoxContainer = HBoxContainer.new()
-			var lab: Label = _label(key, 14, Color(0.9, 0.9, 0.9))
-			lab.custom_minimum_size = Vector2(70, 0)
-			row.add_child(lab)
-			# Health bars sit on top of a dim "recoverable" bar: the dim part heals back.
-			var holder: Control = Control.new()
-			holder.custom_minimum_size = Vector2(220, 14)
-			row.add_child(holder)
-			if key in ["Head", "Body", "Legs", "Stamina"]:
-				var cap: ProgressBar = _make_bar((bar_colors[key] as Color).darkened(0.55),
-					Color(0.1, 0.1, 0.14, 0.85))
-				holder.add_child(cap)
-				bars[key + "Cap"] = cap
-			var bar: ProgressBar = _make_bar(bar_colors[key],
-				Color(0, 0, 0, 0) if key in ["Head", "Body", "Legs", "Stamina"] else Color(0.1, 0.1, 0.14, 0.85))
-			holder.add_child(bar)
-			box.add_child(row)
-			bars[key] = bar
-		var cut_map: CutMap = CutMap.new()
-		cut_map.make_prompt = _prompt
-		box.add_child(cut_map)
-		bars["cuts"] = cut_map
-		var status: Label = _label("", 14, Color(0.8, 0.8, 0.85))
-		status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		status.custom_minimum_size = Vector2(300, 0)
-		box.add_child(status)
-		box.add_child(_build_weight_picker(i))
-		if i == 0:
-			_cpu_btn = _toggle_button("CPU vs CPU (V)", null, 3)
-			_cpu_btn.tooltip_text = "P1 is played by the CPU too (V / D-pad right)"
-			_cpu_btn.button_pressed = p1_cpu
-			_cpu_btn.pressed.connect(func() -> void: set_cpu_vs_cpu(_cpu_btn.button_pressed))
-			box.add_child(_cpu_btn)
-			box.add_child(_build_controls_panel())
-		else:
-			box.add_child(_build_level_picker())
-		_bars.append(bars)
-		_hud_labels.append(status)
+	_scheme = _scheme_for(_input_dev.kind) if _input_dev != null else _detect_scheme()
+	_hud_layer = CanvasLayer.new()
+	add_child(_hud_layer)
+	_hud = FightHud.new()
+	_hud_layer.add_child(_hud)
+	_hud.setup(self)
+	_bars = _hud.sides
+	_clock_label = _hud.clock_label
+	_message_label = _hud.message_label
+	_hud_layer.add_child(_build_controls_panel())
 
-	_clock_label = _label("3:00", 28, Color.WHITE)
-	_clock_label.anchor_left = 0.5
-	_clock_label.anchor_right = 0.5
-	_clock_label.offset_left = -60
-	_clock_label.offset_right = 60
-	_clock_label.offset_top = 10
-	_clock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	layer.add_child(_clock_label)
-
-	# Callouts (COUNTER, SLIPPED, KNOCKDOWN...) sit under the round clock, out of the action.
-	_message_label = _label("", 30, Color.WHITE)
-	_message_label.anchor_left = 0.5
-	_message_label.anchor_right = 0.5
-	_message_label.offset_left = -300
-	_message_label.offset_right = 300
-	_message_label.offset_top = 52
-	_message_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_message_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_message_label.add_theme_constant_override("outline_size", 8)
-	layer.add_child(_message_label)
-
-	var ver: Label = _label("Terrible Fighter " + GAME_VERSION, 13, Color(0.75, 0.77, 0.85, 0.8))
-	ver.anchor_left = 1.0
-	ver.anchor_right = 1.0
-	ver.anchor_top = 1.0
-	ver.anchor_bottom = 1.0
-	ver.offset_left = -220
-	ver.offset_right = -10
-	ver.offset_top = -26
-	ver.offset_bottom = -6
-	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	ver.add_theme_color_override("font_color", Color.WHITE)
-	ver.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	ver.add_theme_constant_override("outline_size", 5)
-	layer.add_child(ver)
-
-	# Frames per second, on the same line as the version.
-	_fps_label = _label("", 13, Color.WHITE)
-	_fps_label.anchor_left = 1.0
-	_fps_label.anchor_right = 1.0
-	_fps_label.anchor_top = 1.0
-	_fps_label.anchor_bottom = 1.0
-	_fps_label.offset_left = -310
-	_fps_label.offset_right = -222
-	_fps_label.offset_top = -26
-	_fps_label.offset_bottom = -6
-	_fps_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_fps_label.add_theme_constant_override("outline_size", 5)
+	# Bottom right: the version, the frame counter beside it, the updater's line above.
+	var ver: Label = _corner_label(-150, -14, -28, 14)
+	ver.text = GAME_VERSION
+	_fps_label = _corner_label(-240, -152, -28, 14)
 	_fps_label.visible = show_fps
-	layer.add_child(_fps_label)
+	_update_label = _corner_label(-640, -14, -50, 15)
 
-	_update_label = _label("", 14, Color(0.6, 0.95, 0.6))
-	_update_label.anchor_left = 1.0
-	_update_label.anchor_right = 1.0
-	_update_label.anchor_top = 1.0
-	_update_label.anchor_bottom = 1.0
-	_update_label.offset_left = -620
-	_update_label.offset_right = -10
-	_update_label.offset_top = -48
-	_update_label.offset_bottom = -28
-	_update_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_update_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
-	_update_label.add_theme_constant_override("outline_size", 5)
-	layer.add_child(_update_label)
 
+func _corner_label(left: float, right: float, top: float, size: int) -> Label:
+	var l: Label = UiKit.text("", size, UiKit.TEXT, UiKit.BODY)
+	l.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	l.offset_left = left
+	l.offset_right = right
+	l.offset_top = top
+	l.offset_bottom = top + 20
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hud_layer.add_child(l)
+	return l
+
+
+## True when a person fights in that corner.
+func is_human(i: int) -> bool:
+	return not p1_cpu if i == 0 else _p2_pad >= 0
 
 ## The frame counter: the engine's own count (frames drawn in the last second), written out four times a second
 ## and only when it has changed. Nothing in the fight reads it.
@@ -1443,206 +1397,67 @@ const SCHEME_ORDER: Array[int] = [SCHEME_PAD, SCHEME_PS, SCHEME_KEYS]
 const SCHEME_NAMES: Array[String] = ["Xbox", "PlayStation", "Keyboard"]
 const PS_NAMES: Dictionary = {"A": "Cross", "B": "Circle", "X": "Square", "Y": "Triangle",
 	"LB": "L1", "RB": "R1", "LT": "L2", "RT": "R2", "Start": "Options", "Back": "Share"}
-const KEY_COLOR: Color = Color(1.0, 0.82, 0.35)
-const SECTION_COLOR: Color = Color(0.55, 0.75, 1.0)
-
-# [section, [[pad input, keyboard input, action], ...]]
-const CONTROLS: Array = [
-	["MOVEMENT", [
-		["Left stick", "W A S D", "Move the way you push on screen"],
-	]],
-	["DEFENSE", [
-		["RT (hold)", "Space (hold)", "High guard (head)"],
-		["RT + LT", "Space + E", "Low guard (body, legs)"],
-		["RT + LT (tap)", "Space + E (tap)", "Check a leg kick (tap as it lands)"],
-		["Guard as it lands", "Guard as it lands", "Catch a body kick / teep, then punch"],
-		["A / B with it caught", "K / L with it caught", "Sweep him (let go of the guard)"],
-		["RT mid-combo", "Space mid-combo", "Cancel the queued strikes"],
-		["RT early in a strike", "Space early in a strike", "Feint (pull it back)"],
-	]],
-	["HEAD MOVEMENT  (the way you push on screen)", [
-		["Right stick", "Hold the arrows", "Head goes that way on screen"],
-		["RS flick at him", "Tap toward him", "Quick dip, forward and under"],
-		["RS flick away", "Tap away from him", "Quick lean back"],
-		["RS flick across", "Tap across", "Quick slip to that side"],
-		["Punch while slipped", "Punch while slipped", "Counter from there"],
-		["Flick as it lands", "Tap as it lands", "Timed: faster counter"],
-		["Same way again", "Same way again", "You get read and caught"],
-	]],
-	["HANDS", [
-		["X", "J", "Jab"],
-		["Y", "I", "Cross"],
-		["LB + X / Y", "Q + J / I", "Left / right hook"],
-		["RB + X / Y", "Shift + J / I", "Left / right uppercut"],
-		["LT + X / Y", "E + J / I", "Body jab / body cross"],
-		["LS click", "F", "Push-off (both hands, close)"],
-	]],
-	["LEGS", [
-		["A", "K", "Lead leg kick"],
-		["LT + A", "E + K", "Lead body kick"],
-		["LB + A", "Q + K", "Lead head kick"],
-		["B", "L", "Rear leg kick"],
-		["LT + B", "E + L", "Rear body kick"],
-		["LB + B", "Q + L", "Rear head kick"],
-		["RT (hold) + A", "Space (hold) + K", "Left knee"],
-		["RT (hold) + B", "Space (hold) + L", "Right knee"],
-		["RB + A / B", "Shift + K / L", "Left / right high teep (face)"],
-		["LT + RB + A", "E + Shift + K", "Left body teep (push kick)"],
-		["LT + RB + B", "E + Shift + L", "Right body teep (harder push)"],
-		["Teep walking in", "Teep walking in", "Momentum teep: big shove"],
-	]],
-	["COUNTERS", [
-		["They slip left", "They slip left", "Left hook (x2+)"],
-		["They slip right", "They slip right", "Right hook (x2+)"],
-		["They dip", "They dip", "Uppercut, or a knee to the face"],
-		["They lean back", "They lean back", "Step in: cross (x1.6)"],
-		["They stay slipped", "They stay slipped", "Straight punch (x1.4)"],
-		["They hold your leg", "They hold your leg", "Guard: it is back after 0.3 s"],
-		["They kick", "They kick", "Hit them on one leg (x1.6)"],
-		["Head off the line", "Head off the line", "Body or leg shot (x1.5)"],
-		["They walk in", "They walk in", "Teep stops them (x1.5)"],
-	]],
-	["COMBOS  (alternate sides = fastest)", [
-		["X, Y, LB+X", "J, I, Q+J", "Jab-cross-hook: flows"],
-		["LB+X, B", "Q+J, L", "Hook into leg kick: flows"],
-		["Y, A", "I, K", "Cross into lead kick: flows"],
-		["Kick first", "Kick first", "Slower: the leg must land"],
-		["Y, Y", "I, I", "Same rear hand: slow"],
-	]],
-	["CORNER  (between rounds)", [
-		["X / Y", "J / I", "Close the left / right eyebrow cut"],
-		["A / B", "K / L", "Close the left / right cheek cut"],
-	]],
-	["SYSTEM", [
-		["Start", "P", "Pause"],
-		["Back", "R", "Restart"],
-		["D-pad left", "Tab", "Dummy mode"],
-		["D-pad right", "V", "CPU vs CPU on / off"],
-		["D-pad up", "U", "Hide all on-screen text (again to show)"],
-		["Start (2nd pad)", "-", "Player 2 joins (Back leaves)"],
-		["RS click", "C", "Camera"],
-		["-", "H", "Hide this panel"],
-		["-", "O", "Debug overlay (states, sweeps, KO rolls)"],
-		["-", "1 - 5", "AI level"],
-		["-", "M", "Reduced motion"],
-		["Settings", "F3", "FPS counter on / off"],
-	]],
-]
-
 var _scheme: int = SCHEME_PAD
 var _controls_panel: PanelContainer
-var _controls_body: VBoxContainer
-var _scheme_buttons: Array[Button] = []
-var _controls_page: int = 0 # 0: hands and defence, 1: legs and counters, 2: combos and system
-var _page_row: HBoxContainer
+var _controls_view: ControlsView
 var _controls_open: bool = false
-var _toggle_btn: Button
-var _level_buttons: Array[Button] = []
 
 
+## The controls beside the fight (H). The same list is a page of the menu.
 func _build_controls_panel() -> Control:
-	_scheme = _scheme_for(_input_dev.kind) if _input_dev != null else _detect_scheme()
 	_controls_panel = PanelContainer.new()
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.06, 0.1, 0.62)
-	sb.border_color = Color(0.3, 0.35, 0.5, 0.6)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(10)
-	_controls_panel.add_theme_stylebox_override("panel", sb)
+	_controls_panel.add_theme_stylebox_override("panel", UiKit.plate(UiKit.PLATE_SOLID, 16, 12))
+	_controls_panel.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_controls_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls_panel.offset_left = 24
+	_controls_panel.offset_top = -16
+	_controls_panel.offset_bottom = -16
 	var outer: VBoxContainer = VBoxContainer.new()
-	outer.add_theme_constant_override("separation", 6)
+	outer.add_theme_constant_override("separation", 8)
 	_controls_panel.add_child(outer)
-
-	var header: HBoxContainer = HBoxContainer.new()
-	header.add_child(_label("CONTROLS", 16, Color.WHITE))
-	var spacer: Control = Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header.add_child(spacer)
+	var tabs: HBoxContainer = HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	outer.add_child(tabs)
 	var group: ButtonGroup = ButtonGroup.new()
-	for k: int in SCHEME_ORDER.size():
-		var btn: Button = _toggle_button(SCHEME_NAMES[k], group)
-		btn.button_pressed = SCHEME_ORDER[k] == _scheme
-		btn.pressed.connect(_set_scheme.bind(SCHEME_ORDER[k]))
-		header.add_child(btn)
-		_scheme_buttons.append(btn)
-	_toggle_btn = Button.new()
-	_toggle_btn.focus_mode = Control.FOCUS_NONE
-	_toggle_btn.add_theme_font_size_override("font_size", 14)
-	_toggle_btn.pressed.connect(func() -> void: _set_controls_open(not _controls_open))
-	header.add_child(_toggle_btn)
-	outer.add_child(header)
-
-	# Three pages so the panel never runs off the bottom of the screen.
-	_page_row = HBoxContainer.new()
-	_page_row.add_theme_constant_override("separation", 4)
-	var pgroup: ButtonGroup = ButtonGroup.new()
-	for k: int in 3:
-		var pb: Button = _toggle_button(["Hands & defense", "Legs & counters", "Combos & system"][k], pgroup, 4, 13)
-		pb.button_pressed = k == _controls_page
-		pb.pressed.connect(func() -> void:
-			_controls_page = k
-			_fill_controls())
-		_page_row.add_child(pb)
-	outer.add_child(_page_row)
-	_controls_body = VBoxContainer.new()
-	outer.add_child(_controls_body)
-	_fill_controls()
-	_set_controls_open(false) # starts collapsed: press H or Show to open
+	for k: int in ControlsView.PAGE_NAMES.size():
+		var b: Button = _tab_button(ControlsView.PAGE_NAMES[k], group)
+		b.button_pressed = k == 0
+		b.pressed.connect(func() -> void:
+			_controls_view.fill(k)
+			_controls_panel.reset_size())
+		tabs.add_child(b)
+	tabs.add_child(UiKit.gap(8, 0))
+	tabs.add_child(UiKit.text("H: close", 14, UiKit.DIM, UiKit.BODY, false))
+	_controls_view = ControlsView.new()
+	outer.add_child(_controls_view)
+	_controls_view.setup(self)
+	_controls_panel.visible = false
 	return _controls_panel
 
 
 func _set_controls_open(open: bool) -> void:
 	_controls_open = open
-	_controls_body.visible = open
-	for b: Button in _scheme_buttons:
-		b.visible = open
-	if _page_row != null:
-		_page_row.visible = open
-	_toggle_btn.text = "Hide (H)" if open else "Show (H)"
+	_controls_panel.visible = open and not ui_hidden
 
 
-## Gold-when-selected toggle button that never takes keyboard/pad focus
-## (so Space or a pad button can't accidentally click it mid-fight).
-func _toggle_button(text: String, group: ButtonGroup, margin: int = 5, font: int = 14) -> Button:
+## A tab that never takes keyboard / pad focus (so Space or a pad button can't click it mid-fight).
+func _tab_button(text: String, group: ButtonGroup) -> Button:
 	var btn: Button = Button.new()
-	btn.text = text
+	btn.text = text.to_upper()
 	btn.toggle_mode = true
 	btn.button_group = group
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", font)
-	var on: StyleBoxFlat = StyleBoxFlat.new()
-	on.bg_color = Color(0.95, 0.75, 0.25)
-	on.set_corner_radius_all(4)
-	on.set_content_margin_all(margin)
-	var off: StyleBoxFlat = StyleBoxFlat.new()
-	off.bg_color = Color(0.2, 0.22, 0.3, 0.9)
-	off.set_corner_radius_all(4)
-	off.set_content_margin_all(margin)
-	btn.add_theme_stylebox_override("pressed", on)
-	btn.add_theme_stylebox_override("hover_pressed", on)
-	btn.add_theme_stylebox_override("normal", off)
-	btn.add_theme_stylebox_override("hover", off)
-	btn.add_theme_color_override("font_pressed_color", Color(0.08, 0.08, 0.1))
-	btn.add_theme_color_override("font_hover_pressed_color", Color(0.08, 0.08, 0.1))
-	btn.add_theme_color_override("font_color", Color(0.85, 0.85, 0.9))
+	btn.add_theme_font_override("font", UiKit.font())
+	btn.add_theme_font_size_override("font_size", 15)
+	for st: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		btn.add_theme_stylebox_override(st, UiKit.plate(UiKit.GOLD if st.contains("pressed") else Color(1, 1, 1, 0.08), 10, 3))
+	for c: String in ["font_pressed_color", "font_hover_pressed_color"]:
+		btn.add_theme_color_override(c, UiKit.INK)
+	btn.add_theme_color_override("font_color", UiKit.TEXT)
 	return btn
 
 
-## Weight class picker for each fighter (takes effect right away and at every restart).
-func _build_weight_picker(i: int) -> Control:
-	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
-	row.add_child(_label("Build", 14, Color(0.8, 0.8, 0.85)))
-	var group: ButtonGroup = ButtonGroup.new()
-	for k: int in Cfg.WEIGHT_NAMES.size():
-		var btn: Button = _toggle_button(Cfg.WEIGHT_NAMES[k], group, 3)
-		btn.button_pressed = k == weight_classes[i]
-		btn.pressed.connect(_set_weight.bind(i, k))
-		row.add_child(btn)
-	return row
-
-
+## A fighter's weight class (takes effect right away and at every restart).
 func _set_weight(i: int, k: int) -> void:
 	weight_classes[i] = k
 	if sim != null:
@@ -1650,22 +1465,7 @@ func _set_weight(i: int, k: int) -> void:
 	_rigs[i].set_weight_class(k)
 	if i == 0 and _show_rig != null:
 		_show_rig.set_weight_class(k)
-	_message("P%d: %s" % [i + 1, Cfg.WEIGHT_NAMES[k]], Color.WHITE)
-
-
-## AI difficulty picker under P2's bars.
-func _build_level_picker() -> Control:
-	var row: HBoxContainer = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 2)
-	var group: ButtonGroup = ButtonGroup.new()
-	for k: int in DummyAI.LEVEL_NAMES.size():
-		var btn: Button = _toggle_button(DummyAI.LEVEL_NAMES[k], group, 2, 12)
-		btn.tooltip_text = "AI level (key %d)" % (k + 1)
-		btn.button_pressed = k == ai_level
-		btn.pressed.connect(_set_ai_level.bind(k))
-		row.add_child(btn)
-		_level_buttons.append(btn)
-	return row
+	_message("%s  %s" % [UiKit.CORNER_NAMES[i], (Cfg.WEIGHT_NAMES[k] + "weight").to_upper()], Color.WHITE)
 
 
 ## CPU vs CPU on / off: P1 is handed to its own CPU (same level as P2's) or back to you.
@@ -1673,9 +1473,7 @@ func set_cpu_vs_cpu(on: bool) -> void:
 	p1_cpu = on
 	if on:
 		ai_mode = DummyAI.MODE_SPAR # an idle / blocking P2 would just get beaten up
-	if _cpu_btn != null:
-		_cpu_btn.set_pressed_no_signal(on)
-	_message("CPU vs CPU" if on else "P1: you", Color.WHITE)
+	_message("CPU VS CPU" if on else "YOU ARE THE RED CORNER", Color.WHITE)
 
 
 func _set_ai_level(k: int) -> void:
@@ -1684,9 +1482,7 @@ func _set_ai_level(k: int) -> void:
 		_ai.level = k
 	if _ai1 != null:
 		_ai1.level = k
-	for i: int in _level_buttons.size():
-		_level_buttons[i].set_pressed_no_signal(i == k)
-	_message("AI: " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
+	_message("CPU LEVEL  " + DummyAI.LEVEL_NAMES[k], Color.WHITE)
 
 
 ## Keyboard with no pad; PlayStation names if a Sony pad is connected; otherwise Xbox names.
@@ -1718,7 +1514,11 @@ static func _ps_label(text: String) -> String:
 
 func _set_scheme(scheme: int) -> void:
 	_scheme = scheme
-	_fill_controls()
+	for v: ControlsView in [_controls_view, _menu._controls if _menu != null else null]:
+		if v != null:
+			v.fill(v.page)
+	if _menu != null:
+		_menu._set_rows("buttons", SCHEME_ORDER.find(scheme))
 
 
 static func _scheme_for(device_kind: int) -> int:
@@ -1730,14 +1530,10 @@ static func _scheme_for(device_kind: int) -> int:
 	return SCHEME_KEYS
 
 
-## The player picked up another device: every prompt follows (the buttons in the panel header
-## still let you look at another layout by hand until the next switch).
+## The player picked up another device: every prompt follows (the menu's Controls page
+## still lets you look at another layout by hand until the next switch).
 func _on_device_changed(device_kind: int) -> void:
-	_scheme = _scheme_for(device_kind)
-	for k: int in _scheme_buttons.size():
-		_scheme_buttons[k].set_pressed_no_signal(SCHEME_ORDER[k] == _scheme)
-	if _controls_body != null:
-		_fill_controls()
+	_set_scheme(_scheme_for(device_kind))
 	if _summary != null and _summary.has_method("set_hint"):
 		_summary.call("set_hint", _prompt(_rematch_text()))
 
@@ -1765,7 +1561,7 @@ func _prompt(text: String, size_px: int = 13) -> Control:
 	var flush: Callable = func(s: String) -> void:
 		var st: String = s.strip_edges()
 		if st != "":
-			row.add_child(_label(st, size_px, KEY_COLOR))
+			row.add_child(UiKit.text(st, size_px + 1, UiKit.TEXT, UiKit.HEAD, false))
 	for m: RegExMatch in re.search_all(t):
 		plain += t.substr(last, m.get_start() - last)
 		last = m.get_end()
@@ -1804,133 +1600,6 @@ static func _is_key_token(t: String, m: RegExMatch) -> bool:
 		and before != "("
 
 
-func _fill_controls() -> void:
-	for c: Node in _controls_body.get_children():
-		c.queue_free()
-	# Sections laid out two per row so the panel stays short.
-	var pairs: Array = [[[0, 1], [2, 3]], [[4, 5]], [[[6, 7], 8]]][_controls_page]
-	for pair: Array in pairs:
-		var row: HBoxContainer = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 18)
-		for idx: Variant in pair:
-			if idx is int:
-				row.add_child(_section(CONTROLS[idx]))
-				continue
-			var stack: VBoxContainer = VBoxContainer.new() # two short sections on top of each other
-			for sub: int in idx:
-				stack.add_child(_section(CONTROLS[sub]))
-			row.add_child(stack)
-		_controls_body.add_child(row)
-
-
-func _section(data: Array) -> Control:
-	var col: VBoxContainer = VBoxContainer.new()
-	col.custom_minimum_size = Vector2(205, 0)
-	col.add_theme_constant_override("separation", 1)
-	col.add_child(_label(String(data[0]), 14, SECTION_COLOR))
-	var grid: GridContainer = GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 10)
-	grid.add_theme_constant_override("v_separation", 0)
-	for entry: Array in data[1]:
-		var txt: String = String(entry[0]) if _scheme != SCHEME_KEYS else String(entry[SCHEME_KEYS])
-		var key: Control = _prompt(txt)
-		key.custom_minimum_size = Vector2(96, 0)
-		grid.add_child(key)
-		grid.add_child(_label(String(entry[2]), 14, Color(0.88, 0.88, 0.92)))
-	col.add_child(grid)
-	return col
-
-
-func _update_hud() -> void:
-	if sim.state.break_walk > 0:
-		_clock_label.text = "END OF ROUND %d" % sim.state.round
-	elif sim.state.break_frames_left > 0:
-		_clock_label.text = "ROUND %d IN %d" % [sim.state.round + 1,
-			sim.state.break_frames_left / Cfg.TICK_RATE + 1]
-	else:
-		var secs: int = (sim.state.round_frames_left + Cfg.TICK_RATE - 1) / Cfg.TICK_RATE
-		_clock_label.text = "R%d   %d:%02d%s" % [sim.state.round, secs / 60, secs % 60,
-			"   CLOCK STOPPED" if sim.state.kd_reset > 0 and sim.state.winner == -1 else ""]
-	for i: int in 2:
-		var f: FighterState = sim.fighter(i)
-		var bars: Dictionary = _bars[i]
-		(bars["HeadCap"] as ProgressBar).value = f.cap_head
-		(bars["BodyCap"] as ProgressBar).value = f.cap_body
-		(bars["LegsCap"] as ProgressBar).value = f.cap_legs
-		(bars["Head"] as ProgressBar).value = f.hp_head
-		(bars["Body"] as ProgressBar).value = f.hp_body
-		(bars["Legs"] as ProgressBar).value = f.hp_legs
-		(bars["Stamina"] as ProgressBar).value = f.stamina * 1000 / Cfg.MAX_STAMINA
-		# The dim part shows the tank you still have; the empty end is what's gone for good.
-		(bars["StaminaCap"] as ProgressBar).value = f.max_stamina * 1000 / Cfg.MAX_STAMINA
-		(bars["Guard"] as ProgressBar).value = f.guard
-		var cut_map: CutMap = bars["cuts"]
-		# In the corner: hands pick the eyebrows, kicks the cheeks (Cuts.focus_from).
-		cut_map.prompts.assign(["K", "J", "L", "I"] if _scheme == SCHEME_KEYS else ["A", "X", "B", "Y"])
-		cut_map.update(f, sim.state.break_frames_left > 0, not p1_cpu if i == 0 else _p2_pad >= 0)
-		var s: String = _state_text(f)
-		s += "   max stamina %d%%   KDs %d/%d this round (%d total)" % [
-			f.max_stamina * 100 / Cfg.MAX_STAMINA, f.round_knockdowns, Cfg.TKO_KNOCKDOWNS_PER_ROUND,
-			f.knockdowns]
-		if f.is_gassed():
-			s += "   GASSED"
-		# Injuries
-		var inj: Array[String] = []
-		var limp: int = 1000 - CombatMath.limp_factor(f.hp_legs)
-		if limp >= 50:
-			inj.append("LEGS: %d%% slower" % (limp / 10))
-		var arms: int = 1000 - CombatMath.arm_fatigue_factor(f.guard)
-		if arms >= 30:
-			inj.append("ARMS worn: -%d%% power" % (arms / 10))
-		var body: int = 1000 - CombatMath.body_regen_factor(f.hp_body)
-		if body >= 60:
-			inj.append("BODY: stamina recovers %d%% slower" % (body / 10))
-		if not inj.is_empty():
-			s += "\n" + "   ".join(inj)
-		if i == 0 and p1_cpu:
-			s += "\nP1: CPU  " + DummyAI.LEVEL_NAMES[ai_level] + "   V = take over"
-		if i == 1 and _p2_pad >= 0:
-			s += "\nP2: PLAYER (controller)   Back on that pad = hand back to the AI"
-		elif i == 1:
-			s += "\nP2: AI  " + DummyAI.LEVEL_NAMES[ai_level] + " - " + DummyAI.MODE_NAMES[ai_mode]
-			if ai_mode == DummyAI.MODE_SPAR:
-				s += "\nAI read: " + _ai.read_text()
-		_hud_labels[i].text = s
-
-
-func _state_text(f: FighterState) -> String:
-	if f.is_ko == 1:
-		return "OUT"
-	if f.kd_timer > 0:
-		return "DOWN (%d)" % (f.kd_timer / Cfg.TICK_RATE + 1)
-	if f.slip_timer > 0:
-		return "SLIPPED"
-	if f.hitstun > 0:
-		return "HURT"
-	if f.off_pm() >= 200:
-		return "OFF BALANCE"
-	if f.kd_protect > 0:
-		return "REGAINING FOOTING"
-	if f.guard_broken > 0:
-		return "GUARD BROKEN"
-	if f.move_id != MoveDB.NONE:
-		return String(MoveDB.get_move(f.move_id)["name"]).to_upper()
-	if f.hurt_pm() >= 350:
-		return "ROCKED"
-	if f.head_zone != 0:
-		return ["", "SLIP L", "SLIP R", "DIP", "LEAN BACK"][f.head_zone]
-	if f.blocking == 1:
-		return "HIGH GUARD"
-	if f.blocking == 2:
-		return "LOW GUARD"
-	if f.guard_broken > 0:
-		return "GUARD BROKEN"
-	if f.counter_window > 0:
-		return "COUNTER WINDOW"
-	return "READY"
-
-
 ## Post-fight screen with the result, stats and the judges' cards (shown a moment after the end
 ## so the finish itself can be seen).
 const SUMMARY_AFTER_LAST: float = 1.5 # s it waits after the last punch he throws at a man who is already out
@@ -1946,11 +1615,24 @@ func _show_summary() -> void:
 	p.setup(sim.state)
 	p.set_hint(_prompt(_rematch_text()))
 	p.modulate.a = 0.0
+	p.chosen.connect(_on_summary)
 	_hud_layer.add_child(p)
 	_summary = p
 	_summary_in = null
 	_hold_summary(1.6 + _summary_delay)
 	_summary_delay = 0.0
+
+
+## A button of the results screen. (Whatever pressed it is ignored as a fight button until it is let go.)
+func _on_summary(what: String) -> void:
+	_prev_debug_buttons = -1
+	_menu_mask_pending = true
+	if what == "rematch":
+		_restart()
+		return
+	open_menu()
+	if what == "setup":
+		_menu._show("play")
 
 
 ## The summary comes up `secs` from now, or when it was going to if that is later.
@@ -1965,28 +1647,12 @@ func _hold_summary(secs: float) -> void:
 	_summary_in.tween_property(_summary, "modulate:a", 1.0, 0.4).set_delay(secs)
 
 
+## A short callout under the clock (the big ones go to _hud.announce).
 func _message(text: String, col: Color, frames: int = MESSAGE_FRAMES) -> void:
-	_message_label.text = text
-	_message_label.add_theme_color_override("font_color", col)
-	_message_timer = frames
+	_hud.callout(text, col, frames)
 
 
 # --------------------------------------------------------------------------- helpers
-
-func _make_bar(fill_col: Color, bg_col: Color) -> ProgressBar:
-	var bar: ProgressBar = ProgressBar.new()
-	bar.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bar.show_percentage = false
-	bar.max_value = 1000
-	var fill: StyleBoxFlat = StyleBoxFlat.new()
-	fill.bg_color = fill_col
-	var bg: StyleBoxFlat = StyleBoxFlat.new()
-	bg.bg_color = bg_col
-	bar.add_theme_stylebox_override("fill", fill)
-	bar.add_theme_stylebox_override("background", bg)
-	return bar
-
-
 ## Floating "-110 LEGS" number over the fighter who got hit.
 ## Hide all: every on-screen element (both HUD panels, clock, callouts, damage numbers, controls
 ## panel, version) - for a clean view or screenshots. The end-of-fight summary stays, since the
@@ -1998,6 +1664,9 @@ func set_ui_hidden(h: bool) -> void:
 	for c: Node in _hud_layer.get_children():
 		if c is CanvasItem and c != _summary:
 			(c as CanvasItem).visible = not h
+	_clock_label.visible = not h
+	_message_label.visible = not h
+	_controls_panel.visible = _controls_open and not h
 	set_fps_shown(show_fps) # (stays off if it was off)
 	for n: Node in get_children():
 		if n is Label3D and n.has_meta("popup"):
@@ -2009,7 +1678,7 @@ func _damage_popup(fighter_idx: int, amount: int, zone: int, blocked: bool, coun
 	if menu_open:
 		return # no damage numbers over the menu's demo fight
 	var f: FighterState = sim.fighter(fighter_idx)
-	var heights: Array[float] = [1.9, 1.35, 0.6]
+	var heights: Array[float] = [1.62, 1.2, 0.6]
 	var names: Array[String] = ["HEAD", "BODY", "LEGS"]
 	var lab: Label3D = Label3D.new()
 	lab.set_meta("popup", true)
@@ -2019,26 +1688,22 @@ func _damage_popup(fighter_idx: int, amount: int, zone: int, blocked: bool, coun
 		lab.text += "  %s%d%% momentum" % ["+" if momentum > 0 else "", momentum / 10]
 	lab.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lab.no_depth_test = true
-	lab.font_size = 48 if counter else 36
-	lab.outline_size = 10
-	lab.modulate = Color(0.7, 0.8, 1.0) if blocked else (Color(1, 0.8, 0.2) if counter else Color(1, 0.35, 0.3))
+	lab.font = UiKit.font()
+	lab.font_size = 44 if counter else 32
+	lab.outline_size = 9
+	lab.modulate = UiKit.STEEL if blocked else (UiKit.GOLD if counter else UiKit.TEXT)
 	lab.pixel_size = 0.004
 	var jitter: float = sin(float(sim.state.frame) * 12.9898) * 0.15 # varies per hit, no randomness
-	lab.position = _world_pos(f) + Vector3(jitter, heights[zone], 0)
+	# Beside him, on the side away from the other man: off both faces, and clear of the clock.
+	var across: Vector3 = _camera.global_transform.basis.x
+	var away: float = 1.0 if across.dot(_world_pos(f) - _world_pos(sim.fighter(1 - fighter_idx))) >= 0.0 else -1.0
+	lab.position = _world_pos(f) + across * away * 0.62 + Vector3(0, heights[zone] + jitter, 0)
 	add_child(lab)
 	var tw: Tween = create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(lab, "position:y", lab.position.y + 0.5, 0.9)
+	tw.tween_property(lab, "position:y", lab.position.y + 0.3, 0.9)
 	tw.tween_property(lab, "modulate:a", 0.0, 0.9).set_delay(0.3)
 	tw.chain().tween_callback(lab.queue_free)
-
-
-func _label(text: String, size: int, col: Color) -> Label:
-	var l: Label = Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", size)
-	l.add_theme_color_override("font_color", col)
-	return l
 
 
 func _mat(col: Color) -> StandardMaterial3D:

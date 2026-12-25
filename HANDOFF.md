@@ -26,7 +26,8 @@ depth first; features second. The controls "feel really good right now" - don't 
    - `DummyAI.gd` - the CPU (5 levels in `LEVELS`; every number must only get better with level).
    - `Scoring.gd` - stats and judges.
 2. **Presentation** in `world/` only reads the sim and its events, never feeds back.
-   - `DebugArena.gd` - the main game scene: HUD, input, camera, events -> effects.
+   - `DebugArena.gd` - the main game scene: input, camera, events -> effects.
+   - `UiKit.gd` - the look of every screen (colours, type, buttons); `MainMenu.gd`, `FightHud.gd`, `FightSummary.gd`, `ControlsView.gd` are the screens.
    - `FighterRig.gd` - procedural animation: IK limbs, springs, joint limits, strike key poses
      (`StrikePoses.gd`), Jolt ragdoll for knockdowns.
    - `HumanBody.gd` (skinned humanoid mesh driven by the rig), `MotionClips.gd` (walk, small guard gestures),
@@ -50,7 +51,7 @@ Modifiers: LB / Q = hook (with kicks: head kick), LT / E = body (with kicks: bod
 RB / Shift = close (uppercut); RB + A / B (Shift + K / L) = left / right high teep. Left stick click (L3) / F = push-off (Space + Q + J too; RT + LB + X is a left hook again). F3 = FPS counter. Knees: hold RT + A = left, hold RT + B = right (Space + K / L). Body teeps LT+RB+A / E+Shift+K left, LT+RB+B / E+Shift+L right (any teep thrown walking forward is a momentum teep: he glides on through it, bigger shove, and it reaches 0.13 to 0.3 m further). A strike only takes him forward while he is walking forward; standing still he stays on the spot. Guard RT / Space (with LT/E = low
 guard; tap low guard as a leg kick lands = check; guard as a body kick lands = catch; guard early in a
 strike = feint / cancel queue). Head movement: right stick (any direction ON SCREEN, held) / arrows; flick or tap = quick slip. Start / P pause, Share-View / R restart,
-D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (DebugArena `_build_controls_panel`).
+D-pad up / U hide all UI, D-pad right / V CPU vs CPU. Full list in the in-game controls panel (`ControlsView.CONTROLS`).
 
 ## What's done (handoff 3, all 12 priorities)
 Kick contact + CPU spacing, CPU defense + stamina, leg checks / kick catches / inside range, visible
@@ -183,6 +184,10 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
   contact, a light shot no longer stops a punch on its way, the CPU throws along when it is hot. After a knockout gloves stop on him and the winner no longer shoves him over. See the end of AGENT_NOTES "Punching flow".
 - **Going down, and walking away from it (Fixlist #48, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** a knockout takes about 0.7 s to go down instead of 0.45 and his legs fold; up to three punches at a
   man who is falling but not out cost him a little (at most 40 health); the man left standing finishes, looks, turns and walks instead of spinning round at once. See AGENT_NOTES "Going down, and walking away from it".
+- **The whole UI redone (Fixlist #63, 24 Dec 2026, uncommitted on `main`, look only, not yet played by a person):** menus, fight setup, fight HUD, pause, round card, results and controls in one design; the
+  pickers moved from the fight screen to Pause > Fight options. A body figure shows head, body, legs and guard (#64; Settings has bars instead). See AGENT_NOTES "The whole UI, one design".
+- **Leg kicks from the owner's video (Fixlist #76, 24 Dec 2026, uncommitted on `main`, look only, not yet played by a person):** weight first, shin trailing, one late opening, real heel and toe work; leg and body kicks reach further the
+  further off he is, also just out of range. See AGENT_NOTES "Leg kicks from the owner's video".
 - **Open, needs the owner's decision:** Prospect is now a big step up from Amateur (wins about 90%, was 73%). Numbers for easing it are in AGENT_NOTES "An Amateur for beginners".
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.
@@ -193,7 +198,8 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
 `check_menu_buttons.gd`, plus from handoff 4 `check_joint_skin.gd`, `check_footwork.gd`, `check_leg_reach.gd`, `check_weight.gd`
 (`--fixed-fps 144`), `check_ragdoll_weight.gd`, `check_strike_contact.gd`, `check_breathing.gd` and
 `check_camera_controls.gd` (`--fixed-fps 60`).
-Also `check_main_menu.gd` (`--fixed-fps 60`, 40 checks) and `check_strike_flow.gd` (`--fixed-fps 60`, 151 checks) and `check_kick_knee.gd` (`--fixed-fps 60`, 4 checks).
+Also `check_main_menu.gd` (`--fixed-fps 60`, 42 checks) and `check_strike_flow.gd` (`--fixed-fps 60`, 151 checks) and `check_kick_knee.gd` (`--fixed-fps 60`, 4 checks).
+Also `check_ui.gd` (`--fixed-fps 60`, 147 checks: every screen at three window shapes).
 Also `check_edge_cases.gd` (33) and `check_debug_overlay.gd` (9), both `--fixed-fps 60`.
 Also `check_gloves.gd` and `check_knees.gd` (`--fixed-fps 60`; slow, so run their parts side by side: env `GLOVE_PART` = punches0 | punches1 | punches2 |
 guard | fights, env `KNEE_PART` = throws0 | throws1 | flow | controls | usage | fights0 | fights1).

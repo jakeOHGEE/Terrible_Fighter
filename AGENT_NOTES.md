@@ -51,7 +51,10 @@ The sim must produce the exact same fight on any machine from the same inputs (n
 | `world/FighterRig.gd` | Mannequin fighter: IK limbs, shuffle footwork, spring hit reactions, Jolt ragdoll (presentation only) |
 | `world/BodyShape.gd`, `world/SolidContact.gd` | The drawn body as something to measure against, and what stops a striking limb on it (presentation only) |
 | `world/DebugArena.tscn` | Playable arena: render interpolation, camera, HUD + controls panel, damage popups, chain-link cage |
-| `world/FightSummary.gd` | Post-fight screen: result, stats, scorecards |
+| `world/UiKit.gd`, `world/UiMeter.gd`, `world/FightStats.gd` | The UI's design system / its bars / stat table and judges' cards |
+| `world/FightHud.gd`, `world/BodyFigure.gd` | Everything on screen during a fight / the figure that shows each part's condition |
+| `world/MainMenu.gd`, `world/ControlsView.gd` | All menu pages / the list of controls |
+| `world/FightSummary.gd` | Results screen: result, stats, scorecards, what next |
 | `world/CageFence.gdshader` | Chain-link fence that turns see-through near the camera and in front of the fighters |
 | `test/SimScenarios.gd` | All sim tests (shared) |
 | `test/run_sim_tests.gd` | Standalone runner, no GUT needed |
@@ -1028,6 +1031,33 @@ stay up on the fence (#32) were not touched. Not played by a person yet: whether
   pushed the shin off him while it counted. Change one of these and run `check_reach`, `check_leg_kicks` (60 and 144) and `check_true_contact` `throws3` together: each caught what the others let through.
 - **`KICK_BACK_BODY_PERMILLE` 750 -> 800:** a body cross at a man in a high push kick counted 9.6 cm short of him. The one change to what counts.
 - **Remaining:** `check_guard_cover` 147 of 150 and `check_true_contact` `fights2` (1 of 17 hits not on him) are red; both were on the copy from before this work (147; 2 of 23). Looked at in stills only, not in motion by a person.
+## The whole UI, one design (Fixlist #63, 24 Dec 2026, uncommitted on `main`, `world/` and tests only, no version bump)
+
+The owner asked for every screen redone with UFC 3 and Fight Night Champion as the reference: ideas only, no logos, fonts, art or layouts copied, no new asset files.
+
+- **Taken as ideas:** flat plates, condensed capitals, one solid bar on the selected line, both fighters beside the setup, a small clock, damage shown only where there is some, big words only for big moments.
+- **`world/UiKit.gd` is the design system.** Every colour, font, plate, menu line (`MenuItem`) and setting (`OptionRow`) comes from there; new screens use it too. Gold = selected, red / blue = the two corners, nothing else uses those. Fonts are Windows' own (Bahnschrift condensed, else Arial).
+- **Screens:** `MainMenu` (home, fight setup with both corners and a tale of the tape, settings, controls, pause with the numbers so far, fight options), `FightHud` (corner panels, clock, callout, announcement, round card), `FightSummary` (results with Rematch / Fight setup / Main menu), `CutMap`, `ControlsView` (the list of controls, moved out of `DebugArena`), `DebugOverlay`. `UiMeter` = the slanted bars, `FightStats` = the stat table and judges' cards wherever they show.
+- **Moved:** the level, weight, mode and dummy pickers are off the fight screen and in Pause > Fight options. The hotkeys (1-5, V, Tab, C, M, H, O, U, F3) work as before.
+- **Body figure (Fixlist #64, same day; the owner likes Tarkov's):** `world/BodyFigure.gd`, our own drawing, one per corner under the panel. Head, body, legs, and the arms for the guard (arms have no health). Outline pale, amber, red; the part also fills like a gauge (bright = has, faint = can come back, black = gone for good), so colour is never the only sign; it flashes when hit. Head and stamina keep their long bars. Settings > "Body, legs and guard" switches to three small bars instead (`FightHud.set_figure`, saved as `video/body_figure`, figure by default).
+- **Design decisions:** the three small bars are drawn faint while nearly full. Announcements sit low, over the canvas: higher up they covered the heads. Damage numbers sit beside the man who was hit, away from the other one. Results buttons only come on once the screen is up and nothing has been pressed for 0.4 s, so mashing never picks one.
+- **Shape of the window:** the stretch is `canvas_items` / `expand`, so a screen is at least 1152 x 648 UI units; 4:3 gets taller, 21:9 wider. Anchor to edges or the middle. A node already in the tree needs `set_anchors_and_offsets_preset`: with `set_anchors_preset` it keeps its size of 0 (the first HUD piled up at the left edge).
+- **Menu fighters no longer have chain link through them:** they stand outside the cage and the rig's fence contact pulled them into it. `FighterRig.outside_cage` turns that off for them; it is false for everybody in a fight.
+- **Tests:** new `test/check_ui.gd` (`--fixed-fps 60`, 147 checks, about 25 s): every page and the HUD (with the figure and with the bars) at 16:9, 4:3 and 21:9 inside the window with nothing overlapping, every choice reached with up / down, every option through all its values, results buttons. `check_main_menu` knows the longer pause menu. Looked at in real windows at 1280x720, 1024x768 and 2560x1080.
+- **Not done:** names or profiles for the fighters, text size, colour-blind colours, button remapping, display options beyond fullscreen. Not tried on a real pad or in an exported exe. On a PC without Bahnschrift the letters are wider: not checked.
+## Leg kicks from the owner's video, feet and ankles, longer legs at a distance (Fixlist #76, 24 Dec 2026, uncommitted on `main`, `world/` and one test, look only, `sim/` untouched, no version bump)
+
+- **What was wrong:** the kicking foot left the canvas in the first frame, the right leg swung out to the side dead straight (knee 88 -> 7 degrees) and bent again before it landed, the foot stayed level in the air whatever the
+  shin did, and at a man just out of range the leg folded to 61% of its length (`LEG_KICK_SHORT`, gone).
+- **Now (`StrikePoses`, both legs, timed from the video):** the lead hand and the weight go first with the toes still down, the knee comes through close past the standing leg with the shin trailing behind it, the leg opens once, late,
+  chest going away from him; home the shin drops under the knee and swings back to where it stood. `LOW_TURN_ON` is lower: with more the hips ran on over the leg and folded it as it landed.
+- **Feet (`FighterRig`, low kicks only):** the heel peels off first and comes down last (`LOW_PEEL`), the toes point along the shin once it trails (`LOW_TOES_RATE`), the standing foot goes up on its ball while it turns and
+  settles again (`LOW_STAND_HEEL`). Body and head kicks still have the old feet.
+- **The further off he is, the longer the leg** (owner's rule, low and round body kicks; he wants head kicks left alone): `LONG_LOW`, `LONG_BODY` from `LONG_FROM` to the end of the range, and right out at a man past it. Room comes from
+  holding the hips back (`_hips_wait`, up to `SHORT_WAIT` on a miss), never from folding the knee. Low kicks fade it out under 0.9 m: chest to chest the longer leg went 21 cm into him.
+- **When a strike counts has not changed.** A left low kick still lands 14 frames after the press, a right one 17.
+- **Tests:** `check_leg_kicks` has 6 more (26): the knee opens once, and the leg gets longer with distance. It also always thought it ran at 60 fps (Godot keeps `--fixed-fps` to itself), so at 144 it stopped halfway: fixed.
+- **Remaining:** looked at in stills and numbers only, not in motion by a person. Red before and after: one line each in `check_guard_cover` (149 of 150, was 147), `check_true_contact` `fights2` and `check_footwork` "left" (that one ends with exit code 0, so look at its lines).
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
@@ -1079,19 +1109,21 @@ Owner's brief: less capsule, more human, still a placeholder. Rig, sim, animatio
 
 ## Main menu (contributor branch `feature/main-menu`, not a release, no version bump)
 
+(How it looks and which pages there are: see "The whole UI, one design". How it works is still as below.)
+
 - `world/MainMenu.gd`: one overlay (CanvasLayer 20) over the arena, built in code, no new asset files (fonts are system fonts: Bahnschrift / Segoe UI, falling back to the default). Pages: home (Play / Settings / Quit), fight setup (mode You vs CPU or CPU vs CPU, difficulty, weight class per fighter, Fight), settings (camera, reduced motion, fullscreen; sound shown as off), pause (Resume / Restart fight / Settings / Main menu). Mouse, keyboard (arrows or WASD, Enter, Esc) and pad (stick / D-pad, A, B) through Godot's `ui_*` actions.
-- Presentation only: every choice goes through the arena's existing setters (`_set_ai_level`, `_set_weight`, `set_cpu_vs_cpu`, `set_camera_mode`, `reduced_motion`). Nothing in `sim/` or `updater/` changed. The HUD pickers and hotkeys still work.
+- Presentation only: every choice goes through the arena's existing setters (`_set_ai_level`, `_set_weight`, `set_cpu_vs_cpu`, `set_camera_mode`, `reduced_motion`). Nothing in `sim/` or `updater/` changed. The hotkeys still work.
 - `DebugArena`: `start_in_menu` (default true), `menu_open`, `open_menu()`, `start_fight()`, `set_paused()`, `resume_from_menu()`. While the main menu is up the fight HUD layer is hidden.
 - **Showcase (branch `feature/menu-showcase`):** behind the main menu (not the pause menu) a throwaway CPU-vs-CPU demo fight runs in the cage (`_start_demo` / `_step_demo`: its own two `DummyAI`s at `DEMO_LEVEL` Ranked, spar mode; restarts 4 s after it ends; no damage numbers, no summary). Your difficulty / mode / `_ai` / `_ai1` are never touched. A third `FighterRig` (`_show_rig`, under `MenuShowcase`, never in the sim, fed a never-stepped fight-start `FighterState`) stands in guard outside the fence close to a fixed camera (`SHOWCASE_CAM` / `_LOOK` / `_FOV` / `_DIST` / `_SIDE`, slow drift), lit by its own key spot + rim omni, soft far depth of field (`_show_attr`). P1's colour and weight class. `start_fight` hides it all (process disabled, camera attributes off), drops the demo and `_restart`s a fresh fight with a 0.35 s fade from black. The main loop's stepping moved to `_advance(p1, p2)`. Nothing in `sim/` changed.
 - **Controller select / back (PlayStation and Xbox):** cause: Godot 4.8's built-in `ui_accept` / `ui_cancel` only have Enter / Space / Escape, so on a pad the menu moved but nothing could be picked or backed out of (Cross / Circle did nothing). `MainMenu.add_pad_buttons()` (from `fix/menu-ps-buttons`, cherry-picked) adds the bottom face button (A / Cross) to `ui_accept` and the right one (B / Circle) to `ui_cancel` for every pad. The hint line at the bottom names the device in use (`hint_text`: Cross / Circle on PlayStation). The Back / Share / View button is unchanged: still restart in a fight (D-pad left is dummy mode), P2's Back still leaves. **Without a window (headless tests) the menu never opens by itself and no settings are read or written**, so every existing check starts in a fight as before.
 - The fight button that closed a menu (A, Space, B ...) is masked until it is let go (`_menu_held`), so Resume / Fight never throws a strike.
 - Pause: P / Start still toggle; Esc now opens the pause menu too. While the pause menu is up the pad's D-pad shortcuts (dummy mode, CPU vs CPU, hide UI) are off because the D-pad moves the menu; the fight HUD is hidden and the updater's status line is shown in the menu instead.
 - Settings are saved to `user://settings.cfg` (difficulty, mode, weights, camera, reduced motion, fullscreen) and loaded at start in a windowed run.
-- Test: `test/check_main_menu.gd` (`--fixed-fps 60`, 40 checks: demo runs and keeps your settings, showcase on / off, fresh fight on Fight, demo restarts, pad A / Cross and B / Circle).
+- Test: `test/check_main_menu.gd` (`--fixed-fps 60`, 42 checks: demo runs and keeps your settings, showcase on / off, fresh fight on Fight, demo restarts, pad A / Cross and B / Circle).
 
 ## Controllers
 
-P1 is the first controller to press a button; P2 is the AI until another controller presses Start. Godot reads Xbox and PlayStation pads the same way (positions, not labels), so both work; the controls panel can show Xbox, PlayStation or keyboard names and picks PlayStation automatically for a Sony pad. The panel has two pages (strikes & defence / counters, combos & system).
+P1 is the first controller to press a button; P2 is the AI until another controller presses Start. Godot reads Xbox and PlayStation pads the same way (positions, not labels), so both work; the controls panel can show Xbox, PlayStation or keyboard names and picks PlayStation automatically for a Sony pad. The list (`ControlsView`) has three pages.
 
 ## Next up (Phase 2 candidates)
 

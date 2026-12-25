@@ -1,7 +1,7 @@
 extends HBoxContainer
 ## HUD: a fighter's four facial cuts and his nose and mouth, each on its own (reads the fight state, draws only).
 ##
-## A little face with the cuts where they are, and one line per spot. His left is drawn on the left,
+## A little face with the cuts where they are and one line that says what it costs him; between rounds also a line per spot. His left is drawn on the left,
 ## like the buttons that pick it. Between rounds it shows which cut the corner is working on and, for
 ## a human player, the button that sends the corner to another one. The nose and mouth have no button: the corner
 ## sees to them along with whichever cut it is on. Hidden until he bleeds.
@@ -9,6 +9,7 @@ extends HBoxContainer
 const Cfg := preload("res://sim/FightConfig.gd")
 const Cuts := preload("res://sim/Cuts.gd")
 const FaceBlood := preload("res://sim/FaceBlood.gd")
+const UiKit := preload("res://world/UiKit.gd")
 
 const SHORT: Array[String] = ["L cheek", "L brow", "R cheek", "R brow"]
 const GRID_ORDER: Array[int] = [Cuts.LEFT_BROW, Cuts.RIGHT_BROW, Cuts.LEFT_CHEEK, Cuts.RIGHT_CHEEK]
@@ -22,6 +23,7 @@ var _face: Control
 var _labels: Array[Label] = []
 var _holders: Array[Control] = []
 var _head_label: Label
+var _grid: GridContainer
 var _sev: Array = [0, 0, 0, 0]
 var _peak: Array = [0, 0, 0, 0]
 var _taped: Array = [0, 0, 0, 0]
@@ -39,42 +41,42 @@ func _init() -> void:
 	_face.custom_minimum_size = FACE_SIZE
 	_face.draw.connect(_draw_face)
 	add_child(_face)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var col: VBoxContainer = VBoxContainer.new()
-	col.add_theme_constant_override("separation", 1)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 4)
 	add_child(col)
-	_head_label = _label(12, Color(0.8, 0.8, 0.85))
+	_head_label = _label(15, UiKit.TEXT)
 	col.add_child(_head_label)
 	var grid: GridContainer = GridContainer.new()
 	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 1)
 	col.add_child(grid)
+	_grid = grid
 	_labels.resize(Cuts.COUNT)
 	_holders.resize(Cuts.COUNT)
 	for s: int in GRID_ORDER:
 		var row: HBoxContainer = HBoxContainer.new()
-		row.custom_minimum_size = Vector2(108, 19)
+		row.custom_minimum_size = Vector2(94, 19)
 		row.add_theme_constant_override("separation", 4)
 		_holders[s] = HBoxContainer.new()
 		row.add_child(_holders[s])
-		_labels[s] = _label(13, Color.WHITE)
+		_labels[s] = _label(15, UiKit.TEXT)
 		row.add_child(_labels[s])
 		grid.add_child(row)
 	for w: int in FaceBlood.COUNT:
 		var line: HBoxContainer = HBoxContainer.new()
-		line.custom_minimum_size = Vector2(108, 19)
+		line.custom_minimum_size = Vector2(94, 19)
 		line.add_theme_constant_override("separation", 4)
 		line.add_child(Control.new()) # (no button here, but in line with the ones that have one)
-		_face_labels.append(_label(13, Color.WHITE))
+		_face_labels.append(_label(15, UiKit.TEXT))
 		line.add_child(_face_labels[w])
 		grid.add_child(line)
 
 
 static func _label(size_px: int, col: Color) -> Label:
-	var l: Label = Label.new()
-	l.add_theme_font_size_override("font_size", size_px)
-	l.add_theme_color_override("font_color", col)
-	return l
+	return UiKit.text("", size_px, col)
 
 
 ## `pick` = a human plays him, so show the buttons that choose the cut.
@@ -94,6 +96,7 @@ func update(f: Object, in_break: bool, pick: bool) -> void:
 	if key == _shown_key:
 		return
 	_shown_key = key
+	_grid.visible = in_break
 	_sev = f.cut_sev.duplicate()
 	_peak = f.cut_peak.duplicate()
 	_taped = f.cut_taped.duplicate()
@@ -131,6 +134,13 @@ func update(f: Object, in_break: bool, pick: bool) -> void:
 			if want != "" and make_prompt.is_valid():
 				_holders[s].add_child(make_prompt.call(want, 12))
 	_face.queue_redraw()
+	queue_redraw()
+
+
+## Between rounds there is a list to read: a plate behind it.
+func _draw() -> void:
+	if _grid.visible:
+		draw_rect(Rect2(Vector2.ZERO, size).grow_individual(5, 5, 5, 7), UiKit.PLATE)
 
 
 func _word(s: int) -> String:

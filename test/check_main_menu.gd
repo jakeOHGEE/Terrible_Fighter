@@ -110,6 +110,11 @@ func _init() -> void:
 	await _act("ui_left")
 	await _act("ui_down")
 	await _act("ui_right")
+	_check(not scene._hud.as_figure, "body, legs and guard -> bars")
+	await _act("ui_left")
+	_check(scene._hud.as_figure, "...and back to the body figure")
+	await _act("ui_down")
+	await _act("ui_right")
 	_check(scene.reduced_motion, "reduced motion on")
 	await _act("ui_left")
 	await _act("ui_cancel")
@@ -151,9 +156,8 @@ func _init() -> void:
 	await physics_frame
 	await _act("ui_up") # wraps or stays; go down to Main menu explicitly
 	scene._menu._first["pause"].grab_focus()
-	await _act("ui_down")
-	await _act("ui_down")
-	await _act("ui_down")
+	for i in 5: # Restart fight, Fight options, Controls, Settings, Main menu
+		await _act("ui_down")
 	_check(_focus_text() == "MAIN MENU", "pause menu ends with Main menu")
 	await _act("ui_accept")
 	_check(scene.menu_open and not scene.paused and menu.page == "home", "Main menu leaves the fight")

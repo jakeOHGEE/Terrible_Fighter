@@ -35,6 +35,8 @@ it is a picture he sent in chat, so its content is written out below.
 - **Rear body kick:** the same turn, but the trunk stays much more upright: "do not lean back" ([Samart][samart]). Lead hand measures, rear arm swings down.
 - **Lead body kick:** the back foot steps up under the hips and gives the drive; both gloves home.
 - **Low kicks:** step out to the side, long leg, shin across the side of the thigh ([Tiger Muay Thai][tiger]). Hips sit lower than in the other kicks, the trunk tips a little to the front side.
+  From the owner's video of a UFC fight (24 Dec 2026, item 76), at 20 pictures a second: the lead hand and the weight go about 0.1 s before the foot leaves; lift-off to contact 0.23 s; the knee passes close to the standing leg with
+  the shin level behind it; the leg opens in the last 0.1 s; it stays long for about 0.15 s, folds under the knee and swings back to where it stood in 0.3 s more. The chest leans well away.
   A small step out and across, hips and shoulders turning over together on the ball of the standing foot, the rear arm thrown back for balance, the leg recoiled at once ([Rajadamnern][raja]). Chopped down like an
   axe, with head, shoulder and body going down behind it and the other hand kept up ([Muay Thai Guy, low kicks][lowk]), or with the shin cutting slightly upward (Rajadamnern): the two ends `low_kick_style` moves between.
   The lead arm swung against a lead-leg kick gives it more but opens the guard, so the rear glove comes across the chin ([Evolve, switch kick][switch]). How far the trunk tips is in none of them: judged by eye.

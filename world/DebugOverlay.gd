@@ -9,6 +9,8 @@ const FightSim := preload("res://sim/FightSim.gd")
 const FightState := preload("res://sim/FightState.gd")
 const DummyAI := preload("res://sim/DummyAI.gd")
 const Reaction := preload("res://sim/Reaction.gd")
+const MoveDB := preload("res://sim/MoveDB.gd")
+const UiKit := preload("res://world/UiKit.gd")
 
 const FONT_SIZE: int = 13
 const LOG_LINES: int = 5 # last knockdowns, sweeps and KOs kept on screen
@@ -22,11 +24,7 @@ func _ready() -> void:
 	layer = 5 # over the HUD, under the menus (20)
 	visible = false
 	var panel: PanelContainer = PanelContainer.new()
-	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.03, 0.04, 0.07, 0.8)
-	sb.set_corner_radius_all(5)
-	sb.set_content_margin_all(8)
-	panel.add_theme_stylebox_override("panel", sb)
+	panel.add_theme_stylebox_override("panel", UiKit.plate(UiKit.PLATE_SOLID, 12, 8))
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Bottom middle: clear of both HUD columns, the clock and the callouts.
 	panel.anchor_left = 0.5
@@ -91,6 +89,9 @@ func refresh(sim: FightSim, ai: Array) -> void:
 		out += "%-15s %-30s %s\n" % [cols[0][k][0], cols[0][k][1], cols[1][k][1]]
 	out += "This fight: %d knockdowns, %d body knees, %d sweeps" % [int(_counts.get("knockdown", 0)),
 		int(_counts.get("body knee", 0)), int(_counts.get("sweep", 0))]
+	for i: int in 2:
+		if ai[i] != null:
+			out += "\nP%d CPU read: %s" % [i + 1, ai[i].read_text()]
 	for l: String in _log:
 		out += "\n" + l
 	_label.text = out
@@ -111,6 +112,7 @@ func _fighter_rows(sim: FightSim, i: int, ai: DummyAI) -> Array:
 		mode = ai.mode_text()
 	return [
 		["State", state],
+		["Strike", String(MoveDB.get_move(f.move_id)["name"]) if f.move_id != MoveDB.NONE else "-"],
 		["Hurt", "%d%%  hits in a row %d" % [f.hurt_pm() / 10, f.combo_taken if f.hitstun > 0 else 0]],
 		["Stamina", "%d%% of %d%%%s" % [f.stamina * 100 / maxi(1, f.max_stamina),
 			f.max_stamina * 100 / Cfg.MAX_STAMINA, "  GASSED" if f.is_gassed() else ""]],
