@@ -303,6 +303,7 @@ const SHIN_CONTACT_MAX: float = 0.27   # up close a low kick lands this far up t
 const LEG_KICK_SIDE: float = 1.2       # rad off straight ahead: the side of the thigh a low kick lands on
 const SWEEP_LOW: float = 0.45          # with his other leg in hand it goes lower: this far from the thigh to the shin (the knee, near enough)
 const LOW_OFF_RATE: float = 3.0        # m/s a low kick is eased out onto the skin of his thigh (4 twitches)...
+const LOW_OFF_ROOM: float = 0.85       # m between them for that: chest to chest it was pushed right off him
 const LOW_OFF_GUARD: float = 2.0       # ...into a guard no faster than this: it twitched off the shin
 const LOW_OFF_MAX: float = 0.12        # ...and m it is moved at most
 const LEG_KICK_SINK: float = 0.0       # m the shin is aimed into the thigh
@@ -2581,8 +2582,8 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 		elif in_air and _low_kick.get(side, false) and _held_w <= 0.0 and _check_w <= 0.0 and not (down or getting_up):
 			var on_skin: Vector3 = _solid_leg(side, hip, foot_local, knee_pole, 0.0, kick_lands if kick_foot.has(side) else 0.0, MoveDB.ZONE_LEGS, past_arms, float(_toes[side]))
 			var his_state: FighterState = _opp_state()
-			var lands_free: bool = _outcome == OUT_HIT or (f.move_frame > int(MoveDB.get_move(f.move_id).get("windup", 0)) - 2 and his_state != null
-				and his_state.blocking == 0 and float(opponent.get("_check_w")) <= 0.0) # (only as it gets there, with no guard or shin in the way)
+			var lands_free: bool = _apart() > LOW_OFF_ROOM and (_outcome == OUT_HIT or f.move_frame > int(MoveDB.get_move(f.move_id).get("windup", 0)) - 2 and his_state != null
+				and his_state.blocking == 0 and float(opponent.get("_check_w")) <= 0.0) # (only as it gets there, with room for it and no guard or shin in the way)
 			_low_off[side] = (_low_off.get(side, Vector3.ZERO) as Vector3).move_toward((on_skin - foot_local).limit_length(LOW_OFF_MAX), (LOW_OFF_RATE if lands_free else LOW_OFF_GUARD) * delta)
 			foot_local += _low_off[side]
 			_solid[side + "_leg"] = foot_local # (goes on from where it is drawn)

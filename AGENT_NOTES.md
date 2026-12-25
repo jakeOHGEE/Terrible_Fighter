@@ -1002,7 +1002,7 @@ stay up on the fence (#32) were not touched. Not played by a person yet: whether
   (limits 62 out, 45 in): #48 alone does it too, `check_ragdoll_legs` never hit the timing before. **Open (#28):** `check_guard_cover` 147 of 150 (148 before: the left body kick stands taller now, and the same fault shows at a second distance): `_over_the_leg` swings the arm up from a standstill, and the shin slides
   off the forearm faster than the arm gives way.
 
-## Planted strikes stay put, push kicks glide, new low kicks (Fixlist #54, 24 Dec 2026, on top of #45, #48 and the open bugs, uncommitted, `sim/`, `world/` and tests, no version bump)
+## Planted strikes stay put, push kicks glide, new low kicks (Fixlist #54, 24 Dec 2026, on top of #45, #48 and the open bugs, in commit 0.0.11.4 except `LOW_OFF_ROOM`, `sim/`, `world/` and tests, no version bump)
 
 - **What was wrong:** the step-in of a strike (`lunge_mm`, and `move_step` behind the punch before it) moved his feet whether he was walking or not: 6 cm for a planted cross, 15 for a hook, 22 to 24 for an uppercut. The momentum
   teep did the opposite: it braked him dead in 5 frames and then pushed him 12 cm, his standing foot stuck and then dragged after him.
@@ -1024,6 +1024,10 @@ stay up on the fence (#32) were not touched. Not played by a person yet: whether
   creep into each other: closer than 75 cm for about 1.3% of the time (was 10%), so it pushes off about once in eight fights (was once in two and a half); hits and knockouts are about the same (48 fights).
 - **Tests:** sim `test_a_planted_strike_stays_where_it_is` (18 strikes, hit and miss, combinations, and the exact distance each lands from), `test_a_walking_strike_carries_the_walk`; rig `check_planted_strikes` (60 fps, 22 checks).
   `test_punches_keep_the_feet_moving` wants 0 mm from a standing cross now (was its 60 mm step-in); `check_momentum_teep` starts further out, as he covers more ground.
+- **A low kick is kept out of his thigh** by `_low_off`: fast (`LOW_OFF_RATE`) only as it lands with room and nothing in the way, slower into a guard, a raised shin or chest to chest (`LOW_OFF_ROOM`), where the fast one twitched or
+  pushed the shin off him while it counted. Change one of these and run `check_reach`, `check_leg_kicks` (60 and 144) and `check_true_contact` `throws3` together: each caught what the others let through.
+- **`KICK_BACK_BODY_PERMILLE` 750 -> 800:** a body cross at a man in a high push kick counted 9.6 cm short of him. The one change to what counts.
+- **Remaining:** `check_guard_cover` 147 of 150 and `check_true_contact` `fights2` (1 of 17 hits not on him) are red; both were on the copy from before this work (147; 2 of 23). Looked at in stills only, not in motion by a person.
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
