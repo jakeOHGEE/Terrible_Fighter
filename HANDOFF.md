@@ -181,6 +181,8 @@ Everything up to "Brawling, phase 2" and the second fighter model is on `main` a
   only. A man who holds his guard still gets out of any combination after 2-4 clean ones. No health or damage changed. See AGENT_NOTES "Punching flow".
 - **Busier exchanges, cleaner punches after a knockout (Fixlist #45, 24 Dec 2026, uncommitted on `main`, not yet played by a person):** from the owner's two new videos. Combinations 13-15 frames from contact to
   contact, a light shot no longer stops a punch on its way, the CPU throws along when it is hot. After a knockout gloves stop on him and the winner no longer shoves him over. See the end of AGENT_NOTES "Punching flow".
+- **Fixlist #57, hooks along the fence (branch `fix/hook-through-fence`, look only, 24 Dec 2026, not yet played by a person):** glove and elbow of the punching arm stay inside the
+  chain link (`world/FenceArm.gd`). See AGENT_NOTES "A hook along the fence stays inside it".
 - **Open, needs the owner's decision:** Prospect is now a big step up from Amateur (wins about 90%, was 73%). Numbers for easing it are in AGENT_NOTES "An Amateur for beginners".
 - **Full game v0.2.37:** built with Godot's official 4.8 template and played (menu, setup, a fight). The Jolt settings
   live in the exe, so players on an older exe need the new full download to get them.

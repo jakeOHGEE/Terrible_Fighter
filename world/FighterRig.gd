@@ -20,6 +20,7 @@ const GuardPoses := preload("res://world/GuardPoses.gd")
 const GuardCover := preload("res://sim/GuardCover.gd")
 const CornerWalk := preload("res://world/CornerWalk.gd")
 const Footprint := preload("res://world/Footprint.gd")
+const FenceArm := preload("res://world/FenceArm.gd")
 const GuardMotion := preload("res://world/GuardMotion.gd")
 const BalanceSway := preload("res://world/BalanceSway.gd")
 const GloveMesh := preload("res://world/GloveMesh.gd")
@@ -343,6 +344,7 @@ const KNEE_CLEAR_OF: Array[String] = ["chest", "pelvis"]
 const KNEE_PASSES: Array[String] = ["chest", "pelvis", "lead_thigh", "rear_thigh"] # (on its way up: his front leg is in the way)
 const SHIN_CONTACT_FROM_FOOT: float = 0.14 # round kicks land with the lower shin, this far up from the foot
 const AIM_OVERLAP: float = 0.02     # sink in a touch on contact
+const FENCE_AFTER: float = 0.4      # s a punching arm is still held inside the fence once its punch is over or cut off
 const AIM_CROSS_MAX: float = 0.5    # how far past the centre line an aimed punch may finish
 # Dynamic striking (handoff 4 phase 3). A strike is shaped by the real distance to the target, and it
 # only reaches the target when the sim will count it:
@@ -711,6 +713,8 @@ var _low_kick: Dictionary = {}           # side -> that leg is out on a low kick
 var _low_off: Dictionary = {}            # ...and how far it is off its path to stay out of his thigh (body space)
 var _again: Dictionary = {}               # what settle_again needs to place this frame's limb once more
 var _through: Dictionary = {}             # a miss that carries him on: _carry_on
+var _fenced: Dictionary = {}              # punching arms the fence may hold in, until they are clear of it again: side -> is the elbow held (FenceArm)
+var _fence_for: Dictionary = {}           # ...and s left of that after its punch
 var _solid: Dictionary = {}               # where a striking limb really is, held off his skin: _solid_leg, _solid_glove
 var _met: Dictionary = {}                 # where this strike met him: _plan_target
 var _limb_at: Dictionary = {}             # {"n", "p"}: where the striking limb was put on its path last frame
@@ -2284,6 +2288,20 @@ func _pose(f: FighterState, alpha: float, delta: float, down: bool, getting_up: 
 			_hand_v[side] = (_hand_v[side] as Vector3) * 0.5
 		var glove_at: Vector3 = limited_hand + (over[side][0] as Vector3) + (clear[side] as Vector3)
 		if side == punching:
+			_fence_for[side] = FENCE_AFTER # (cut off, by a hit or by two gloves meeting, the arm is thrown back: not through it either)
+		else:
+			_fence_for[side] = maxf(0.0, float(_fence_for.get(side, 0.0)) - delta)
+		var by_fence: bool = float(_fence_for[side]) > 0.0
+		if (by_fence or _fenced.has(side)) and not (down or getting_up) and FenceArm.near(_pivot.global_transform):
+			var free_at: Vector3 = glove_at
+			glove_at = FenceArm.glove(_pivot.global_transform, glove_at, _knuckles[side], _thumb_at(side), punch_lands)
+			if by_fence or _fenced[side] or glove_at.distance_to(free_at) > 0.002:
+				_fenced[side] = _fenced.get(side, false)
+			else:
+				_fenced.erase(side)
+		else:
+			_fenced.erase(side)
+		if side == punching:
 			_again["arm"] = [side, sh, glove_at, over[side][1], int(MoveDB.get_move(f.move_id)["zone"]), punch_lands]
 			glove_at = _solid_glove(side, sh, glove_at, punch_lands, int(MoveDB.get_move(f.move_id)["zone"]))
 		else:
@@ -2691,6 +2709,11 @@ func settle_again() -> void:
 		_human.sync({})
 
 
+## Where the thumb stands out of the fist, from its middle, as it is turned now (pivot space).
+func _thumb_at(side: String) -> Vector3:
+	return (_parts[side + "_glove"] as Node3D).transform.basis.orthonormalized() * (GLOVE_THUMB * Vector3(1.0 if side == "rear" else -1.0, 1, 1))
+
+
 ## The same for a punching glove (`hand`: its middle, pivot space). The padding gives: _update_press flattens it by as much.
 func _solid_glove(side: String, sh: Vector3, hand: Vector3, lands: float, zone: int) -> Vector3:
 	var key: String = side + "_glove"
@@ -2714,7 +2737,7 @@ func _solid_glove(side: String, sh: Vector3, hand: Vector3, lands: float, zone: 
 			meets.erase(s + "_fore") # (two arms on their way past each other)
 			meets.erase(s + "_upper")
 	# (The thumb stands out of the fist: as it is turned now.)
-	var thumb: Vector3 = (_parts[side + "_glove"] as Node3D).transform.basis.orthonormalized() * (GLOVE_THUMB * Vector3(1.0 if side == "rear" else -1.0, 1, 1))
+	var thumb: Vector3 = _thumb_at(side)
 	var r: PackedFloat32Array = [GloveMesh.RADIUS * k, GloveMesh.RADIUS * k, GLOVE_THUMB_R * k]
 	var w: PackedFloat32Array = [1.0, 1.0, 1.0]
 	var shape: Callable = func(at: Vector3) -> Array:
@@ -6786,6 +6809,10 @@ func _solve_arm(side: String, shoulder: Vector3, wrist: Vector3, pole: Vector3, 
 		var allowed: Vector3 = (outward + Vector3(0, -0.6, 0.4)).normalized()
 		pts[0] = _limit_bend(shoulder, pts[0], pts[1], UPPER_ARM, allowed, ELBOW_MIN_DOT, _limit_side, side + "_elbow")
 		pts[0] = _swing_elbow(side, shoulder, pts[0], pts[1], allowed, was)
+		if _fenced.has(side):
+			var free_at: Vector3 = pts[0]
+			pts[0] = FenceArm.elbow(_pivot.global_transform, shoulder, pts[0], pts[1])
+			_fenced[side] = pts[0].distance_to(free_at) > 0.001
 	return pts
 
 

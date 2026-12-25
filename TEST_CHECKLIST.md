@@ -210,3 +210,9 @@ Stand close and trade with a fighting dummy (**Tab** to spar) or a second player
 - [ ] Let it hit you a few times in a row. It should keep the same pace, not suddenly swarm you.
 - [ ] Stand still. It should still walk up to you and hit you. Tell us if it looks asleep.
 - [ ] Then play Prospect. Tell us if the jump is too big.
+
+## Hooks along the fence (Fixlist #57)
+- [ ] Idle dummy. Get both men side by side along the fence, close to it. Throw hooks with the hand next to the fence: LB + X with the fence on your left, LB + Y with it on your right.
+- [ ] Look from the side and from above: glove and elbow stay inside the chain link. He folds the arm in tighter, and the hook still lands on the head.
+- [ ] The same hook in the middle of the cage: as wide as it always was.
+- [ ] Miss with it along the fence, and throw it with his back in a corner. No jerk in the arm.

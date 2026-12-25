@@ -941,6 +941,22 @@ the fence gives 0.026 without) and `check_head_movement` fights (one head 36.4 c
 
 **Left:** in the CPU's own fights it is still slower than the best stretch of the videos (17 frames against 10-12, both men in it a quarter of the time). Going further costs balance: see the Amateur above.
 
+## A hook along the fence stays inside it (Fixlist #57, 24 Dec 2026, branch `fix/hook-through-fence`, look only, `sim/` untouched, no version bump)
+
+- **The fault:** with both men along the fence, a hook with the hand next to it came round wide through the chain link: the glove up to 25 cm, the elbow up to 34 (the item
+  only named the glove). Nothing in the arm code knew where the fence was.
+- **The fix (`world/FenceArm.gd`, called from `_pose` and `_solve_arm`):** the glove slides along the inside of the link (it gives way over the last `SOFT` 7 cm, so it doesn't stop dead),
+  and the elbow turns down round the line from shoulder to wrist, only as far as it must. Both inside means the whole arm is inside: the cage bulges outwards. Uppercuts had their
+  elbow 5 cm through it too, now not.
+- Only the punching arm, for `FENCE_AFTER` (0.4 s) after its punch, and on until it is clear of the fence again (`_fenced`). The 0.4 s are for a punch that is cut off: two hooks that
+  meet throw the arm back 5 cm through the link otherwise. The other parts of him are #29, which was not on GitHub when this was made: both limits can stand side by side.
+- The glove is limited BEFORE `_solid_glove`, so what lands still ends on his skin. Hits, timing and reach are the sim's and unchanged. 72 random throws beside the fence, old rig
+  against new: the same ones land, and contact, depth, wrist and fist turn are as good as the same. Glove glitches the check still sees beside the fence (a glove whipped round up to
+  80 degrees in a frame at 144 fps) are the same on the old rig: Fixlist #52, #58.
+- **Test:** new `test/check_cage_punches.gd` (60 and 144 fps; `PUNCH_PART` = hooks0, hooks1, others, air, corner, any0, any1, fights; `PUNCH_LOG=1` prints every throw).
+  The old rig fails 13 of its lines.
+- **Trap:** the rules keep his middle 350 mm off every side. Placed nearer than that in a test, the sim moves him in one tick, and that looks like a jerk of the arm.
+
 ## Presentation (not part of the deterministic sim)
 
 - Render interpolation between 60 Hz sim ticks (positions and strike frames).
